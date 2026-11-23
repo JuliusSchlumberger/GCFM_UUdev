@@ -103,7 +103,7 @@ adaptation_measures:
   coastal_levee:
     params:
       elevation:
-        min: 0.1
+        min: 0.01
         max: 20 # in m
         scale : true
         required_for: [postprocessing, preprocessing]

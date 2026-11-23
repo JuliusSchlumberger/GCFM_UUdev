@@ -184,3 +184,139 @@ def test_bool_param_rejects_non_bool_value():
     validate_measure_params("coastal_levee", {"merge": False}, METHOD, spec)
     with pytest.raises(ValueError, match="'merge'.*true or false"):
         validate_measure_params("coastal_levee", {"merge": "no"}, METHOD, spec)
+
+
+# ── design scenario: retreat / urban raising pick cells on the design flood map ──
+# Two identical rows of 5 cells (one row would lose its y dimension when
+# squeezed), all urban (50) but the last (60): design floods cells 0-2, the
+# higher-SLR event floods cells 0-3 deeper. Expected values are given per row.
+NODATA = -9999.0
+
+
+def _rows(row, dtype="float32"):
+    return np.array([row, row], dtype=dtype)
+
+
+DESIGN = _rows([0.5, 1.0, 2.0, NODATA, 0.8])
+EVENT = _rows([0.9, 1.5, 2.6, 0.7, 1.2])
+LANDUSE = _rows([50, 50, 50, 50, 60], "uint8")
+
+
+def _write(path, data, dtype, nodata=None):
+    import rasterio
+    from rasterio.transform import from_origin
+
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=data.shape[0],
+        width=data.shape[1],
+        count=1,
+        crs="EPSG:32631",
+        transform=from_origin(0, 10, 10, 10),
+        dtype=dtype,
+        nodata=nodata,
+    ) as dst:
+        dst.write(data, 1)
+    return str(path)
+
+
+def _design_maps(tmp_path):
+    return (
+        _write(tmp_path / "event.tif", EVENT, "float32", NODATA),
+        _write(tmp_path / "design.tif", DESIGN, "float32", NODATA),
+        _write(tmp_path / "landuse.tif", LANDUSE, "uint8"),
+    )
+
+
+def _read(path):
+    import rasterio
+
+    with rasterio.open(path) as src:
+        return src.read(1)
+
+
+def test_retreat_picks_cells_on_the_design_map(tmp_path):
+    from src.adaptation_method_post import apply_retreat
+
+    event, design, landuse = _design_maps(tmp_path)
+    kw = dict(scenario_root="", landuse_path=landuse, retreat_fraction=1.0)
+    out = apply_retreat(event, str(tmp_path / "a"), design_flood_map_path=design, **kw)
+    # cell 3 floods only in the event: not retreated; flood map unchanged
+    np.testing.assert_array_equal(
+        _read(out["landuse_path"]), _rows([60, 60, 60, 50, 60])
+    )
+    np.testing.assert_array_equal(_read(out["out_raster"]), EVENT)
+
+    # deepest third of the design-flooded urban cells: cell 2 only
+    kw["retreat_fraction"] = 0.34
+    out = apply_retreat(event, str(tmp_path / "b"), design_flood_map_path=design, **kw)
+    np.testing.assert_array_equal(
+        _read(out["landuse_path"]), _rows([50, 50, 60, 50, 60])
+    )
+
+
+def test_retreat_without_design_map_uses_the_evaluated_map(tmp_path):
+    from src.adaptation_method_post import apply_retreat
+
+    event, _, landuse = _design_maps(tmp_path)
+    out = apply_retreat(
+        event,
+        str(tmp_path / "a"),
+        scenario_root="",
+        landuse_path=landuse,
+        retreat_fraction=1.0,
+    )
+    np.testing.assert_array_equal(
+        _read(out["landuse_path"]), _rows([60, 60, 60, 60, 60])
+    )
+
+
+def test_urban_raising_keeps_event_depth_above_the_design_depth(tmp_path):
+    from src.adaptation_method_post import apply_urban_raising
+
+    event, design, landuse = _design_maps(tmp_path)
+    out = apply_urban_raising(
+        event,
+        "",
+        str(tmp_path / "a"),
+        raise_fraction=1.0,
+        landuse_path=landuse,
+        design_flood_map_path=design,
+    )
+    new = _read(out["out_raster"])
+    # raised cells 0-2 keep event - design (0.4, 0.5, 0.6); cell 3 (not raised in the
+    # design) and cell 4 (not urban) keep their full event depth
+    np.testing.assert_allclose(new, _rows([0.4, 0.5, 0.6, 0.7, 1.2]), rtol=1e-5)
+
+
+def test_urban_raising_on_its_own_design_map_dries_every_raised_cell(tmp_path):
+    from src.adaptation_method_post import apply_urban_raising
+
+    _, design, landuse = _design_maps(tmp_path)
+    out = apply_urban_raising(
+        design, "", str(tmp_path / "a"), raise_fraction=1.0, landuse_path=landuse
+    )
+    np.testing.assert_array_equal(
+        _read(out["out_raster"]), _rows([NODATA, NODATA, NODATA, NODATA, 0.8])
+    )
+
+
+def test_urban_raising_residual_at_or_below_threshold_is_dry(tmp_path):
+    from src.adaptation_method_post import apply_urban_raising
+
+    event, design, landuse = _design_maps(tmp_path)
+    out = apply_urban_raising(
+        event,
+        "",
+        str(tmp_path / "a"),
+        raise_fraction=1.0,
+        freeboard=0.42,
+        landuse_path=landuse,
+        design_flood_map_path=design,
+    )
+    # residuals 0.4-0.42 < 0 and 0.5-0.42 = 0.08; 0.6-0.42 = 0.18
+    np.testing.assert_allclose(
+        _read(out["out_raster"]), _rows([NODATA, 0.08, 0.18, 0.7, 1.2]), rtol=1e-4
+    )

@@ -5,6 +5,7 @@ import os
 from src.io import load_catalogue, catalogue_entry,read_geometry, raw_input_path, site_setting, require_keys
 from src.io import general_path as _gen_path
 from src.river_forcing import derive_forcing_mode
+from src.scenarios import design_scenario as _design_scenario, load_scenarios, match_scenarios
 from src.hydromt_sfincs_patch import MASK_FILES, SUBGRID_TABLE_FILES
 from src.adaptation_strategies import (
     ADAPTATION_LINE_NAMES, FILE_PARAMS, expand_strategies, location_path, resolve_locations,
@@ -220,8 +221,8 @@ def hydrograph_window_hr(basin_id):
 _SURGE_RPS = (1, 2, 5, 10, 25, 50, 100, 250, 500, 1000)    # COAST-RP tabulated; no interpolation
 _RIVER_RP_MIN, _RIVER_RP_MAX = 2, 1000                     # log-interpolated from discharge_rp_table
 
-with open(config["scenarios_file"]) as _f:
-    SCENARIO_DEFS = _yaml.safe_load(_f) or {}
+# slr_series in scenarios.yml generates <event>_<tag>SLR scenarios (src.scenarios).
+SCENARIO_DEFS = load_scenarios(config["scenarios_file"])
 
 if "default" not in SCENARIO_DEFS:
     raise ValueError(
@@ -306,12 +307,26 @@ def attribution_counterparts(scenario):
     return river, coastal
 
 
-# What to run: CLI override, else just the "default" scenario.
+# What to run: CLI override, else just the "default" scenario. Names or `*` globs:
 #   snakemake build --config target_scenarios="['baseline','coast_100']"
-SCENARIOS = list(config.get("target_scenarios", ["default"]))
-_unknown = sorted(set(SCENARIOS) - set(SCENARIO_DEFS))
-if _unknown:
-    raise ValueError(f"target_scenarios {_unknown} not defined in {config['scenarios_file']}")
+#   snakemake build --config target_scenarios="['coast_100_*SLR']"
+try:
+    SCENARIOS = match_scenarios(list(config.get("target_scenarios", ["default"])), SCENARIO_DEFS)
+except ValueError as _e:
+    raise ValueError(f"{_e} in {config['scenarios_file']}") from None
+
+
+def design_scenario(scenario):
+    """Return the scenario post-processing adaptation sizes `scenario`'s measures on.
+
+    Its `design_scenario:` in scenarios.yml (set by slr_series for SLR levels above
+    the design level), else the scenario itself.
+    """
+    return _design_scenario(SCENARIO_DEFS, scenario)
+
+
+for _name in SCENARIOS:
+    design_scenario(_name)  # fail at DAG construction on a bad design_scenario
 
 # Basin-level restart file: run_spinup (13a) runs at the spin-up scenario's
 # mean conditions (mean river discharge, calm sea + its SLR) for the basin's

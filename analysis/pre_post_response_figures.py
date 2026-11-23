@@ -23,7 +23,7 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from scipy.stats import kendalltau
 
-BASIN_ID = "3279946"
+BASIN_ID = "2433835_manuscript"
 METRICS = ["flooded_area_km2", "urban_exposed_km2", "mean_depth_m", "volume_m3"]
 SCALES = ["04", "09", "1"]  # strategy-name suffix, low -> high implementation scale
 
@@ -309,7 +309,7 @@ def plot_scale_response(d, baselines, events, measures):
             )
             labels.append(f"Post-processed {text} effectiveness")
         handles.append(Patch(facecolor="crimson", alpha=0.1, edgecolor="none"))
-        labels.append("Residual risk")
+        labels.append("Maladaptation")
         right = 1 - side_w / fig_w
         top = 1 - legend_h / fig_h
         fig.legend(

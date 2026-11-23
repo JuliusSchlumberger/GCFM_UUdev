@@ -3,6 +3,11 @@
 Run by rule adapt_metrics_post (cheap, approximate). Measures are chained: each
 reads the previous max_flood_depth.tif plus scenario_root/attribution_mask.tif
 and writes output_dir/max_flood_depth.tif, which is output.flood_map_tif.
+
+Measures are sized on the design scenario (crests, pump capacity, water-retention
+volume, the cells retreat/urban_raising pick) and evaluated on this scenario's
+flood map and forcing; both are the same scenario unless scenarios.yml gives it
+a design_scenario.
 """
 
 import json
@@ -29,14 +34,21 @@ log = setup_logging(snakemake.log[0])
 measures_def = snakemake.params.measures_def
 adaptation_root = Path(snakemake.params.adaptation_root)
 baseline_sfincs_root = Path(snakemake.params.baseline_sfincs_root)
+design_sfincs_root = Path(snakemake.params.design_sfincs_root)
 hmin = float(snakemake.params.hmin)
 urban_code = int(snakemake.params.urban_code)
 
-# Same resolver as 17b_adapt_pre.py, so pre and post see the same crest/discharge values.
+scenario = snakemake.wildcards.scenario
+design = snakemake.params.design_scenario
+if design != scenario:
+    log.info(f"Measures sized on design scenario {design}, evaluated on {scenario}")
+
+# Same resolver as 17b_adapt_pre.py, so pre and post see the same crest/discharge
+# values; from the design scenario, so the design stays fixed across its SLR levels.
 strategy_def = resolve_forcing_params(
     snakemake.params.strategy_def,
-    baseline_sfincs_root=baseline_sfincs_root,
-    baseline_map_nc=snakemake.input.baseline_sfincs_map_nc,
+    baseline_sfincs_root=design_sfincs_root,
+    baseline_map_nc=snakemake.input.design_sfincs_map_nc,
     skeleton_weir=snakemake.input.skeleton_weir,
     adaptation_root=adaptation_root,
     log=log,
@@ -59,7 +71,7 @@ for measure_type, raw_params in strategy_def["measures"].items():
         for k, v in raw_params.items()
     }
     if measure_type == "water_retention":
-        # From rule attribution_mask, the same reference the pre method reads.
+        # From rule attribution_mask (design scenario), the reference the pre method reads.
         with open(snakemake.input.baseline_excess_volume) as fh:
             resolved["baseline_excess_volume"] = json.load(fh)["baseline_excess_volume"]
     log.info(f"Applying measure {measure_type} with params {resolved}")
@@ -73,6 +85,8 @@ for measure_type, raw_params in strategy_def["measures"].items():
         output_dir=str(output_dir),
         hmin=hmin,
         landuse_path=landuse_path,
+        # retreat/urban_raising pick their cells on the design scenario's flood map
+        design_flood_map_path=str(snakemake.input.design_flood_map_tif),
         method="postprocessing",
         strategy_measures=strategy_def["measures"],
         **resolved,

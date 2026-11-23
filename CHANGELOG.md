@@ -3,6 +3,41 @@
 Newest changes first. See `docs/methods.md` for the current description of how
 the pipeline works; this file only describes *what changed and why*.
 
+# 2026-11-19: post adaptation with a fixed design under rising SLR; SLR series of scenarios (-KL)
+
+- Why: every strategy was sized on the scenario it was evaluated on (levee crest =
+  scale x that scenario's max water level, retreat/raising on its own flood map), so a
+  1 m SLR run got a levee built for 1 m SLR and the loss of effect as the sea rises
+  could not be measured.
+- `config/scenarios.yml` gets an `slr_series` block (design 0.3 m; 0.5, 0.75, 1.0 m;
+  events `coast_100`, `river_100`, `compound_100`, `mean`), expanded by the new
+  `src/scenarios.py` into `<event>_<tag>SLR` scenarios. Levels above the design level
+  get `design_scenario: <event>_03SLR`. The existing `*_03SLR` entries are kept and
+  checked against the templates. `target_scenarios` accepts `*` patterns
+  (`coast_100_*SLR`). `analysis/check_surge_boundary.py` and
+  `check_upstream_boundary.py` read the expanded scenarios.
+- Rule 17c sizes measures on the design scenario (crests, pump capacity,
+  water-retention volume via `resolve_forcing_params` and the design
+  `baseline_excess_volume.json`) and evaluates them on the scenario's own flood map,
+  attribution mask and forcing. `apply_retreat` and `apply_urban_raising` pick their
+  cells on the design flood map; a raised cell keeps the event depth above its design
+  depth + `freeboard`. With no `design_scenario` both maps are the same, so existing
+  results do not change. `pre` with a design scenario stops at DAG construction.
+- New `analysis/scale_risk_reduction.py`: a flood metric (default urban exposure
+  [km²]) against SLR level, one line for the unadapted run and one per strategy
+  scale (`_01` = 0.1 ... `_1` = 1.0), with a dotted line at the design SLR whose
+  measures are kept above it; legend outside the panels. The .csv also holds the %
+  reduction against the unadapted run at the same SLR. Reads each run's
+  `flood_metrics.csv`, so it also works with post runs only. SLR on x (rather than
+  scale) because % reductions at 0 and 0.1 m SLR coincide (both are their own
+  design) while their exposures do not. Basin 123 `coast_100`, `retreat` post:
+  unadapted exposure 10.2 km² at 0 m to 482 km² at 1 m SLR; with the design fixed
+  at 0.1 m, scale 1.0 removes 100 % at 0-0.1 m but only 27 % (353 km² left) at
+  0.5-1 m.
+- Tests: `tests/unit/test_scenarios.py`, design-map cases in
+  `test_adaptation_method_post_smoke.py`; 400 passed. Preprocess/build DAG for
+  2433835 `default` unchanged (15/21 jobs).
+
 # 2026-11-10: post measures count a cell left at or below metrics.hmin as dry (-KL)
 
 - The four post measures that lower depths part-way (`nbs_land_reclamation`,

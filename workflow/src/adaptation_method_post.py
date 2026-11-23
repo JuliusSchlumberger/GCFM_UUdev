@@ -633,6 +633,24 @@ def apply_lagoon_storage(
     return {"method": "flood_map", "out_raster": str(out_path)}
 
 
+def _wet(depth: np.ndarray, nodata) -> np.ndarray:
+    """Return where a flood depth raster holds a value (not nodata, not NaN)."""
+    wet = np.isfinite(depth)
+    return wet & (depth != nodata) if nodata is not None else wet
+
+
+def _read_design_map(path: str, out_shape: tuple[int, int]) -> tuple[np.ndarray, float]:
+    """Return the design scenario's flood depth (float32) and nodata; it must share the grid."""
+    with rasterio.open(path) as src:
+        design, nodata = src.read(1).astype("float32"), src.nodata
+    if design.shape != tuple(out_shape):
+        raise ValueError(
+            f"design flood map {path} is {design.shape}, the evaluated map {tuple(out_shape)}: "
+            "design and evaluated scenarios must share the basin grid"
+        )
+    return design, nodata
+
+
 def _ring_interior_mask(locations, out_shape, transform, raster_crs):
     """Boolean array: True where a cell falls inside the dike ring `locations`."""
     gdf = (
@@ -732,17 +750,21 @@ def apply_urban_raising(
     urban_code: int = 50,
     flood_threshold: float = 0.05,
     locations: Path = None,
+    design_flood_map_path: str = None,
     **kwargs,
 ) -> dict:
-    """Remove flood depth at the urban cells adaptation_method_pre.apply_urban_raising raises.
+    """Lower flood depth at the urban cells adaptation_method_pre.apply_urban_raising raises.
 
-    No-rerun approximation: eligible cells are urban AND flooded (optionally inside
-    `locations`); the deepest-flooded `raise_fraction` (as apply_retreat) lose
-    their whole flood depth. Without a rerun there is no displaced-water effect,
-    so `freeboard` is accepted (both siblings read the same yml) but unused;
-    scenario_root is unused too (uniform dispatch signature). Raised cells are set
-    to nodata, not 0.0: compute_risk_metrics tells flooded from dry via
-    da_hmax.notnull(). urban_code: 50 by default.
+    No-rerun approximation: eligible cells are urban AND flooded in the design
+    scenario's map `design_flood_map_path` (default: flood_map_path; optionally
+    inside `locations`); the deepest-flooded `raise_fraction` (as apply_retreat) are
+    raised by their design depth + `freeboard`. On the evaluated map
+    (flood_map_path) such a cell keeps only the depth above that, and is dry at or
+    below `flood_threshold`; with the design map itself every raised cell is dry.
+    Without a rerun there is no displaced-water effect. scenario_root is unused
+    (uniform dispatch signature). Dry cells are set to nodata, not 0.0:
+    compute_risk_metrics tells flooded from dry via da_hmax.notnull().
+    urban_code: 50 by default.
     """
     if landuse_path is None:
         raise ValueError("apply_urban_raising needs landuse_path")
@@ -760,34 +782,38 @@ def apply_urban_raising(
         raster_crs = src.crs
         transform = src.transform
         out_shape = (src.height, src.width)
+    design, design_nodata = _read_design_map(
+        design_flood_map_path or flood_map_path, out_shape
+    )
 
     da_lulc = rxr.open_rasterio(landuse_path).squeeze(drop=True)
     da_flood = rxr.open_rasterio(flood_map_path, masked=True).squeeze(drop=True)
     da_lulc = da_lulc.raster.reproject_like(da_flood, method="nearest")
 
-    if nodata is not None:
-        flooded = (flood != nodata) & (flood > flood_threshold)
-    else:
-        flooded = np.isfinite(flood) & (flood > flood_threshold)
-
-    eligible = (da_lulc.values == urban_code) & flooded
+    design_flooded = _wet(design, design_nodata) & (design > flood_threshold)
+    eligible = (da_lulc.values == urban_code) & design_flooded
     if locations is not None:
         eligible &= _ring_interior_mask(locations, out_shape, transform, raster_crs)
 
     # deepest-flooded urban cells raised first (same selection as apply_retreat)
     if raise_fraction is not None and raise_fraction < 1.0 and eligible.any():
-        threshold = np.nanquantile(flood[eligible], 1.0 - raise_fraction)
-        raise_mask = eligible & (flood >= threshold)
+        threshold = np.nanquantile(design[eligible], 1.0 - raise_fraction)
+        raise_mask = eligible & (design >= threshold)
     else:
         raise_mask = eligible
 
     fill = nodata if nodata is not None else 0.0
     new_flood = flood.copy()
-    new_flood[raise_mask] = fill
+    residual = flood - (design + float(freeboard))
+    wet_raised = raise_mask & _wet(flood, nodata)
+    new_flood[wet_raised] = residual[wet_raised]
+    still_wet = wet_raised & (residual > flood_threshold)
+    new_flood[raise_mask & ~still_wet] = fill
 
     print(
         f"  Urban raising (postprocessing): {int(raise_mask.sum())} of "
-        f"{int(eligible.sum())} flooded urban cell(s) raised by their own depth (now dry)."
+        f"{int(eligible.sum())} flooded urban cell(s) raised by their design depth"
+        f" + {float(freeboard):g} m; {int(still_wet.sum())} still flooded."
     )
 
     prof.update(dtype="float32")
@@ -807,15 +833,18 @@ def apply_retreat(
     urban_code: int = 50,
     target_code: int = 60,
     flood_threshold: float = 0.05,
+    design_flood_map_path: str = None,
     **kwargs,
 ) -> dict:
     """Reclassify flooded urban cells to `target_code` in a new landuse raster.
 
     The flood map is copied unchanged. The deepest-flooded `retreat_fraction` of
-    urban AND flooded cells move from `urban_code` to `target_code` (landuse only,
-    no subgrid rebuild), and the new raster is returned as `landuse_path`. No risk_metrics.csv is written:
-    17c_adapt_post.py computes every metric once, at the end of the measure chain,
-    from the final flood and landuse rasters.
+    urban cells flooded in the design scenario's map `design_flood_map_path`
+    (default: flood_map_path) move from `urban_code` to `target_code` (landuse
+    only, no subgrid rebuild), and the new raster is returned as `landuse_path`.
+    Urban cells that only the evaluated map floods stay urban. No
+    risk_metrics.csv is written: 17c_adapt_post.py computes every metric once, at
+    the end of the measure chain, from the final flood and landuse rasters.
     """
     if landuse_path is None:
         raise ValueError("apply_retreat needs landuse_path")
@@ -827,18 +856,22 @@ def apply_retreat(
     shutil.copy2(flood_map_path, out_flood_path)
 
     da_flood = rxr.open_rasterio(flood_map_path, masked=True).squeeze(drop=True)
+    design, design_nodata = _read_design_map(
+        design_flood_map_path or flood_map_path, da_flood.shape
+    )
+    design = np.where(_wet(design, design_nodata), design, np.nan)
     da_lulc = rxr.open_rasterio(landuse_path).squeeze(drop=True)
     # Landuse's native resolution may differ from the (subgrid-downscaled)
     # flood map's own grid -- align before any elementwise comparison.
     da_lulc = da_lulc.raster.reproject_like(da_flood, method="nearest")
 
-    flooded = (da_flood > flood_threshold).values
+    flooded = design > flood_threshold
     eligible = (da_lulc.values == urban_code) & flooded
 
     if 0.0 <= retreat_fraction < 1.0 and eligible.any():
-        depth_vals = da_flood.values[eligible]
+        depth_vals = design[eligible]
         depth_cutoff = np.nanquantile(depth_vals, 1.0 - retreat_fraction)
-        eligible &= da_flood.values >= depth_cutoff
+        eligible &= design >= depth_cutoff
 
     lulc_new = da_lulc.values.copy()
     lulc_new[eligible] = target_code
@@ -883,6 +916,7 @@ def dispatch_rules(
     landuse_path: str = None,
     method: str = "postprocessing",
     strategy_measures: dict = None,
+    design_flood_map_path: str = None,
     **params,
 ) -> dict:
     """Validate params and call the post-processing function for `measure_type`.
@@ -891,6 +925,8 @@ def dispatch_rules(
     hmin: config metrics.hmin [m]; measures that lower depths part-way count a
     cell left at or below it as dry, as the baseline flood map does.
     landuse_path: read only by apply_retreat.
+    design_flood_map_path: the design scenario's baseline flood map, on which
+    apply_retreat and apply_urban_raising pick their cells (None: flood_map_path).
     strategy_measures: the strategy's full measures dict
     (config/adaptation_strategies.yml), passed through unvalidated, so
     apply_coastal_levee/apply_river_levee can decide compound (class 3) flooding
@@ -913,5 +949,6 @@ def dispatch_rules(
         hmin=hmin,
         landuse_path=landuse_path,
         strategy_measures=strategy_measures,
+        design_flood_map_path=design_flood_map_path,
         **params,
     )

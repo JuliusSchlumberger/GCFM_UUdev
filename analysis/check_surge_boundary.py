@@ -580,11 +580,9 @@ def plot_basin(
 
 
 def _scenario(scenario: str) -> tuple[float | None, float]:
-    import yaml
+    from src.scenarios import load_scenarios
 
-    sc = yaml.safe_load(
-        (REPO_ROOT / "config" / "scenarios.yml").read_text(encoding="utf-8")
-    )
+    sc = load_scenarios(REPO_ROOT / "config" / "scenarios.yml")
     if scenario not in sc:
         raise KeyError(f"scenario '{scenario}' not in config/scenarios.yml")
     rp = sc[scenario].get("surge_rp_yr")

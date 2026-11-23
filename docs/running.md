@@ -49,7 +49,7 @@ are parsed as YAML.
 | key | default | example | effect |
 |---|---|---|---|
 | `target_basins` | every `BasinID2` in the delta-polygon dataset | `target_basins="[2433835]"` | basins to run; an unknown id stops the run before the DAG is built |
-| `target_scenarios` | `['default']` | `target_scenarios="['default','coast_100_03SLR']"` | scenarios from `config/scenarios.yml`; an unknown name stops the run |
+| `target_scenarios` | `['default']` | `target_scenarios="['default','coast_100_*SLR']"` | scenario names or `*` patterns from `config/scenarios.yml` (generated `slr_series` names included); a name or pattern matching nothing stops the run |
 | `target_strategies` | `[]` (no adaptation runs) | `target_strategies="['advance_1','retreat']"` | strategy names or families from `config/adaptation_strategies.yml`; a family selects all its scales |
 | `target_method` | `['pre','post']` | `target_method="['post']"` | adaptation methods to run |
 
@@ -67,6 +67,22 @@ wildcard. A `default` entry is required.
 | `river_rp_yr` | yes | return period in [2, 1000] years, `Mean` (mean discharge), or null (no discharge) |
 | `slr_m` | yes | global-mean sea-level rise (m), scaled per station by its AR6 fingerprint; 0 = none |
 | `event` | adaptation runs only | `coastal`, `river` or `compound`: picks the per-event parameter values of a strategy; every scenario in `config/scenarios.yml` sets it |
+| `design_scenario` | no | scenario the `post` method sizes the adaptation measures on (same `surge_rp_yr`, `river_rp_yr` and `event`, other `slr_m`); default the scenario itself |
+
+**SLR series.** The `slr_series` block generates `<event>_<tag>SLR` for each
+`slr_m` and event template, the tag being the SLR without its decimal point
+(0.5 → `05SLR`, 0.75 → `075SLR`, 1.0 → `1SLR`). Levels above `design_slr_m` get
+`design_scenario` at that level, so a strategy keeps its design-level size while
+the sea rises ([methods.md](methods.md#adaptation)). Include `mean` among the
+events: every SLR level needs `mean_<tag>SLR` for the attribution mask. Each new
+level costs one baseline SFINCS run per event. A whole series, post only:
+
+```bash
+snakemake adapt --cores 4 --config target_basins="[2433835]" target_scenarios="['coast_100_*SLR']" target_strategies="['retreat']" target_method="['post']"
+```
+
+`python analysis/scale_risk_reduction.py` then plots the risk reduction against
+the scale, one line per SLR level.
 
 The forcing mode follows from the two return periods: both set (including `Tide`
 or `Mean`) is `compound`, one set is `coastal_only` or `river_only`, both null is

@@ -21,7 +21,7 @@
 # levee keeps today's profile and is never lowered (src/adaptation_scaling.py).
 # Postprocessing still compares scale x max water level against the max water level.
 
-scales: [0.4, 0.9, 1.0]
+scales: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
 
 # -----------------------------------------------------------------------------------------------
 # ADVANCE

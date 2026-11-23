@@ -97,14 +97,9 @@ def extreme_cases(
     stress_rp_yr: float, stress_slr_m: float
 ) -> dict[str, tuple[float, float]]:
     """Return (surge RP, SLR) per label: each scenario with a surge RP (scenarios.yml) and the stress case."""
-    import yaml
+    from src.scenarios import load_scenarios
 
-    scenarios = (
-        yaml.safe_load(
-            (REPO_ROOT / "config" / "scenarios.yml").read_text(encoding="utf-8")
-        )
-        or {}
-    )
+    scenarios = load_scenarios(REPO_ROOT / "config" / "scenarios.yml")
     names: dict[tuple[float, float], list[str]] = {}
     for name, s in scenarios.items():
         rp = s.get("surge_rp_yr")

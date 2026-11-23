@@ -32,10 +32,10 @@ default:                  # what plain `snakemake build` runs (no target_scenari
 
 # Mean conditions: average tide, mean river, SLR -- attribution counterpart
 # (00_common.smk attribution_counterparts)
-mean_03SLR:
+mean_0SLR:
   surge_rp_yr: Tide
   river_rp_yr: Mean
-  slr_m: 0.3
+  slr_m: 0
   event: compound
 
 coast_only:
@@ -52,10 +52,10 @@ river_only:
 
 # ------------------------------------------------------------------------------------------
 # Coastal flood
-coast_100_03SLR:
+coast_100_0SLR:
   surge_rp_yr: 100
   river_rp_yr: Mean
-  slr_m: 0.3
+  slr_m: 0
   event: coastal
 
 coast_500_03SLR:
@@ -65,32 +65,50 @@ coast_500_03SLR:
   event: coastal
 
 # ----------------------------------------------------------------------------------------
-# River flood
-river_100_03SLR:
-  surge_rp_yr: Tide
-  river_rp_yr: 100
-  slr_m: 0.3
-  event: river
+# # River flood
+# river_100_03SLR:
+#   surge_rp_yr: Tide
+#   river_rp_yr: 100
+#   slr_m: 0.3
+#   event: river
 
-river_500_03SLR:
-  surge_rp_yr: Tide
-  river_rp_yr: 500
-  slr_m: 0.3
-  event: river
+# river_500_03SLR:
+#   surge_rp_yr: Tide
+#   river_rp_yr: 500
+#   slr_m: 0.3
+#   event: river
 
 # ----------------------------------------------------------------------------------------
-# Compound flood
-compound_100_03SLR:
-  surge_rp_yr: 100
-  river_rp_yr: 100
-  slr_m: 0.3
-  event: compound
+# # Compound flood
+# compound_100_03SLR:
+#   surge_rp_yr: 100
+#   river_rp_yr: 100
+#   slr_m: 0.3
+#   event: compound
 
-compound_500_03SLR:
-  surge_rp_yr: 500
-  river_rp_yr: 500
-  slr_m: 0.3
-  event: compound
+# compound_500_03SLR:
+#   surge_rp_yr: 500
+#   river_rp_yr: 500
+#   slr_m: 0.3
+#   event: compound
+
+# ----------------------------------------------------------------------------------------
+# SLR series (src/scenarios.py): generates <event>_<tag>SLR for every slr_m below, with the
+# tag the SLR without its decimal point (0.5 -> 05SLR, 0.75 -> 075SLR, 1.0 -> 1SLR).
+# Those above design_slr_m get `design_scenario: <event>_<design tag>SLR`: the post method
+# (target_method="['post']") sizes each strategy on the design scenario and overlays that
+# fixed design on the higher-SLR flood map. Entries at design_slr_m written above are kept
+# (they must match the template). Run a whole series with a glob:
+#   snakemake adapt --config target_scenarios="['coast_100_*SLR']" target_method="['post']" ...
+# `mean` is the attribution counterpart every SLR level needs.
+slr_series:
+  design_slr_m: 0.3
+  slr_m: [0.1, 0.2, 0.3, 0.4, 0.5, 0.75, 1.0]
+  events:
+    coast_100:    {surge_rp_yr: 100,  river_rp_yr: Mean, event: coastal}
+    river_100:    {surge_rp_yr: Tide, river_rp_yr: 100,  event: river}
+    compound_100: {surge_rp_yr: 100,  river_rp_yr: 100,  event: compound}
+    mean:         {surge_rp_yr: Tide, river_rp_yr: Mean, event: compound}
 
 # Storm Gloria (Jan 2020) validation, 0.7 m surge
 storm_gloria_04:

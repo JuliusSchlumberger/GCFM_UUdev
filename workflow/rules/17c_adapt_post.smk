@@ -1,12 +1,28 @@
 # Rule for the postprocessing adaptation method (no SFINCS rerun).
+#
+# Measures are SIZED on the design scenario (design_scenario(), scenarios.yml;
+# the scenario itself unless slr_series set one) and EVALUATED on {scenario}'s
+# own flood map, attribution mask and forcing. So a strategy designed for
+# coast_100_03SLR can be applied to coast_100_1SLR.
+
+def _design_path(pattern):
+    """Return an input function for `pattern` under the design scenario's run folder."""
+    return lambda wildcards: results_path(
+        pattern.format(basin_id=wildcards.basin_id, design=design_scenario(wildcards.scenario))
+    )
+
 
 rule adapt_metrics_post:
     input:
         baseline_sfincs_map_nc = results_path("{basin_id}/runs/{scenario}/sfincs/sfincs_map.nc"),
         baseline_flood_map_tif = results_path("{basin_id}/runs/{scenario}/visuals/max_flood_depth.tif"),
         attribution_mask_tif = results_path("{basin_id}/runs/{scenario}/attribution_mask.tif"),
-        # water_retention sizing reference, from rule attribution_mask like attribution_mask_tif.
-        baseline_excess_volume = results_path("{basin_id}/runs/{scenario}/baseline_excess_volume.json"),
+        # Design scenario: crests/capacities (src.adaptation_scaling), the cells
+        # retreat/urban_raising pick, and the water_retention storage volume.
+        design_sfincs_inp      = _design_path("{basin_id}/runs/{design}/sfincs/sfincs.inp"),
+        design_sfincs_map_nc   = _design_path("{basin_id}/runs/{design}/sfincs/sfincs_map.nc"),
+        design_flood_map_tif   = _design_path("{basin_id}/runs/{design}/visuals/max_flood_depth.tif"),
+        baseline_excess_volume = _design_path("{basin_id}/runs/{design}/baseline_excess_volume.json"),
         landuse        = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_landuse_channels.tif"),
         land_bed_level = results_path("{basin_id}/sfincs_skeleton/land_bed_level.nc"),
         delta_polygon  = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_delta_polygon.gpkg"),
@@ -25,6 +41,9 @@ rule adapt_metrics_post:
         measures_def         = MEASURES_DEFS,
         adaptation_root      = lambda wildcards: adaptation_data_root(),
         baseline_sfincs_root = lambda wildcards: results_path(f"{wildcards.basin_id}/runs/{wildcards.scenario}/sfincs"),
+        design_scenario      = lambda wildcards: design_scenario(wildcards.scenario),
+        design_sfincs_root   = lambda wildcards: results_path(
+            f"{wildcards.basin_id}/runs/{design_scenario(wildcards.scenario)}/sfincs"),
         hmin                 = config["metrics"]["hmin"],
         urban_code           = config["metrics"]["urban_landuse_code"],
         run_label            = lambda wildcards: run_label(wildcards.scenario, "post", wildcards.strategy),

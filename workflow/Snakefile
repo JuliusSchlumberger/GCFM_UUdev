@@ -119,6 +119,16 @@ _BUILD_OUTPUTS_SCENARIO = [
 _BUILD_OUTPUTS = _BUILD_OUTPUTS_BASIN + _BUILD_OUTPUTS_SCENARIO
 
 
+# A design_scenario (scenarios.yml, slr_series) is post-only: the pre method
+# always sizes its measures on the scenario it runs.
+if STRATEGIES and "pre" in METHODS:
+    _designed_elsewhere = [s for s in SCENARIOS if design_scenario(s) != s]
+    if _designed_elsewhere:
+        raise ValueError(
+            f"target_scenarios {_designed_elsewhere} have a design_scenario, which only "
+            "the post method supports: add target_method=\"['post']\""
+        )
+
 # Every adaptation output is listed so each is directly targetable.
 _ADAPT_OUTPUTS = []
 if "pre" in METHODS:

@@ -686,6 +686,21 @@ connected to the open sea.
 | `pre` | 17b | edits a copy of the skeleton (weirs, drainage structures, subgrid), reuses the basin spin-up restart and reruns SFINCS (rules `adapt_build_forcing_pre`, `adapt_run_event_pre`, `adapt_flood_metrics_pre`) |
 | `post` | 17c | chains each measure on the baseline `max_flood_depth.tif` without SFINCS |
 
+**Fixed design under rising SLR (`post` only).** `post` sizes each measure on the
+scenario's design scenario and evaluates it on the scenario's own flood map,
+attribution mask and forcing. The design scenario is the scenario itself unless
+`config/scenarios.yml` sets `design_scenario:`, which its `slr_series` block does
+for every generated SLR level above `design_slr_m` (e.g. `coast_100_1SLR` is sized
+on `coast_100_03SLR`). Taken from the design scenario: levee, barrier and pump
+values (`src.adaptation_scaling`), the `water_retention` storage volume
+(`baseline_excess_volume.json`), and the urban cells `retreat` and `urban_raising`
+pick. Under the higher-SLR event, urban cells that only it floods are neither
+retreated nor raised; a raised cell keeps the event depth above its design depth
+plus `freeboard` (dry at or below `flood_threshold`, 0.05 m). Levees and barriers
+compare their fixed crest with the event's water level; pumps compare their fixed
+capacity with the event's discharge. `pre` always sizes on its own scenario, so a
+scenario with another design scenario is rejected for `pre` at DAG construction.
+
 `lagoon_storage` (advance) only acts in `post`; in `pre` the offshore barrier's
 weir encloses the lagoon itself. The lagoon is the coastline (`locations`) x
 `width` (coast-to-barrier distance) x `depth`, and it takes river water the
