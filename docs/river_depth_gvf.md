@@ -78,7 +78,7 @@ within 0.03. The crest medians drop to 3.73 and 9.58 m, and the Chao Phraya
 river flood to 1099 km2 (-29 %). The cost is the time step: with advection off,
 `alpha` 0.5 went unstable on the Ebro river event (inflow level swinging 5-9 m
 per hour). Every run uses `sfincs.alpha` 0.5 unless the basin has an entry in
-`sfincs.alpha_overrides` (0.25 for the Chao Phraya); an unstable
+`sfincs.alpha_overrides`; an unstable
 run stops (`docs/methods.md`, time-step factor and stability). 0.25 roughly
 doubles run times against 0.5.
 Spreading the inflow over five points along the first 800 m does not prevent

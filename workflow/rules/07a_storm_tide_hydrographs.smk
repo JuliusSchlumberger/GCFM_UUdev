@@ -52,7 +52,7 @@ rule storm_tide_hydrographs:
     output:
         hydrographs = results_path("{basin_id}/preprocessing_inputs/forcing/storm_tide_hydrographs.nc"),
     params:
-        window_hr      = lambda wildcards: hydrograph_window_hr(wildcards.basin_id),
+        window_hr      = config["boundary_forcings"]["surge"]["hydrograph"]["max_window_hr"],
         min_events     = config["boundary_forcings"]["surge"]["hydrograph"]["min_events"],
         match_window_m = config["boundary_forcings"]["surge"]["hydrograph"]["match_window_m"],
         match_on       = config["boundary_forcings"]["surge"]["hydrograph"]["match_on"],

@@ -50,8 +50,9 @@ rule get_boundary_forcings:
             k: config["boundary_forcings"]["surge"]["hydrograph"][k]
             for k in ("enabled", "ramp_hr", "max_match_km")
         },
-        # Same half-window rule storm_tide_hydrographs built the shapes with.
         hydrograph_window_hr = lambda wildcards: hydrograph_window_hr(wildcards.basin_id),
+        # Same half-window rule storm_tide_hydrographs built the shapes with.
+        hydrograph_max_window_hr = config["boundary_forcings"]["surge"]["hydrograph"]["max_window_hr"],
         mdt_fallback_search_deg = config["datum_correction"]["fallback_search_deg"],
         # slr_m is not a param here: changing it would rerun rule 11's
         # calibration and the skeleton build, which only read the MDT-only

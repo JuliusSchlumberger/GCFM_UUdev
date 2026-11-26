@@ -189,6 +189,7 @@ def event_panel(ax, cfg: dict) -> None:
         0.0,
         surge_ramp,
         window,
+        window,
         h["surge_travel"],
         river_lead,
         river_tail,

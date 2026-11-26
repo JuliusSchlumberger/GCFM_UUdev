@@ -188,12 +188,17 @@ boundary_forcings:
       # compound.lag_hr). Disabled: an RP falls back to a
       # half-cosine of period_hr after the lead-in, and surge_rp_yr "Tide" is unavailable.
       enabled: true
-      window_hr: 60          # event = -60..+60 h around the peak -> 120 h event window; also the length of the surge shapes
-      window_overrides_hr: {}  # optional per-basin window (h), keyed by basin id -- surges last hours on
-                             # some coasts and days on others. Changing a basin's window reruns its
-                             # storm_tide_hydrographs and rule 07d onward, not the GTSM extraction.
+      window_hr: 60          # minimum event half-window (h): the event runs at least -60..+60 h around the surge peak
+      window_overrides_hr: {}  # optional per-basin minimum half-window (h), keyed by basin id -- surges last
+                             # hours on some coasts and days on others. Changing it reruns rule 07d onward.
+      protection_fraction: 0.5  # each limb of a surge event extends past window_hr until the storm-tide
+                             # envelope (tidal high water + surge, above the scenario's calm level, so SLR
+                             # does not count) falls below this fraction of the coastal protection level
+                             # (src.surge.surge_event_window; rule 14 only)
+      max_window_hr: 240     # length of the surge shapes (+-h) and cap on each limb; the shapes are built
+                             # from the GTSM events over +-this, so their tails are not cut at window_hr
 
-      ramp_hr: 6.0        # boundary blends from the calm lead-in level into the tide over the window's first hours (surge is still 0 there)
+      ramp_hr: 6.0        # half-cosine ramp from the calm lead-in level to the first value of the hydrograph cut at its window start
       max_match_km: 0.1      # coincidence tolerance: COAST-RP's coastal stations ARE GTSM output stations
       # One surge shape per return period, from the historic events whose peak is close to what
       # that return period needs:
@@ -327,14 +332,11 @@ sfincs:
                                  # 0.19 m (Ebro) and 0.25 m (Chao Phraya)
   alpha: 0.5                     # SFINCS time-step factor (fraction of the CFL limit) of every run of a basin (rules 11
                                  # and 12a; spin-up, events and adaptation inherit it from the skeleton)
-  alpha_overrides:               # per basin id, only where the cause of an instability cannot be fixed. With advection
-                                 # off, 0.5 goes unstable where deep fast flow runs through a narrow subgrid trench
-                                 # (Ebro river_100 event: inflow level swings 5-9 m per hour; Chao Phraya rule 11
-                                 # calibration at 0.5 and 0.35)
-    3279946: 0.25
-  alpha_reversal_max_m: 1.0      # unstable: a river-network cell's hourly level step undone by more than this in the next
-                                 # hour (src.sfincs_run.level_reversal_m); stable runs stay below 0.2 m, Ebro at 0.5 reaches
-                                 # 2.7-2.9 m. An unstable calibration, spin-up, event or adaptation run stops its rule; the
+  alpha_overrides: {}            # per basin id, only where the cause of an instability cannot be fixed
+  alpha_reversal_max_m: 1.0      # unstable: a river-network cell's hourly level goes up-down-up or down-up-down with all
+                                 # three steps above this (src.sfincs_run.level_reversal_m; a single dip does not count);
+                                 # Ebro production runs stay below 0.01 m, its c 1000 check-valve runs reach 1.8-2.0 m.
+                                 # An unstable calibration, spin-up, event or adaptation run stops its rule; the
                                  # map is kept as sfincs_map.unstable.nc
   forcing_checks:                # every run's discharge and water-level forcing, hourly as SFINCS interpolates it, before
                                  # SFINCS starts (rules 11, 13a, 15; src.sfincs_run.check_forcing_smoothness); a failure is

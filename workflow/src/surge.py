@@ -113,8 +113,8 @@ def extract_hydrograph_components(
     # file built with another window is not the same shapes cut shorter.
     if abs(t[0] + window_hr) > 1e-6 or abs(t[-1] - window_hr) > 1e-6:
         raise ValueError(
-            f"hydrograph file spans {t[0]:.1f}..{t[-1]:.1f} h but this basin's event window is "
-            f"+-{window_hr:g} h -- it was built with another window_hr; rerun rule storm_tide_hydrographs"
+            f"hydrograph file spans {t[0]:.1f}..{t[-1]:.1f} h, not +-{window_hr:g} h -- it was built "
+            f"with another max_window_hr; rerun rule storm_tide_hydrographs"
         )
 
     n = len(station_lons)
@@ -217,36 +217,100 @@ def storm_tide_event(
     return event
 
 
+def surge_event_window(
+    surge_ds: xr.Dataset,
+    rp_yr: float,
+    min_window_hr: float,
+    protection_fraction: float,
+    dt_hr: float,
+) -> tuple[float, float]:
+    """Return (before, after) in h: how long a surge event runs each side of its peak.
+
+    Each limb lasts until the storm-tide envelope (tidal high water + A x
+    surge shape, A as in storm_tide_event) falls below protection_fraction x
+    the coastal protection level, at the station where it stays above longest;
+    both are relative to each station's MDT-only calm level, so SLR, which
+    moves the calm level and not the event, does not count. Each limb is at
+    least min_window_hr, rounded up to dt_hr, and at most the shapes' extent.
+    """
+    hg_t = surge_ds["hg_time_hr"].values
+    high_water = surge_ds["hg_tide_m"].values.max(axis=1)
+    base = _station_calm_levels_unrounded(surge_ds, 0.0)
+    amp = np.maximum(lookup_storm_tide_at_rp(surge_ds, rp_yr) - base - high_water, 0.0)
+    envelope = high_water[:, None] + amp[:, None] * surge_shape_at_rp(surge_ds, rp_yr)
+    threshold = protection_fraction * surge_ds["protection_level"].values
+    above = (envelope >= threshold[:, None]).any(axis=0)
+
+    below_after = np.flatnonzero((hg_t > 0) & ~above)
+    below_before = np.flatnonzero((hg_t < 0) & ~above)
+    after = float(hg_t[below_after[0]]) if below_after.size else float(hg_t[-1])
+    before = float(-hg_t[below_before[-1]]) if below_before.size else float(-hg_t[0])
+    for name, found in (("before", below_before.size), ("after", below_after.size)):
+        if not found:
+            log.warning(
+                f"surge RP{rp_yr:g}: the storm-tide envelope stays above {protection_fraction:g} x "
+                f"the protection level through the shapes' {name} limb; capped at {hg_t[-1]:g} h"
+            )
+
+    def _limb(hr: float) -> float:
+        return float(max(min_window_hr, np.ceil(hr / dt_hr - 1e-9) * dt_hr))
+
+    return _limb(before), _limb(after)
+
+
 def _hydrograph_surge_matrix(
     surge_ds: xr.Dataset, rp_yr: float | str, slr_m: float
 ) -> np.ndarray:
-    # Window t=0 sits at attrs["hg_peak_hr"]. Up to the
-    # event start (the restart, lead_days) the boundary holds the calm level
-    # the spin-up ends at; over attrs["hg_ramp_hr"] from there it blends into
-    # the event (tide, and the surge in its window) with the half-cosine
-    # weight, so the event starts from the restart without a step or a kink.
+    # The event is the hydrograph cut at its window start (attrs["hg_before_hr"]
+    # before the peak at attrs["hg_peak_hr"]; rule 07d's preview: hg_window_hr).
+    # Up to the restart (lead_days) the boundary holds the calm level the
+    # spin-up ends at. From there it ramps (half-cosine) to the cut
+    # hydrograph's first value, reached where the hydrograph starts: the window
+    # start, or hg_ramp_hr after the restart if that is later. When the window
+    # starts later still (a compound run padded for the river), the ramp blends
+    # into the tide over hg_ramp_hr from the restart and the surge ramps in over
+    # the hg_ramp_hr before the window start.
     times = surge_ds["time"].values
     peak_hr = float(surge_ds.attrs["hg_peak_hr"])
     ramp_hr = float(surge_ds.attrs.get("hg_ramp_hr", 0.0))
+    before_hr = float(
+        surge_ds.attrs.get("hg_before_hr", surge_ds.attrs["hg_window_hr"])
+    )
+    start_hr = float(surge_ds.attrs["lead_days"]) * 24.0
     is_tide = isinstance(rp_yr, str) and rp_yr.strip().lower() == "tide"
     level = None if is_tide else lookup_storm_tide_at_rp(surge_ds, rp_yr, slr_m=slr_m)
-    event = storm_tide_event(
-        surge_ds,
-        times - peak_hr,
-        level,
-        slr_m=slr_m,
-        rp_yr=None if is_tide else float(rp_yr),
-    )
 
-    start_hr = float(surge_ds.attrs["lead_days"]) * 24.0
-    s = (
-        np.clip((times - start_hr) / ramp_hr, 0.0, 1.0)
-        if ramp_hr > 0
-        else (times >= start_hr).astype(float)
+    def event_at(rel_hr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        tide = storm_tide_event(surge_ds, rel_hr, None, slr_m=slr_m)
+        if is_tide:
+            return tide, np.zeros_like(tide)
+        full = storm_tide_event(
+            surge_ds, rel_hr, level, slr_m=slr_m, rp_yr=float(rp_yr)
+        )
+        return tide, np.where(rel_hr < -before_hr, 0.0, full - tide)
+
+    def weight(t0: float, length_hr: float) -> np.ndarray:
+        s = (
+            np.clip((times - t0) / length_hr, 0.0, 1.0)
+            if length_hr > 0
+            else (times >= t0).astype(float)
+        )
+        return 0.5 * (1.0 - np.cos(np.pi * s))
+
+    calm = calm_sea_levels(surge_ds, slr_m)[:, None]
+    tide, surge = event_at(times - peak_hr)
+    window_start_hr = peak_hr - before_hr
+    if window_start_hr - ramp_hr > start_hr + 1e-9:
+        tide_part = calm + weight(start_hr, ramp_hr) * (tide - calm)
+        _, surge_first = event_at(np.array([-before_hr]))
+        surge_ramp = weight(window_start_hr - ramp_hr, ramp_hr) * surge_first
+        return tide_part + np.where(times >= window_start_hr, surge, surge_ramp)
+    ramp_end_hr = max(window_start_hr, start_hr + ramp_hr)
+    first_tide, first_surge = event_at(np.array([ramp_end_hr - peak_hr]))
+    ramp = calm + weight(start_hr, ramp_end_hr - start_hr) * (
+        first_tide + first_surge - calm
     )
-    w = 0.5 * (1.0 - np.cos(np.pi * s))
-    calm = calm_sea_levels(surge_ds, slr_m)
-    return (1.0 - w) * calm[:, None] + w * event
+    return np.where(times >= ramp_end_hr, tide + surge, ramp)
 
 
 def _station_calm_levels_unrounded(surge_ds: xr.Dataset, slr_m: float) -> np.ndarray:

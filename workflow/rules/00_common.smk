@@ -179,16 +179,17 @@ def grid_resolution_m(basin_id):
 
 
 # ── storm-tide event window ──
-# Half-length (h) of the storm-tide event around its peak, for the surge shapes
-# and the boundary event; overridable per basin (window_overrides_hr), since
-# surges last hours on some coasts and days on others.
+# Minimum half-length (h) of the storm-tide event around its peak; overridable
+# per basin (window_overrides_hr), since surges last hours on some coasts and
+# days on others. The surge shapes span +-max_window_hr, which also caps it.
 _HG_CFG = config["boundary_forcings"]["surge"]["hydrograph"]
 _HG_WINDOW_OVERRIDES = {
     int(_b): _w for _b, _w in (_HG_CFG.get("window_overrides_hr") or {}).items()
 }
-for _label, _w in [("window_hr", _HG_CFG["window_hr"])] + [
+_HG_WINDOWS = [("window_hr", _HG_CFG["window_hr"])] + [
     (f"window_overrides_hr[{_b}]", _w) for _b, _w in _HG_WINDOW_OVERRIDES.items()
-]:
+]
+for _label, _w in _HG_WINDOWS + [("max_window_hr", _HG_CFG["max_window_hr"])]:
     if isinstance(_w, bool) or not isinstance(_w, (int, float)) or not _w > 0:
         raise ValueError(
             f"boundary_forcings.surge.hydrograph.{_label} must be a positive number (h), got {_w!r}"
@@ -202,9 +203,20 @@ for _label, _w in [("window_hr", _HG_CFG["window_hr"])] + [
             f"boundary_forcings.surge.hydrograph.{_label} = {_w!r} h must be a multiple of "
             f"boundary_forcings.dt_hr ({_dt:g} h), or the event peak falls between forcing time steps"
         )
+for _label, _w in _HG_WINDOWS:
+    if _w > _HG_CFG["max_window_hr"]:
+        raise ValueError(
+            f"boundary_forcings.surge.hydrograph.{_label} = {_w!r} h exceeds max_window_hr "
+            f"({_HG_CFG['max_window_hr']!r} h), the length of the surge shapes"
+        )
+_PF = _HG_CFG["protection_fraction"]
+if isinstance(_PF, bool) or not isinstance(_PF, (int, float)) or not 0 < _PF <= 1:
+    raise ValueError(
+        f"boundary_forcings.surge.hydrograph.protection_fraction must be in (0, 1], got {_PF!r}"
+    )
 
 def hydrograph_window_hr(basin_id):
-    """Return a basin's storm-tide event half-window (h): its override, else the default."""
+    """Return a basin's minimum storm-tide event half-window (h): its override, else the default."""
     return float(_HG_WINDOW_OVERRIDES.get(int(basin_id), _HG_CFG["window_hr"]))
 
 
@@ -494,6 +506,7 @@ def build_sfincs_params():
         surge_rp_yr        = lambda wildcards: scenario_params(wildcards.scenario)["surge_rp_yr"],
         compound_lag_hr    = _COMPOUND_LAG,
         river_fall_max_hr  = config["sfincs"]["boundary_setup"]["river_fall_max_hr"],
+        protection_fraction = _HG_CFG["protection_fraction"],
         # Real GloFAS flood event or synthetic wave; changing it only rebuilds scenarios.
         river_event        = config["boundary_forcings"]["river"]["event_hydrograph"],
         # Target global-mean SLR (m) × surge_forcing.nc's dimensionless

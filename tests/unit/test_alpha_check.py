@@ -17,8 +17,15 @@ def test_steady_rise_is_not_a_reversal():
     assert np.all(level_reversal_m(zs) == 0.0)
 
 
-def test_up_down_swing_counts_with_the_smaller_step():
-    zs = np.array([[0.0], [3.0], [1.0], [1.0]])
+def test_single_dip_is_not_a_swing():
+    # Chao Phraya round-1 start: overshoot, one 1 m dip, then a steady rise.
+    zs = np.array([[9.37], [11.56], [10.55], [11.09], [12.39], [13.78]])
+    assert level_reversal_m(zs)[0] == pytest.approx(0.54)
+    assert level_reversal_m(np.array([[0.0], [3.0], [1.0], [1.0]]))[0] == 0.0
+
+
+def test_sawtooth_counts_with_the_smallest_of_three_steps():
+    zs = np.array([[0.0], [3.0], [1.0], [3.5], [1.5]])
     assert level_reversal_m(zs)[0] == pytest.approx(2.0)
 
 

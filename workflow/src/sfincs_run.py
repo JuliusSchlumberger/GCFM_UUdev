@@ -31,7 +31,8 @@ logger = logging.getLogger(__name__)
 def event_timeline(
     start_hr: float,
     surge_ramp_hr: float,
-    surge_window_hr: float,
+    surge_before_hr: float,
+    surge_after_hr: float,
     surge_travel_hr: float,
     river_lead_hr: float,
     river_tail_hr: float,
@@ -42,8 +43,9 @@ def event_timeline(
     """Return (surge peak, river peak, end) in hours of an event run's forcing.
 
     start_hr: the restart. Surge part: the boundary blends from the calm level
-    over surge_ramp_hr, then surge_window_hr each side of the peak, then
-    surge_travel_hr for that peak to reach the main mouth. River part:
+    over surge_ramp_hr, then surge_before_hr to the peak and surge_after_hr
+    after it (src.surge.surge_event_window), then surge_travel_hr for that
+    peak to reach the main mouth. River part:
     river_lead_hr from the start of its ramp from the mean to its peak at the
     inflow, river_tail_hr from that peak until the event has passed the mouth
     (falling limb + travel). With both events lag_hr = river peak - surge peak,
@@ -52,7 +54,7 @@ def event_timeline(
     conditions (mean discharge; tide). The run ends when the later part ends.
     Without either event the surge part's timing holds (tide, mean discharge).
     """
-    surge_lead_hr = surge_ramp_hr + surge_window_hr
+    surge_lead_hr = surge_ramp_hr + surge_before_hr
     if surge_event and river_event:
         surge_hr = start_hr + max(surge_lead_hr, river_lead_hr - lag_hr)
         river_hr = surge_hr + lag_hr
@@ -62,7 +64,7 @@ def event_timeline(
         river_hr = surge_hr = start_hr + surge_lead_hr
     end_hr = start_hr
     if surge_event or not river_event:
-        end_hr = surge_hr + surge_window_hr + surge_travel_hr
+        end_hr = surge_hr + surge_after_hr + surge_travel_hr
     if river_event:
         end_hr = max(end_hr, river_hr + river_tail_hr)
     return surge_hr, river_hr, end_hr
@@ -440,17 +442,20 @@ def run_sfincs_subprocess(
 
 
 def level_reversal_m(zs: np.ndarray) -> np.ndarray:
-    """Return per cell the largest water-level step undone by the next output step (m).
+    """Return per cell the largest back-and-forth swing of its water level (m).
 
-    zs is (time, cell). A step up followed by a step down (or the reverse)
-    counts with the smaller of the two, so a steady rise or fall, such as a
-    flood front filling the channel, counts 0. A cell whose level turns
-    non-finite after a finite start gets inf.
+    zs is (time, cell). Three consecutive output steps that alternate in sign
+    (up-down-up or down-up-down) count with the smallest of the three. A
+    steady rise or fall, such as a flood front filling the channel, and a
+    single dip or overshoot that then recovers count 0. A cell whose level
+    turns non-finite after a finite start gets inf.
     """
     zs = np.asarray(zs, dtype=float)
     d = np.diff(zs, axis=0)
-    flip = np.sign(d[1:]) * np.sign(d[:-1]) < 0
-    rev = np.where(flip, np.minimum(np.abs(d[1:]), np.abs(d[:-1])), 0.0)
+    sgn = np.sign(d)
+    flip = (sgn[1:-1] * sgn[:-2] < 0) & (sgn[2:] * sgn[1:-1] < 0)
+    step = np.minimum(np.minimum(np.abs(d[:-2]), np.abs(d[1:-1])), np.abs(d[2:]))
+    rev = np.where(flip, step, 0.0)
     out = np.nanmax(rev, axis=0, initial=0.0)
     broke = np.isfinite(zs[0]) & ~np.isfinite(zs).all(axis=0)
     return np.where(broke, np.inf, out)

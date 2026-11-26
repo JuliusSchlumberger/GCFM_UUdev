@@ -532,7 +532,11 @@ log.info(
 )
 if obs_gdf.empty:
     raise RuntimeError("No observation points placed: no active inflow, river-bed node or mouth")
-sf.observation_points.create(locations=obs_gdf[["obs_id", "geometry"]], merge=False)
+# Named points: SFINCS 2.3.0 stops (forrtl 66) when it has to name more than 999 points itself.
+sf.observation_points.create(
+    locations=obs_gdf[["obs_id", "geometry"]].assign(name=[f"obs{i}" for i in obs_gdf["obs_id"]]),
+    merge=False,
+)
 
 # ── write ──
 # No forcing component was created, so sf.write() writes none.

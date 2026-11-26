@@ -24,7 +24,7 @@ rule build_sfincs:
         plot_forcing = figure_path("20_forcing_timeseries__{scenario}.png"),
     params:
         **build_sfincs_params(),
-        run_label          = lambda wildcards: run_label(wildcards.scenario),
+        run_label        = lambda wildcards: run_label(wildcards.scenario),
         skeleton_root      = lambda wildcards: results_path(f"{wildcards.basin_id}/sfincs_skeleton"),
         sfincs_root        = lambda wildcards: results_path(f"{wildcards.basin_id}/runs/{wildcards.scenario}/sfincs"),
         spin_up_root       = lambda wildcards: os.path.dirname(spinup_path(wildcards.basin_id, wildcards.scenario, RST_FNAME)),

@@ -411,19 +411,22 @@ longer than `calibration_max_days` fail. After each round,
 last `window_hr`.
 
 **Time-step factor and stability.** Every run of a basin uses one
-`sfincs.alpha`: 0.5, or the basin's entry in `sfincs.alpha_overrides` (0.25 for
-3279946). Rule 11 sets it for calibration and rule 12a writes it
+`sfincs.alpha`: 0.5, or the basin's entry in `sfincs.alpha_overrides`. Rule 11 sets it for calibration and rule 12a writes it
 into the skeleton, which the spin-up, event and adaptation runs inherit. An
 override is the remedy only where the cause of an instability cannot be fixed.
 
 Round 1 of rule 11, the spin-up (rule 13a), every event run (rule 15) and every
 adaptation `pre` run check the cells along the river network
 (`src.sfincs_run.level_reversal_m`, `river_network_stability`). Unstable means
-a cell's hourly level step is undone in the next hour by more than
+a cell's hourly level goes back and forth, up-down-up or down-up-down over
+three consecutive hours, with each of the three steps larger than
 `alpha_reversal_max_m` (1 m), or its level turns non-finite. A steady rise,
-such as the flood front filling the channel (up to 1.3 m/h on 3279946), counts
-0, and flooding outside the river network is not looked at. Stable runs swing
-at most 0.17 m; the Ebro at 0.5 swings 2.7-2.9 m at about 200 cells. An
+such as the flood front filling the channel (up to 1.3 m/h on 3279946), and a
+single dip or overshoot that recovers (the start-up of 3279946's round 1 near
+the inflow: 2.2 m up, 1.0 m down, 0.5 m up) count less than the threshold, and
+flooding outside the river network is not looked at. The Ebro production
+spin-up and event runs swing at most 0.01 m; its event runs with check valves
+of c = 1000 (`analysis/dike_drainage.py`) swing 1.8-2.0 m at 100-133 cells. An
 unstable run stops its rule with the swing, the worst cell and the remedy
 (`src.sfincs_run.stop_failed_run`); its map is kept as
 `sfincs_map.unstable.nc`, since Snakemake deletes a failed job's outputs. A
@@ -645,12 +648,16 @@ search radii 10-1000 km). Return levels are exact table lookups at the
 tabulated return periods; each station forces the nearest water-level boundary
 cell within `water_level_buffer_m`, and SFINCS interpolates between them. With
 hydrographs enabled the event is the average tide plus a surge shape peaking on
-tidal high water over ±`window_hr` (60 h), shapes taken from
-historic GTSM events near each return level (HGRAPHER, Dullaart et al., 2023;
-GTSMv3 hourly reanalysis 1950-2024). Outside the window the average tide
+tidal high water, shapes taken from historic GTSM events near each return level
+(HGRAPHER, Dullaart et al., 2023; GTSMv3 hourly reanalysis 1950-2024) over
+±`max_window_hr` (240 h), long enough that the slow tails of multi-day surges
+are not cut. Outside the shapes the average tide
 repeats with its own period (the lag of its highest autocorrelation in 11-26 h).
-From the restart the boundary blends from the spin-up's calm level into the
-event with a half-cosine weight over `hydrograph.ramp_hr`. In `river_only` the
+The event is the hydrograph cut at its window start (below). From the restart
+the boundary ramps (half-cosine, `hydrograph.ramp_hr`) from the spin-up's calm
+level to the cut hydrograph's first value. When a compound run waits for the
+river, the sea instead blends into the average tide after the restart, and the
+surge ramps in over the `ramp_hr` before its window start. In `river_only` the
 sea boundary is flat at `-(gebco_max_depth_m + 0.5)` m.
 
 **Peak travel times (rule `event_timing`).** Per scenario
@@ -676,16 +683,22 @@ the restart and has two parts:
   of `Q_start` to its peak, and after the peak until the main inflow falls below
   `Q_start` again (at most `river_fall_max_hr`, 100 h), plus the river travel
   time to the main mouth;
-- surge event: the blend from the calm sea (`hydrograph.ramp_hr`), `window_hr`
-  (60 h) each side of the peak, plus the surge travel time to the main mouth.
+- surge event: the blend from the calm sea (`hydrograph.ramp_hr`), then each
+  limb until the storm-tide envelope (tidal high water plus the surge, above the
+  calm level) falls below `protection_fraction` (0.5) of the coastal protection
+  level at the station where it stays above longest, at least `window_hr`
+  (60 h) and at most `max_window_hr` (`src.surge.surge_event_window`), plus the
+  surge travel time to the main mouth. SLR raises the calm level, not the
+  envelope, so it does not lengthen the event. Ebro: protection 0.45 m above
+  calm, 100-year event 69 h before and 91 h after the peak; Chao Phraya: 2.18 m,
+  64 h and 60 h.
 
 With both, the river peaks `compound.lag_hr` after the surge peak (negative:
 before); `auto` sets it to surge minus river travel time, so both peaks reach the
 main mouth together. The part that needs more time before its peak starts at the
 restart, the other waits in mean conditions (mean discharge, the average tide),
-and the run ends when the later part ends. On the present-day 100-year events
-the run ends 182 h (Ebro river), 174 h (Ebro coast), 203 h (Ebro compound),
-355 h, 222 h and 362 h (Chao Phraya) after `tref`. The timeline is set in rule
+and the run ends when the later part ends. On the present-day 100-year river
+events the run ends 182 h (Ebro) and 355 h (Chao Phraya) after `tref`. The timeline is set in rule
 14, so a new lag or window reruns the event runs only, not the crest
 calibration.
 

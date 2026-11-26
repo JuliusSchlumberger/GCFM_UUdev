@@ -59,7 +59,7 @@ from src.sfincs_run import (
     read_stability,
     write_sfincs_inp,
 )
-from src.surge import build_design_surge_matrix
+from src.surge import build_design_surge_matrix, surge_event_window
 
 # ── logging ──
 setup_logging(snakemake.log[0], verbose=True)
@@ -109,6 +109,7 @@ compound_lag_hr = (
     else float(snakemake.params.compound_lag_hr)
 )
 river_fall_max_hr = float(snakemake.params.river_fall_max_hr)
+protection_fraction = float(snakemake.params.protection_fraction)
 river_event = snakemake.params.river_event
 # FLOPROS riverine protection RP (rule 03): its discharge starts a big event.
 with open(snakemake.input.protection_levels) as _f:
@@ -168,8 +169,9 @@ active = river_ds.has_glofas.values.astype(bool) & ~outflow_crossing_mask(
 # River event: held at the mean, ramped up to Q_start, then the scaled GloFAS
 # event from its last upward crossing of Q_start before the peak until it falls
 # below Q_start (at most river_fall_max_hr after the peak), plus the travel to
-# the main mouth. Surge event: the blend from the calm sea, window_hr each side
-# of the peak, plus the travel to the main mouth. The peaks meet at the mouth
+# the main mouth. Surge event: the blend from the calm sea, each limb until the
+# storm tide falls below protection_fraction x the protection level (at least
+# window_hr), plus the travel to the main mouth. The peaks meet at the mouth
 # (lag); the part that needs more time before its peak starts at the restart
 # (src.sfincs_run.event_timeline).
 hydrograph_mode = "hg_peak_hr" in surge_ds.attrs
@@ -221,10 +223,22 @@ if hydrograph_mode:
             f"below it again {end_hr - peak_p:.0f} h after (cap {river_fall_max_hr:.0f} h), "
             f"then {river_travel_hr:.1f} h to the main mouth"
         )
+    min_window_hr = float(surge_ds.attrs["hg_window_hr"])
+    surge_before_hr = surge_after_hr = min_window_hr
+    if _is_event(surge_rp_yr):
+        surge_before_hr, surge_after_hr = surge_event_window(
+            surge_ds, surge_rp_yr, min_window_hr, protection_fraction, dt_hr
+        )
+        log.info(
+            f"Surge event: {surge_before_hr:.0f} h before and {surge_after_hr:.0f} h after the peak "
+            f"(at least {min_window_hr:g} h; storm tide above {protection_fraction:g} x the protection "
+            f"level {float(surge_ds['protection_level'].mean()):.2f} m above calm)"
+        )
     surge_peak_hr, river_peak_hr, sim_duration_hr = event_timeline(
         start_hr,
         float(surge_ds.attrs.get("hg_ramp_hr", 0.0)),
-        float(surge_ds.attrs["hg_window_hr"]),
+        surge_before_hr,
+        surge_after_hr,
         surge_travel_hr,
         river_lead_hr,
         river_tail_hr,
@@ -239,6 +253,7 @@ if hydrograph_mode:
     # The builders read only the time axis, the attrs and non-time variables.
     surge_ds = surge_ds.drop_dims("time").assign_coords(time=event_times_hr)
     surge_ds.attrs["hg_peak_hr"] = surge_peak_hr
+    surge_ds.attrs["hg_before_hr"] = surge_before_hr
     surge_ds.attrs["lead_days"] = start_hr / 24.0
     river_ds = river_ds.drop_dims("time").assign_coords(time=event_times_hr)
     river_ds.attrs["lead_days"] = (river_peak_hr - river_period_hr / 2.0) / 24.0

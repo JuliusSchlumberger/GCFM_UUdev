@@ -3,6 +3,89 @@
 Newest changes first. See `docs/methods.md` for the current description of how
 the pipeline works; this file only describes *what changed and why*.
 
+# 2026-11-26: dike drainage figures for the paper (- JS)
+
+- `analysis/dike_drainage.py`: figures cut to the three the paper uses. Removed the protected-land time series, summary-metric and peak-vs-end figures (old fig1, fig3, fig4) and their code; `dike_drainage_peak_vs_end.csv` stays, the report reads it.
+- River-event maps renamed `fig1_river_maps_<delta>` and transposed to 3 rows (max. depth, duration, depth at end) × 5 columns (dike representations), panels laid out in mm to fill the 180 mm width (138 mm tall for the Ebro, was 285 mm with wide gaps).
+- Recession figure renamed `fig2_recession` (was fig5), columns ordered river, coastal, compound, and drawn over the whole run (x: time since event start, forcing peak as a dashed line; y: share of the run's own peak) instead of from the forcing peak on.
+- fig1 and figS1 read the extended runs (whole run, 168 h after the event end) instead of the event runs; `run --extended` also runs the valve-coefficient variants (c 20 river, c 1000 all three events) so figS1 covers the whole run. Ebro: c 20 and c 100 end the same (river event, water on comparable land 0.61 Mm³ for both after 168 h, against 3.16 Mm³ without valves; on all protected land 11.0 and 10.9 Mm³ against 14.8); c 1000 is unstable in the river and compound events (max. swing 2.0 and 1.8 m), as in the event runs, and is left out; stable in the coastal event.
+- figS1: one legend for all panels below them (was in panels a and c, over the data); the coefficient lines named like the other representations.
+- `report` reads the extended runs and writes `dike_drainage_report_<delta>.md` beside the figures in `<results_dir>/figures/analysis/dike_drainage/` (was `dike_drainage_report.md` in the basin folder, from the event runs). New in it: comparable land and recession definitions, key results as recession on comparable land (hours to half, share left 168 h after the forcing peak), the valve-coefficient comparison, and recession tables for area and volume on comparable and all protected land.
+- Files of the old figure names and the old report deleted from `<results_dir>/figures/analysis/dike_drainage/` and `<results_dir>/2433835/figures/analysis/dike_drainage/`.
+
+# 2026-11-23: surge event length from the protection level (- JS)
+
+> **⚠ KIARA, PLEASE REVIEW:** rule 17b `adapt_build_forcing_pre` reuses `14_build_sfincs.py` and the shared `build_sfincs_params` (new param `protection_fraction`), so adaptation runs with a surge return period get the same longer, asymmetric surge window as the production runs. Please check that the pre/post adaptation comparisons still line up with the baseline runs.
+
+- `config/config.yml` `boundary_forcings.surge.hydrograph`:
+  - `window_hr` (60 h) and `window_overrides_hr` are now the minimum half-window.
+  - New: `protection_fraction` (0.5) and `max_window_hr` (240 h).
+- **Shapes:** rule 07c builds the surge shapes over ±`max_window_hr` instead of ±60 h, and rule 07d carries the whole span into `surge_forcing.nc`.
+  - **Why:** the ±60 h window cut the Ebro shapes. Of the GTSM events matched to the 100-year level, 85 % are still above 5 % of their peak 60 h after it (median 101 h to 5 %, 117 h to zero surge). The cut shape fell from 0.22–0.27 of its peak at 54 h to 0 at 60 h.
+- **Event length (rule 14, `src.surge.surge_event_window`):** each limb of a surge event runs until the storm-tide envelope falls below `protection_fraction` × the coastal protection level, and never less than 60 h.
+  - The envelope is tidal high water plus the surge, above the calm level. It is taken at the station that stays above longest.
+  - SLR raises the calm level, not the envelope, so it does not lengthen the event. Counting it would keep Ebro's +0.3 m runs above the 0.22 m threshold for the whole cap.
+  - `src.sfincs_run.event_timeline` takes separate before and after windows.
+- **Ramp (`src.surge._hydrograph_surge_matrix`):** the hydrograph is cut at its window start. Rule 14 stores `hg_before_hr`; the rule 07d preview uses `hg_window_hr`.
+  - From the restart, the boundary ramps from calm to the cut hydrograph's first value. It used to blend into the moving tide plus surge.
+  - Ebro 100-year: −0.05 → 0.08 m over 6 h. The largest hourly step is 0.035 m, against 0.042 m in the current `sfincs.bzs`.
+  - In a compound run padded for the river, the sea ramps into the tide after the restart, and the surge ramps in over the 6 h before its window start.
+- **Effect** (computed from the existing GTSM data and forcing, not yet rerun through the pipeline):
+
+  | basin | protection above calm | 100-year limbs, before / after peak (was 60 / 60 h) | 500-year limbs | run, ramp + window |
+  |---|---|---|---|---|
+  | Ebro (2433835) | 0.45 m | 69 / 91 h | 74 / 102 h | 126 → 166 h (100-year) |
+  | 3279946 | 2.18 m | 64 / 60 h | 68 / 60 h | 126 → 130 h |
+
+  - The Ebro boundary no longer drops sharply to calm at ±60 h.
+- **Reruns:** rules 07c and 07d onward for every basin with a surge (rule 11 included, through `surge_forcing.nc`), then all surge scenarios.
+- `docs/methods.md` describes the new window. The coast and compound run-end times are dropped from it until the reruns.
+
+# 2026-11-23: Chao Phraya at alpha 0.5; coastal dike with check valves (- JS)
+
+- `config/config.yml`: `sfincs.alpha_overrides` emptied; the 3279946 entry (0.25) dated from before the stability check ignored single dips, so every basin now runs at `sfincs.alpha` 0.5. The Chao Phraya is rebuilt from rule 11; its dike drainage runs restart on the new build. Docs no longer name a basin override.
+
+- `analysis/dike_drainage.py`: fifth dike representation, coastal dike only with check valves (`coastal_dike_only_check_valves_c100`): the valves of the all-dikes valve run on the kept coastal faces (`write_check_valves` takes the weir file), spun up separately with the valves. The experiment is now all or coastal dikes, each with and without valves, plus no dikes; "weirs only" is labelled "all dikes" in the figures. Ebro: 1,765 valves on 1,840 coastal faces, all runs stable (swing ≤ 0.001 m). Against the coastal dike without valves, the peak flooded land drops on the river event from 244.7 to 184.9 km² and the end from 232.9 to 167.6 km²; compound 250.1 → 232.8 km² peak, 231.9 → 189.5 km² end; coastal 183.6 → 182.0 km² peak, 169.5 → 158.7 km² end.
+- Fig. 1 plots flooded protected land and water on it in absolute terms instead of the change since the event start: without dikes 154 km² of it is wet before the event (coastal dike only 28 km²), which the change hid (compound event, no dikes: 85 km² added, 239 km² at the peak). Fig. 4's caption says each run is measured against its own start.
+- Recession test (`run --extended`, `summary --extended`, `recession`): the five representations rerun with each event continued 168 h, discharge falling from its last value to the mean along the mirrored rising limb (Ebro river: 2,962 → 289 m³/s in 55 h; compound 2,622 → 289 in 50 h) and the sea level blended to calm over 6 h; the summary downscales the hourly maps with a pixel-to-cell lookup built once per run instead of hydromt's per-map reprojection (identical depths and wet masks on 5 test hours of the Ebro compound no-dike run; 1.2 → 0.15 s per map, all hourly maps read at once); recession of the added flooded area and volume on the comparable land per scenario (protected land dry in the first hour of the no-dike run; land wet then lies below the open water level without dikes), tide removed with a 13 h running mean; t75/t50/t25 per run in `extended/dike_drainage_recession.csv`, `fig5_recession`. Reason: the event runs end 0–60 h after the peak with the river still at 80 % of its peak discharge, too early to see whether dikes with valves drain as fast as no dikes. Times count from the forcing peak (river and compound: peak discharge, run hour 79; coastal: peak sea level, run hour 66), the same moment for every representation. Ebro, 15 runs, all stable; on the comparable land (river/compound/coastal), hours from the forcing peak until half the added water volume is gone and share left 168 h after the forcing peak: no dikes 64/52/33 h, 12/7/8 %; all dikes + check valves 38/42/32 h, 5/7/5 %; all dikes 38/43/– h, 27/26/94 %; coastal dike + check valves 64/60/51 h, 14/9/18 %; coastal dike only 104/112/67 h, 20/20/23 % (– not reached). With check valves the diked runs drain as fast as or faster than no dikes and keep the same or less water; without valves 26–27 % stays behind the riverbank dikes. In the coastal event the riverbank dikes keep the comparable land nearly dry (peak 0.04 km², 6,000 m³), so its shares there carry no weight. On all protected land, including the land wet without dikes from the start, the diked runs keep 65–96 % of the added volume after a week against 5–9 % without dikes: that water lies on land that is wet without dikes anyway.
+- `summary` keeps the rows and maps of runs already summarised and not rerun since; `--recompute` redoes all.
+
+# 2026-11-22: Chao Phraya arm width 35 m (- JS)
+
+- `config/sword_width_corrections.csv`: 3279946 reach 44306300365 from 42 m to 35 m. Rule 11 round 1 stopped on the bifurcation check at 44306300275: SFINCS sent 0.724 of the flow down 44306200025 against a routed 0.667 (error 0.057, tolerance 0.05). With 35 m the routed share becomes 0.706 / 0.294; SFINCS gives 0.746 (error 0.040, passes). Every 3279946 rule from 02 reruns.
+- Rule 12a writes a name for every observation point (`obs<obs_id>`) into `sfincs.obs`. SFINCS 2.3.0 stopped at start-up (forrtl severe 66, internal write overflow) when it had to name more than 999 unnamed points itself; the Chao Phraya has 1,001. Point order and output are unchanged; only the station names in `sfincs_his.nc` differ.
+
+# 2026-11-22: stability check ignores single dips (- JS)
+
+- `src.sfincs_run.level_reversal_m` counts a swing only when a river-network cell's hourly level alternates twice in a row (up-down-up or down-up-down), with the smallest of the three steps; before, any step undone by the next hour counted with the smaller of the two. The threshold (`sfincs.alpha_reversal_max_m`, 1 m) is unchanged.
+- **Why:** Chao Phraya (3279946) rule 11 round 1 at alpha 0.25 stopped on a start-up dip near the inflow: 11 cells rising 2.2 m, falling 1.0 m and rising again within the first 10 h of 195 h (swing 1.00-1.01 m). That is not an oscillation.
+- **Effect:**
+  - Chao Phraya round 1: largest swing 1.01 → 0.55 m, now passes.
+  - Ebro (2433835): production spin-up and events stay stable (at most 0.004 m). Its check-valve runs at c = 1000 stay unstable (river 2.79 → 2.0 m, compound 2.27 → 1.8 m).
+- `analysis/dike_drainage.py summary` recomputes the check per run instead of reading `stability.csv`.
+- `analysis/dike_drainage.py` also compares the peak of each run with its end, from the existing runs: start, peak and end of flooded land, water on land, flooded protected land, water on protected land and urban area flooded, and the share of what the event added left at the end (`dike_drainage_peak_vs_end.csv`, report table, `fig4_peak_vs_end`).
+- `config/config.yml`: the `alpha_reversal_max_m` comment describes the new check.
+
+# 2026-11-21: dike drainage analysis, check valves against weirs only, coastal dike only and no dikes (- JS)
+
+- New `analysis/dike_drainage.py` (`run`, `summary`, `figures`, `report`).
+  - It compares the production event runs (dike = SFINCS weirs) with three variants:
+    - weirs + a SFINCS check valve (drainage type 3, Q = c sqrt(dh), land to water only) on every weir face;
+    - coastal dike only: weir faces with an open-sea cell (`zsini_sea_cells_on_grid`) on one side kept, riverbank faces removed, from its own spin-up;
+    - no dikes, from its own no-dike spin-up.
+  - Variant runs go to `<results_dir>/../dike_drainage_runs/`. Tables, maps and `dike_drainage_report.md` go to `<results_dir>/<basin>/figures/analysis/dike_drainage/`; the figures, for several deltas together (`figures --basins`), to `<results_dir>/figures/analysis/dike_drainage/`.
+  - Pipeline outputs are untouched. The recomputed weirs-only flood metrics match `flood_metrics.csv` exactly.
+  - New tests in `tests/unit/test_dike_drainage.py`.
+- **Why:** with weirs only, overtopped water below the crest cannot drain back, so floodplains stay flooded after the river falls.
+- **Result on the Ebro, the three 100-year scenarios at 0 m SLR, all runs stable:**
+  - **Check valves** (3,147 of 3,327 weir faces, c = 100 m^2.5/s) leave peak extent, urban exposure and mean flood duration nearly unchanged: river 95.6 → 92.9 km², compound 185.3 → 183.6 km².
+  - **End of the run:** they reduce the area still flooded by 6 % (river) and 5 % (compound), and the share of event water left on the protected land from 89 % to 78 % (river) and from 96 % to 84 % (compound).
+  - **Valve strength:** c = 20 gives the same as c = 100. c = 1000 is unstable on the river and compound events (hourly swings 2.8 and 2.3 m on the river network, starting at hour 65 at valve land cells in the upper river, rows 438-444); on the coastal event it equals c = 100.
+  - **No dikes:** 1.4 to 14 times more land floods at the peak; 154 km² of the protected land already lies under the calm sea and tide before the event.
+  - **Coastal dike only** (1,840 coastal faces kept, 1,487 riverbank faces removed; 28 km² of protected land wet at the start):
+    - The river event floods 244.7 km² at the peak, more than without any dike (222.3 km²). All of the added water stays behind the coastal dike to the end of the run (232.9 km² still flooded).
+    - The coastal event floods 183.6 km² against 16.3 km² with all dikes: the storm tide enters through the river mouth and spills over the unprotected banks.
+
 # 2026-11-20: pocket cells beside the weir lowered to their crest (- JS)
 
 - **What changed:**

@@ -21,6 +21,7 @@ from src.surge import (
     sinusoidal_wave,
     storm_tide_at_rp_interpolated,
     storm_tide_event,
+    surge_event_window,
 )
 
 _LEAD_DAYS = 1.0
@@ -52,7 +53,9 @@ def _surge_ds(with_hydrograph: bool = False) -> xr.Dataset:
             np.broadcast_to(shape, (2, hg_rps_yr.size, hg_t.size)).copy(),
         )
         ds = ds.assign_coords(hg_time_hr=("hg_time", hg_t), hg_rp_yr=hg_rps_yr)
-        ds.attrs.update(hg_peak_hr=_LEAD_DAYS * 24.0 + 12.0, hg_ramp_hr=2.0)
+        ds.attrs.update(
+            hg_peak_hr=_LEAD_DAYS * 24.0 + 6.0, hg_ramp_hr=2.0, hg_window_hr=4.0
+        )
     return ds
 
 
@@ -129,6 +132,40 @@ def test_design_matrix_with_hydrograph_peaks_at_storm_tide_at_rp_from_calm_start
     assert np.all(tide_only.max(axis=1) < level)
 
 
+def _row(ds, m, t_hr):
+    return m[:, int(np.flatnonzero(np.isclose(ds["time"].values, t_hr))[0])]
+
+
+def test_ramp_rises_from_calm_to_the_cut_hydrographs_first_value():
+    # Restart 24 h, ramp 2 h, peak 30 h, window 4 h: the cut hydrograph starts at 26 h.
+    ds = _surge_ds(with_hydrograph=True)
+    m = build_design_surge_matrix(ds, 10)
+    level = lookup_storm_tide_at_rp(ds, 10)
+    first = storm_tide_event(ds, np.array([-4.0]), level, rp_yr=10.0)[:, 0]
+    calm = calm_sea_levels(ds)
+    np.testing.assert_allclose(_row(ds, m, 24.0), calm)
+    np.testing.assert_allclose(_row(ds, m, 26.0), first)
+    np.testing.assert_allclose(_row(ds, m, 25.0), 0.5 * (calm + first))
+    assert np.all(_row(ds, m, 20.0) == calm)
+
+
+def test_padded_window_ramps_into_tide_then_ramps_the_surge_in_before_its_start():
+    # Window start at 28 h, more than one ramp after the restart: tide from
+    # 24-26 h, surge ramped in over 26-28 h, the cut hydrograph from 28 h.
+    ds = _surge_ds(with_hydrograph=True)
+    ds.attrs["hg_before_hr"] = 2.0
+    m = build_design_surge_matrix(ds, 10)
+    tide_only = build_design_surge_matrix(ds, "Tide")
+    np.testing.assert_allclose(_row(ds, m, 26.0), _row(ds, tide_only, 26.0))
+    full = storm_tide_event(
+        ds, np.array([-2.0]), lookup_storm_tide_at_rp(ds, 10), rp_yr=10.0
+    )[:, 0]
+    np.testing.assert_allclose(_row(ds, m, 28.0), full)
+    surge_27 = _row(ds, m, 27.0) - _row(ds, tide_only, 27.0)
+    surge_28 = full - _row(ds, tide_only, 28.0)
+    np.testing.assert_allclose(surge_27, 0.5 * surge_28)
+
+
 def test_storm_tide_event_hits_peak_and_is_tide_outside_window():
     ds = _surge_ds(with_hydrograph=True)
     rel_hr = np.linspace(-20.0, 20.0, 81)
@@ -142,6 +179,37 @@ def test_storm_tide_event_hits_peak_and_is_tide_outside_window():
     np.testing.assert_allclose(event[:, outside], tide[:, outside])
     with pytest.raises(ValueError, match="rp_yr is required"):
         storm_tide_event(ds, rel_hr, level)
+
+
+def _with_protection(level_m: float) -> xr.Dataset:
+    ds = _surge_ds(with_hydrograph=True)
+    ds["protection_level"] = ("station", np.full(2, level_m))
+    return ds
+
+
+def test_surge_window_ends_where_the_wider_station_falls_below_half_protection():
+    # Triangle shape over +-6 h, high water 0.5 m; station 1 has the larger
+    # surge (2.84 m), so its envelope 0.5 + 2.84 (1 - |t|/6) drops below
+    # 0.5 x 2.0 m at |t| = 4.94 h -> first sample below at 5.0 h.
+    ds = _with_protection(2.0)
+    assert surge_event_window(ds, 100.0, 1.0, 0.5, 1.0) == (5.0, 5.0)
+    assert surge_event_window(ds, 100.0, 5.5, 0.5, 1.0) == (5.5, 5.5)
+
+
+def test_surge_window_grows_with_return_period_and_shrinks_with_protection_fraction():
+    ds = _with_protection(2.0)
+    rp10, rp100 = (surge_event_window(ds, rp, 0.5, 0.5, 0.5)[1] for rp in (10.0, 100.0))
+    assert rp100 >= rp10
+    assert surge_event_window(ds, 100.0, 0.5, 0.8, 0.5)[1] < rp100
+
+
+def test_surge_window_is_the_minimum_below_and_the_shape_extent_above():
+    assert surge_event_window(_with_protection(50.0), 100.0, 2.0, 0.5, 1.0) == (
+        2.0,
+        2.0,
+    )
+    # Threshold below tidal high water: never falls below -> capped at the shapes' +-6 h.
+    assert surge_event_window(_with_protection(0.5), 100.0, 2.0, 0.5, 1.0) == (6.0, 6.0)
 
 
 def test_load_mdt_clips_descending_lat_0_360_file_to_bbox(tmp_path):

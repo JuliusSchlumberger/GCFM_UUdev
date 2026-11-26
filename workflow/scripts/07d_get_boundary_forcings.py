@@ -284,7 +284,7 @@ if hg_cfg["enabled"]:
             snakemake.input.storm_tide_hydrographs,
             stations.geometry.x.to_numpy(),
             stations.geometry.y.to_numpy(),
-            hg_window_hr,
+            float(snakemake.params.hydrograph_max_window_hr),
         )
     )
     max_match_km = float(hg_cfg["max_match_km"])
@@ -345,7 +345,7 @@ if hg_cfg["enabled"]:
         surge_ds["water_level"].attrs,
     )
     log.info(
-        f"Storm-tide hydrographs: {len(hg_time_hr)} steps (+-{hg_window_hr:g} h), peak at "
+        f"Storm-tide hydrographs: {len(hg_time_hr)} steps (+-{hg_time_hr[-1]:g} h), peak at "
         f"{hg_peak_hr:.0f} h, tide high water [{hg_tide.max(axis=1).min():.2f}, "
         f"{hg_tide.max(axis=1).max():.2f}] m (local MSL), match distance <= {np.nanmax(hg_match_km):.2f} km"
     )
