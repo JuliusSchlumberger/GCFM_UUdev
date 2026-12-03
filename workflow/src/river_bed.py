@@ -2,9 +2,9 @@
 
 Entry point: :func:`estimate_river_bed` (rule modelled_depth_estimation, round 0).
 
-At the low Froude numbers of these rivers the water-surface slope equals the
-friction slope, also in backwater, so the local depth follows from Manning
-with the surface slope; the surface places the bed.
+Steady 1D energy gives the friction slope from the water-surface slope and the
+change of velocity head, also in backwater, so the local depth follows from
+Manning at that slope; the surface places the bed.
 
 1. Surface and slope: rule 10's node table (src.water_surface), on the same
    node network: the smoothed FathomDEM level, mouths pinned at
@@ -12,7 +12,9 @@ with the surface slope; the surface places the bed.
 2. Depth: Manning normal depth of a rectangular channel (the section of the
    GVF solver) at ``max(slope, slope_floor)``: normal depth diverges on a flat
    surface, so the floor bounds it there while the surface keeps its own
-   slope. Q is the GloFAS design discharge (mean or bankfull, rule 11) routed
+   slope. With ``velocity_head``, the slope is the friction slope
+   S_surface - d(u^2/2g)/dx (:func:`velocity_head_depth`), floored the same
+   way. Q is the GloFAS design discharge (mean or bankfull, rule 11) routed
    through the network, W the SWORD node width scaled so each reach's median
    matches the pipeline reach width (manual corrections included), as a
    running median and mean along the network (``width_smoothing_m``) that run
@@ -53,8 +55,13 @@ from src.gvf_solver import fit_width_depth, forward_network, normal_depth
 from src.gvf_target import (
     NODE_WATER_BODY,
     GvfNetwork,
+    branch_nodes,
     build_node_network,
+    main_path_edges,
+    main_path_neighbours,
+    main_path_slope,
     main_reaches,
+    node_discharge,
     orient_downstream,
     smooth_on_network,
 )
@@ -62,6 +69,7 @@ from src.io import require_keys
 from src.river_network import build_downstream_adjacency, normalize_reach_id
 
 log = logging.getLogger(__name__)
+
 
 CFG_KEYS = (
     "design_discharge",
@@ -76,6 +84,7 @@ CFG_KEYS = (
     "bed_method",
     "slope_resolved_min",
     "inversion_width_exponent_fallback",
+    "velocity_head",
 )
 BED_METHODS = ("manning", "manning_sea_inversion")
 _ROW_CHUNK = 500
@@ -102,6 +111,7 @@ class RiverBed:
     mean_level_m: np.ndarray
     sea_level_m: float
     inverted: np.ndarray  # depth from the sea inversion, not Manning
+    friction_slope: np.ndarray  # slope the Manning depth is computed at
 
     @property
     def informative(self) -> np.ndarray:
@@ -128,6 +138,7 @@ class RiverBed:
                 "informative": self.informative,
                 "slope": self.slope,
                 "depth_slope": self.depth_slope,
+                "friction_slope": self.friction_slope,
                 "on_floor": self.on_floor,
                 "inverted": self.inverted,
                 "width_m": self.width_m,
@@ -177,6 +188,7 @@ def node_widths(
     sword_nodes: pd.DataFrame,
     smoothing_m: float,
     spacing_m: float = 500.0,
+    reach_q: dict[str, float] | None = None,
 ) -> np.ndarray:
     """SWORD node width per node, scaled to the reach width, smoothed along the network.
 
@@ -184,7 +196,10 @@ def node_widths(
     without SWORD nodes take the reach width. A running median over
     ``smoothing_m`` drops single-node spikes, a running mean over the same
     length (src.gvf_target.smooth_on_network) spreads the steps the per-reach
-    scaling leaves at reach boundaries; both run across reach boundaries.
+    scaling leaves at reach boundaries; both run across reach boundaries. With
+    ``reach_q``, they cross a bifurcation or confluence only along the largest-Q
+    path (src.gvf_target.main_path_edges), so an arm keeps its own width
+    instead of taking the main channel's over its first ``smoothing_m / 2``.
     """
     owner = np.asarray(net.owner)
     width = np.array([reach_width.get(o, np.nan) for o in owner], dtype=float)
@@ -205,13 +220,37 @@ def node_widths(
         width[order] = g["width"].to_numpy(float)[idx] * scale
     if smoothing_m <= 0:
         return width
-    a, b, d = _edges(net)
+    edges = net.node_edges() if reach_q is None else main_path_edges(net, reach_q)
+    a, b, d = (np.array(c) for c in zip(*[e for e in edges if e[2] > 0]))
     n = net.n_nodes
     graph = csr_matrix((np.r_[d, d], (np.r_[a, b], np.r_[b, a])), shape=(n, n))
     median = np.array(
         [np.nanmedian(width[j]) for j, _ in _neighbours(graph, smoothing_m / 2.0)]
     )
-    return smooth_on_network(median, net.node_edges(), smoothing_m, spacing_m)
+    return smooth_on_network(median, edges, smoothing_m, spacing_m)
+
+
+def junction_depth(
+    net: GvfNetwork,
+    reach_q: dict[str, float],
+    level: np.ndarray,
+    depth: np.ndarray,
+) -> np.ndarray:
+    """Return depth with each branch node's bed the mean of its largest-Q neighbours' beds.
+
+    At a bifurcation or confluence the slope spans the main channel and the
+    largest arm and the width is smoothed over all arms; a Manning depth from
+    that mix stands metres above or below both neighbours. The mean of the beds
+    of the nodes the slope is taken from (src.gvf_target.main_path_neighbours)
+    lies between them. Branch nodes at a network end keep their depth.
+    """
+    best_up, best_dn = main_path_neighbours(net, reach_q)
+    bed = level - depth
+    out = depth.copy()
+    for i in branch_nodes(net):
+        if i in best_up and i in best_dn:
+            out[i] = level[i] - 0.5 * (bed[best_up[i][1]] + bed[best_dn[i][1]])
+    return out
 
 
 def manning_depth(q, w, n_manning: float, s) -> np.ndarray:
@@ -226,6 +265,53 @@ def manning_depth(q, w, n_manning: float, s) -> np.ndarray:
         for a, b, c in zip(q.ravel(), w.ravel(), s.ravel())
     ]
     return np.asarray(h, float).reshape(q.shape)
+
+
+def velocity_head_depth(
+    net: GvfNetwork,
+    reach_q: dict[str, float],
+    width: np.ndarray,
+    n_manning: float,
+    surface_slope: np.ndarray,
+    slope_floor: float,
+    froude_cap: float,
+    smoothing_m: float,
+    spacing_m: float,
+    tol_m: float = 1e-3,
+    max_iter: int = 30,
+) -> tuple[np.ndarray, np.ndarray, int]:
+    """Manning depth at the friction slope S_f = S_surface - d(u^2/2g)/dx; return (depth, S_f, iterations).
+
+    Steady 1D energy, d(z + u^2/2g)/dx = -S_f with x downstream, u = Q / (W h)
+    in a rectangular channel; at constant width d(u^2/2g)/dx = -Fr^2 dh/dx,
+    the term the GVF solver keeps in its (1 - Fr^2) denominator. Fixed-point
+    iteration from the Manning depth at the surface slope. The velocity head
+    is smoothed over ``smoothing_m`` and differenced along the largest-Q path,
+    as rule 10 takes the surface slope, so both terms of S_f span the same
+    length; node to node, the iteration diverges on edges shorter than about
+    0.3 h Fr^2 / S (Ebro inflow: 66 m edge, depth 4.5 -> 1.5 m). u capped at
+    the ``froude_cap`` Froude number, S_f floored at ``slope_floor``.
+    """
+    q = node_discharge(net, reach_q)
+    edges = net.node_edges()
+    sf = np.maximum(surface_slope, slope_floor)
+    depth = manning_depth(q, width, n_manning, sf)
+    w = np.maximum(width, 1.0)
+    for k in range(1, max_iter + 1):
+        h = np.maximum(depth, 1e-3)
+        u = np.minimum(q / (w * h), froude_cap * np.sqrt(9.81 * h))
+        head = smooth_on_network(u**2 / (2 * 9.81), edges, smoothing_m, spacing_m)
+        sf = np.maximum(
+            surface_slope + main_path_slope(net, head, reach_q), slope_floor
+        )
+        new = manning_depth(q, width, n_manning, sf)
+        change = float(np.max(np.abs(new - depth))) if new.size else 0.0
+        depth = new
+        if change <= tol_m:
+            return depth, sf, k
+    raise RuntimeError(
+        f"velocity-head depth did not converge in {max_iter} iterations (last change {change:.3f} m)"
+    )
 
 
 def surface_on_network(net: GvfNetwork, surface_nodes: pd.DataFrame) -> pd.DataFrame:
@@ -378,10 +464,37 @@ def estimate_river_bed(
         )
     )
     width = node_widths(
-        net, reach_width, sword_nodes, float(cfg["width_smoothing_m"]), spacing
+        net,
+        reach_width,
+        sword_nodes,
+        float(cfg["width_smoothing_m"]),
+        spacing,
+        reach_q={r: float(reach_q.get(r, 0.0)) for r in net.reach_ids},
     )
-    q = np.array([reach_q.get(o, 0.0) for o in net.owner], float)
-    depth = manning_depth(q, width, manning_n, depth_slope)
+    q = node_discharge(net, reach_q)
+    if cfg["velocity_head"]:
+        depth, friction_slope, iterations = velocity_head_depth(
+            net,
+            {r: float(reach_q.get(r, 0.0)) for r in net.reach_ids},
+            width,
+            manning_n,
+            slope,
+            floor,
+            float(cfg["froude_cap"]),
+            float(
+                surface_cfg["single_smoothing_m"]
+                if surface_cfg["surface_fit"] == "single"
+                else surface_cfg["slope_smoothing_m"]
+            ),
+            spacing,
+        )
+        log.info(
+            f"River bed: velocity-head term in {iterations} iteration(s); friction / surface slope "
+            f"p5/50/95 {np.round(np.percentile(friction_slope / depth_slope, [5, 50, 95]), 3).tolist()}"
+        )
+    else:
+        friction_slope = depth_slope
+        depth = manning_depth(q, width, manning_n, depth_slope)
     flowing = q > float(cfg["q_min_m3s"])
     if (~flowing).any():
         c, bexp = (
@@ -439,6 +552,7 @@ def estimate_river_bed(
         raise ValueError(
             f"river_depth_modelling.bed.bed_method must be one of {BED_METHODS}, got {method!r}"
         )
+    depth = junction_depth(net, reach_q_net, level, depth)
     bed = level - depth
     inverted = np.zeros(n, dtype=bool)
     if method == "manning_sea_inversion":
@@ -505,6 +619,7 @@ def estimate_river_bed(
         mean_level_m=mean_level,
         sea_level_m=float(sea_level_m),
         inverted=inverted,
+        friction_slope=friction_slope,
     )
     _log_summary(result)
     return result
@@ -592,20 +707,6 @@ def estimate_river_bed_from_files(
             rds, rds["mean_discharge_m3s"].values[active], active
         )
     adjacency = build_downstream_adjacency(rivers)
-    q_design = accumulate_discharge(
-        rivers,
-        seed_q,
-        adjacency,
-        excluded_arms=excluded,
-        share_override=share_override,
-    )
-    q_mean = accumulate_discharge(
-        rivers,
-        seed_q_mean,
-        adjacency,
-        excluded_arms=excluded,
-        share_override=share_override,
-    )
     reach_ids = rivers["reach_id"].map(normalize_reach_id)
 
     surface_nodes, _structures = read_water_surface(
@@ -619,17 +720,32 @@ def estimate_river_bed_from_files(
     sx, sy = Transformer.from_crs("EPSG:4326", crs, always_xy=True).transform(
         sword["x"].to_numpy(), sword["y"].to_numpy()
     )
+    rivers_crs = rivers.to_crs(crs)
+    sword_crs = sword.assign(x=sx, y=sy)
+    q_design, q_mean = (
+        np.asarray(
+            accumulate_discharge(
+                rivers,
+                sq,
+                adjacency,
+                excluded_arms=excluded,
+                share_override=share_override,
+            ),
+            dtype=float,
+        )
+        for sq in (seed_q, seed_q_mean)
+    )
     bed = estimate_river_bed(
-        rivers.to_crs(crs),
-        dict(zip(reach_ids, np.asarray(q_design, dtype=float))),
+        rivers_crs,
+        dict(zip(reach_ids, q_design)),
         surface_nodes,
-        sword.assign(x=sx, y=sy),
+        sword_crs,
         sea_level_m=sea_level_m,
         gebco_shallow_m=sea_level_m - gebco_min_depth_m,
         manning_n=manning_n,
         surface_cfg=surface_cfg,
         cfg=cfg,
-        reach_q_mean=dict(zip(reach_ids, np.asarray(q_mean, dtype=float))),
+        reach_q_mean=dict(zip(reach_ids, q_mean)),
     )
     return (
         bed,

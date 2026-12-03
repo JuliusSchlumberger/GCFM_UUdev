@@ -140,6 +140,42 @@ def test_enforce_non_increasing_on_a_chain():
     assert np.max(np.abs(prof - v)) < 0.3
 
 
+def test_smoothing_keeps_a_linear_profile_on_uneven_spacing():
+    from src.gvf_target import main_path_slope, smooth_on_network
+
+    # A 70 m head reach and a 250 m reach above a 10 km reach, as at the Ebro inflow.
+    rivers = _reaches(
+        {
+            "1": {"xy": [(-320, 0), (-250, 0)], "dn": ["2"]},
+            "2": {"xy": [(-250, 0), (0, 0)], "dn": ["3"]},
+            "3": {"xy": [(0, 0), (10000, 0)]},
+        }
+    )
+    net = build_node_network(rivers, build_downstream_adjacency(rivers), 500.0)
+    s = 2e-4
+    level = 5.0 - s * (net.node_x + 320.0)
+    out = smooth_on_network(level, net.node_edges(), 4000.0, 500.0)
+    np.testing.assert_allclose(out, level, atol=1e-9)
+    slope = main_path_slope(net, out, {"1": 1.0, "2": 1.0, "3": 1.0})
+    np.testing.assert_allclose(slope, s, rtol=1e-6)
+
+
+def test_smoothing_spreads_a_step_like_a_running_mean_of_the_window():
+    from src.gvf_target import smooth_on_network
+
+    rivers = _reaches({"1": {"xy": [(0, 0), (40000, 0)]}})
+    net = build_node_network(rivers, build_downstream_adjacency(rivers), 500.0)
+    ids = net.reach_nodes["1"]
+    x = net.node_x[ids]
+    step = np.zeros(net.n_nodes)
+    step[ids] = (x > 20000.0).astype(float)
+    out = smooth_on_network(step, net.node_edges(), 4000.0, 500.0)[ids]
+    assert np.all(np.diff(out) >= -1e-12)  # monotone
+    # The step lies between the nodes at 20.0 and 20.5 km; a 4 km running mean ramps over 18.25-22.25 km.
+    assert out[x <= 16000.0].max() < 0.02 and out[x >= 24500.0].min() > 0.98
+    assert np.interp(20250.0, x, out) == pytest.approx(0.5, abs=0.02)
+
+
 def test_fit_width_depth_recovers_power_law():
     w = np.array([50.0, 100.0, 200.0, 400.0, 800.0])
     c, b = fit_width_depth(w, 0.5 * w**0.4)

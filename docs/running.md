@@ -15,8 +15,8 @@ Without a target Snakemake runs `all`.
 | target | rules | runs | needs |
 |---|---|---|---|
 | `preprocess` | 01-11 | domain, river network, protection levels, model grid, land use, terrain, forcing, land surface, water surface, river depth and crest calibration | input data under `<raw_data_root>`, SFINCS (rule 11 runs it) |
-| `build` | 12-16 | SFINCS skeleton, spin-up, per-scenario forcing, event runs, flood metrics | `preprocess` outputs, SFINCS |
-| `all` | 01-16 | `preprocess` and `build` | as above |
+| `build` | 12-16, 20 | SFINCS skeleton, spin-up, per-scenario forcing, event runs, flood metrics, run report | `preprocess` outputs, SFINCS |
+| `all` | 01-16, 20 | `preprocess` and `build` | as above |
 | `adapt` | 12c, 17a-18 | adaptation lines, adaptation strategies and their comparison | `build` outputs, adaptation geometries, `target_strategies` |
 
 ```bash
@@ -25,8 +25,8 @@ snakemake build      --cores 4 --config target_basins="[2433835]" target_scenari
 ```
 
 Preview any run with `-n` (dry run). For basin `2433835` and scenario
-`compound_100_0SLR`, on an empty `<results_dir>`, `preprocess` has 15 jobs, `build` 22 and
-`all` 22. Threads per rule are set under `resources.threads` in
+`compound_100_0SLR`, on an empty `<results_dir>`, `preprocess` has 15 jobs, `build` 24 and
+`all` 24. Threads per rule are set under `resources.threads` in
 `config/config.yml`: the SFINCS rules take the whole `--cores` budget as solver
 threads, so a SFINCS run occupies the machine while it runs.
 
@@ -160,6 +160,29 @@ The output layout under `<results_dir>/{basin_id}/` is listed in the
 [README](../README.md#what-it-produces). The depth and crest calibration keeps
 its disposable model and per-round state in
 `preprocessing_inputs/depth_crest_calibration/`.
+
+### Run report
+
+`build` and `all` end with a report per basin, printed to the terminal when the
+run finishes (also when everything was up to date) and kept in
+`<results_dir>/{basin_id}/run_report/` (`run_report.txt`, `run_report.csv`).
+One line per check, worst first: FAIL beyond its limit, NEAR within
+`run_report.near_fraction` of it, PASS, or INFO (no limit). The checks:
+
+| stage | check | limit (config) |
+|---|---|---|
+| calibration | bifurcation split: worst \|SFINCS - routed share\| per bifurcation, round 1 | `bifurcation_check.max_share_error`; `accepted` reaches are INFO |
+| calibration | round 1 steady: largest rise of a centreline cell's mean level at the run end | `steady_check.tol_m` |
+| spin-up | level swing, steady (level change), length | `alpha_reversal_max_m`, `steady_check.tol_m`, `spinup.max_days` |
+| event | level swing on the river network, per scenario | `alpha_reversal_max_m` |
+| forcing | discharge kinks and water-level jumps of each run | `sfincs.forcing_checks` |
+| boundary | upstream distance: forcing point beyond the sea's influence, per forcing point; GVF at SWL_ext, GVF at each target's storm tide, and the SFINCS event of each target with the river at Mean (`analysis/upstream_boundary.py`) | `testing.upstream_boundary_check` |
+| metrics | flood extent per scenario; compound volume >= its river and coastal counterparts; more SLR >= less SLR | none |
+
+Below the checks, every distinct warning in the basin's logs, with library
+noise matching `run_report.log_ignore` left out. Rules that must stop on a
+failed check (unstable runs, bifurcation splits) still stop on their own; the
+report never fails.
 
 ### Figures
 

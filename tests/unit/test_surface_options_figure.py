@@ -38,3 +38,33 @@ def test_profile_figure_redraws_from_saved_data_and_clips_bank_outliers(
     assert out.exists() and out.with_suffix(".pdf").exists()
     caption = out.with_suffix(".txt").read_text(encoding="utf-8")
     assert "1 bank-top point(s) above the axis" in caption
+
+
+def test_profile_panels_keep_their_height_without_bank_outliers(tmp_path, monkeypatch):
+    import matplotlib.pyplot as plt
+
+    monkeypatch.setattr(
+        surface_options,
+        "analysis_path",
+        lambda _b, _s, q: tmp_path / f"90_surface_options_{q}",
+    )
+    km = np.linspace(60.0, 0.0, 30)
+    table = pd.DataFrame(
+        {
+            "reach_id": np.repeat([1, 2], 15),
+            "dist_to_sea_km": km,
+            "swot_level_m": km / 6,
+            "bank_top_m": km / 6 + 0.5,
+        }
+    )
+    for s, _ in surface_options.PROFILE_OPTIONS:
+        table[f"{s}_surface_m"] = km / 6
+        table[f"{s}_bed_m"] = km / 6 - 5
+    heights = []
+    monkeypatch.setattr(
+        plt,
+        "close",
+        lambda fig: heights.extend(ax.get_position().height for ax in fig.axes),
+    )
+    surface_options.plot_profile("0", table)
+    assert min(heights) > 0.3

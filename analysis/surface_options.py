@@ -338,15 +338,17 @@ def plot_profile(basin_id: str, table: pd.DataFrame) -> None:
         )
         km = table["dist_to_sea_km"].to_numpy()
         ax_s.plot(km[~above], bank[~above], ".", ms=2, color="0.6", zorder=1)
-        ax_s.plot(
-            km[above],
-            np.full(above.sum(), y_lim[1]),
-            "^",
-            ms=3,
-            color="0.6",
-            clip_on=False,
-            zorder=1,
-        )
+        # An empty unclipped line lands at the figure origin and collapses the layout.
+        if above.any():
+            ax_s.plot(
+                km[above],
+                np.full(above.sum(), y_lim[1]),
+                "^",
+                ms=3,
+                color="0.6",
+                clip_on=False,
+                zorder=1,
+            )
         ax_s.plot(km, table["swot_level_m"], ".", ms=2.5, color="0.15", zorder=2)
         for _, reach in table.groupby("reach_id", sort=True):
             reach = reach.sort_values("dist_to_sea_km", ascending=False)

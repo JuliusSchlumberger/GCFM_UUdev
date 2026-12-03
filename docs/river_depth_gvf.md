@@ -41,7 +41,8 @@ changed without changing their content.
    Q, W and the minimum slope, not from the pin, so a higher pin would lift
    surface and bed together and leave the channel shallower relative to the sea.
 3. **Depth and bed (rule 11, round 0):** Manning normal depth of a rectangular
-   channel, h = (n Q / (W √S))^(3/5), with Q the routed GloFAS bankfull
+   channel, h = (n Q / (W √S))^(3/5), at the friction slope
+   S = S_surface − d(u²/2g)/dx (`bed.velocity_head`), with Q the routed GloFAS bankfull
    discharge, W the SWORD width and n `channel_manning_n` (0.03); bed =
    surface − h.
 4. **Forward check:** a steady GVF solve on that bed at Q_bankfull should
@@ -73,8 +74,15 @@ the same bed:
 - the Chao Phraya 100-year river flood covered 1553 km2.
 
 **With advection off** (rules 11 and 12a, `sfincs.advection: 0`), the median
-gap is 0.19 m (Ebro) and 0.24 m (Chao Phraya), and the splits match the widths
-within 0.03. The crest medians drop to 3.73 and 9.58 m, and the Chao Phraya
+gap is 0.33 m (Ebro, per-reach medians 0.06–0.51 m, 95th percentile 0.50 m;
+`analysis/gvf_gap.py`) and 0.31 m (Chao Phraya, 101 reaches, 5th-95th
+percentile -0.36 to 0.87 m, SFINCS higher on 75 % of them), and the splits match the widths within 0.04. On the Ebro, SFINCS stands above the 1D level
+everywhere, and the gap grows upstream: 0.06–0.12 m on the three lowest reaches,
+0.25 m on the next, 0.42–0.51 m on the four upper reaches up to the inflow. On the Chao Phraya
+the gap does not grow steadily everywhere: on 44308000 it runs from -0.25 m at
+the lower end over -0.47 m to 0.8–0.9 m at the top, but SFINCS also stands up
+to 0.3 m below the 1D level in mid-river (44306300165–195, 16–19 m above MSL). The crest medians (rule 11 round 1, along the centreline) drop to 3.33 and
+9.27 m, and the Chao Phraya
 river flood to 1099 km2 (-29 %). The cost is the time step: with advection off,
 `alpha` 0.5 went unstable on the Ebro river event (inflow level swinging 5-9 m
 per hour). Every run uses `sfincs.alpha` 0.5 unless the basin has an entry in

@@ -121,8 +121,8 @@ log.info(f"Most distant selected station: {stations['dist_m'].max() / 1000:.1f} 
 
 # vertical-reference correction (MDT: local MSL -> GOCO06s geoid)
 # Mandatory: the DEM is GOCO06s-referenced (rule 06). MDT is the mean sea
-# surface ABOVE the geoid, so MSL-referenced COAST-RP levels get +MDT
-# (H_GOCO06s = H_MSL + MDT), as 05a does for GEBCO.
+# surface ABOVE the model datum (converted by load_mdt), so MSL-referenced COAST-RP
+# levels get +MDT (H_GOCO06s = H_MSL + MDT), as rule 06 does for GEBCO.
 mdt_fallback_search_deg = float(snakemake.params.mdt_fallback_search_deg)
 mdt_da = load_mdt(snakemake.input.mdt_data)
 stations = apply_mdt_correction(stations, mdt_da, mdt_fallback_search_deg)

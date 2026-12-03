@@ -36,6 +36,8 @@ from shapely.geometry import Polygon
 from src.figure_style import (
     EVENT_STYLE,
     OKABE_ITO,
+    PROTECTION_LINE,
+    SERIES_LINESTYLES,
     add_scale_bar,
     draw_land,
     figure_size,
@@ -621,14 +623,20 @@ def plot_run_forcing(
     basin_id: str,
     run_label: str,
     unstable_note: str | None = None,
+    coastal_crest_m: float | None = None,
+    coastal_protection_rp_yr: float | None = None,
+    river_protection_m3s: np.ndarray | None = None,
+    river_protection_rp_yr: float | None = None,
 ) -> None:
     """Plot the boundary forcing a SFINCS run reads: (a) water level, (b) river discharge.
 
     Read from the run's own sfincs.inp/.bzs/.dis, so every run (calibration,
     spin-up, scenario, adaptation) is shown the same way, from tstart to
-    tstop. Several boundary points are drawn as their range (band) and mean (line).
-    Water levels are in the GOCO06s geoid frame (docs/methods.md, Datums).
-    Writes PNG, PDF and the caption file.
+    tstop. Water-level points are drawn as their range (band) and mean (line);
+    each discharge point as its own line. Water levels are in the GOCO06s
+    geoid frame (docs/methods.md, Datums). coastal_crest_m (GOCO06s) and
+    river_protection_m3s (one value per .dis column) add dashed protection
+    levels. Writes PNG, PDF and the caption file.
     """
     import matplotlib.ticker as mticker
     from src.sfincs_run import read_boundary_forcing
@@ -670,7 +678,16 @@ def plot_run_forcing(
         )
         for ax, (t_key, v_key, ylabel, colour) in zip(axes, panels):
             days, values = clipped[v_key]
-            if values.size:
+            if values.size and v_key == "q_m3s":
+                _plot_inflows(
+                    ax,
+                    days,
+                    values,
+                    colour,
+                    river_protection_m3s,
+                    river_protection_rp_yr,
+                )
+            elif values.size:
                 if values.shape[0] > 1:
                     ax.fill_between(
                         days,
@@ -681,6 +698,10 @@ def plot_run_forcing(
                         linewidth=0,
                     )
                 ax.plot(days, np.nanmean(values, axis=0), color=colour)
+                if coastal_crest_m is not None:
+                    _protection_line(
+                        ax, coastal_crest_m, _protection_label(coastal_protection_rp_yr)
+                    )
             else:
                 ax.text(
                     0.5,
@@ -702,27 +723,100 @@ def plot_run_forcing(
         save_figure_deliverable(fig, output_path)
         plt.close(fig)
 
-    def _summary(values: np.ndarray, what: str, fmt: str) -> str:
-        if not values.size:
-            return f"No {what} boundary in this run."
-        n = values.shape[0]
+    wl, q = clipped["wl_m"][1], clipped["q_m3s"][1]
+    if wl.size:
         spread = (
             "band: range across the points, line: their mean"
-            if n > 1
+            if wl.shape[0] > 1
             else "one point, drawn as a line"
         )
-        return f"{n} {what} boundary point(s) ({spread}); maximum {fmt.format(np.nanmax(values))}."
+        wl_text = f"{wl.shape[0]} water-level boundary point(s) ({spread}); maximum {np.nanmax(wl):.2f} m."
+        if coastal_crest_m is not None:
+            wl_text += (
+                f" Grey dashed: coastal protection crest {coastal_crest_m:.2f} m "
+                f"({_protection_label(coastal_protection_rp_yr)}, FLOPROS)."
+            )
+    else:
+        wl_text = "No water-level boundary in this run."
+    if q.size:
+        q_text = (
+            f"{q.shape[0]} inflow(s), one line each, numbered by peak discharge "
+            f"(line style in the legend); maximum {np.nanmax(q):,.0f} m3/s."
+        )
+        if q.shape[0] > len(SERIES_LINESTYLES):
+            q_text += f" Inflows beyond the {len(SERIES_LINESTYLES)} largest are thin grey lines."
+        if river_protection_m3s is not None:
+            q_text += (
+                f" Grey dashed: each inflow's discharge at the river protection standard "
+                f"({_protection_label(river_protection_rp_yr)}, FLOPROS), labelled with its inflow number."
+            )
+    else:
+        q_text = "No discharge boundary in this run."
 
     write_caption(
         output_path,
         f"Boundary forcing of SFINCS run {run_label} in basin {basin_id}, as written to the run's input files.\n"
         "(a) Water level in the GOCO06s geoid frame (blue): "
-        + _summary(clipped["wl_m"][1], "water-level", "{:.2f} m")
+        + wl_text
         + "\n(b) River discharge (orange): "
-        + _summary(clipped["q_m3s"][1], "discharge", "{:,.0f} m3/s")
+        + q_text
         + "\nTime in days since the model start (tstart), up to its end (tstop)."
         + (f"\nWarning: {unstable_note}" if unstable_note else ""),
     )
+
+
+def _protection_label(rp_yr: float | None) -> str:
+    return "protection" if rp_yr is None else f"{rp_yr:.3g}-yr protection"
+
+
+def _protection_line(ax, level: float, label: str) -> None:
+    ax.axhline(level, **PROTECTION_LINE, zorder=1)
+    ax.annotate(
+        label,
+        (1.0, level),
+        xycoords=("axes fraction", "data"),
+        xytext=(-2, 2),
+        textcoords="offset points",
+        ha="right",
+        va="bottom",
+        color=PROTECTION_LINE["color"],
+    )
+
+
+def _plot_inflows(
+    ax,
+    days: np.ndarray,
+    q_m3s: np.ndarray,
+    colour: str,
+    protection_m3s: np.ndarray | None,
+    protection_rp_yr: float | None,
+) -> None:
+    # Numbered by peak; past len(SERIES_LINESTYLES) styles the rest are grey context.
+    order = np.argsort(-np.nanmax(q_m3s, axis=1), kind="stable")
+    n_styled = min(len(order), len(SERIES_LINESTYLES))
+    for k, i in enumerate(order[n_styled:][::-1]):
+        ax.plot(
+            days,
+            q_m3s[i],
+            color="0.7",
+            linewidth=0.6,
+            label="Other inflows" if k == 0 else None,
+        )
+    for k, i in enumerate(order[:n_styled]):
+        ax.plot(
+            days,
+            q_m3s[i],
+            color=colour,
+            linestyle=SERIES_LINESTYLES[k],
+            label=f"Inflow {k + 1}",
+        )
+        if protection_m3s is not None:
+            label = _protection_label(protection_rp_yr)
+            if len(order) > 1:
+                label += f", inflow {k + 1}"
+            _protection_line(ax, float(protection_m3s[i]), label)
+    if len(order) > 1:
+        ax.legend(frameon=False, loc="best")
 
 
 def plot_storm_tide_shapes(
@@ -2870,7 +2964,7 @@ def plot_mdt_ocean(
     land_polygons_path: str,
     output_path: str,
 ) -> None:
-    """Plot raw MDT HYBRID-CNES-CLS22 over ocean (NaN over land, WGS84 lon/lat).
+    """Plot the MDT counted from the model datum over ocean (NaN over land, lon/lat).
 
     The GEBCO MSL -> GOCO06s correction field (added to GEBCO), before
     inverse-distance extrapolation over land.
@@ -2906,7 +3000,7 @@ def plot_mdt_ocean(
     if not land.empty:
         land.plot(ax=ax, color="none", edgecolor="#555555", linewidth=0.5, zorder=2)
     cb = plt.colorbar(im, ax=ax, fraction=0.03, pad=0.04, extend="both")
-    cb.set_label("MDT (m above GOCO06s geoid)")
+    cb.set_label("MDT (m above the model datum)")
     ax.set_xlim(lon_min, lon_max)
     ax.set_ylim(lat_min, lat_max)
     ax.set_xlabel("Longitude (°)")

@@ -1,0 +1,170 @@
+import logging
+
+import pandas as pd
+from src.log import WARNING_MARK, setup_logging
+from src.run_report import (
+    bifurcation_rows,
+    check_table,
+    flood_rows,
+    format_report,
+    log_warnings,
+    status_above_min,
+    status_below_max,
+    upstream_rows,
+)
+
+
+def test_status_below_max_flags_near_from_fraction_of_limit():
+    assert status_below_max(0.03, 0.05, 0.8) == "PASS"
+    assert status_below_max(0.048, 0.05, 0.8) == "NEAR"
+    assert status_below_max(0.06, 0.05, 0.8) == "FAIL"
+
+
+def test_status_above_min_fails_below_limit_and_on_minus_inf():
+    assert status_above_min(10.0, 5.0, 0.8) == "PASS"
+    assert status_above_min(6.0, 5.0, 0.8) == "NEAR"
+    assert status_above_min(4.4, 5.0, 0.8) == "FAIL"
+    assert status_above_min(float("-inf"), 5.0, 0.8) == "FAIL"
+
+
+def test_bifurcation_rows_take_worst_arm_and_keep_accepted_as_info(tmp_path):
+    path = tmp_path / "bifurcation_split.csv"
+    pd.DataFrame(
+        {
+            "parent_reach": ["1", "1", "2", "2"],
+            "arm_reach": ["11", "12", "21", "22"],
+            "share_sfincs": [0.18, 0.82, 0.30, 0.70],
+            "share_routed": [0.16, 0.84, 0.50, 0.50],
+            "abs_error": [0.02, 0.02, 0.20, 0.20],
+        }
+    ).to_csv(path, index=False)
+    rows = {r["scope"]: r for r in bifurcation_rows(path, 0.05, [], 0.8)}
+    assert rows["reach 1"]["status"] == "PASS"
+    assert rows["reach 2"]["status"] == "FAIL"
+    accepted = {r["scope"]: r for r in bifurcation_rows(path, 0.05, [2], 0.8)}
+    assert accepted["reach 2"]["status"] == "INFO"
+
+
+def test_bifurcation_rows_without_table_report_info(tmp_path):
+    rows = bifurcation_rows(tmp_path / "missing.csv", 0.05, [], 0.8)
+    assert [r["status"] for r in rows] == ["INFO"]
+
+
+def test_flood_rows_fail_when_compound_floods_less_than_a_single_driver():
+    metrics = {
+        name: pd.Series(
+            {
+                "flood_extent_pct": 1.0,
+                "flooded_area_km2": 1.0,
+                "volume_km3": v,
+                "mean_depth_m": 1.0,
+                "max_depth_m": 2.0,
+                "urban_exposed_km2": 0.0,
+            }
+        )
+        for name, v in {
+            "compound": 0.1,
+            "river": 0.2,
+            "coast": 0.05,
+            "compound_slr": 0.15,
+        }.items()
+    }
+    defs = {
+        "compound": {"surge_rp_yr": 100, "river_rp_yr": 100, "slr_m": 0.0},
+        "compound_slr": {"surge_rp_yr": 100, "river_rp_yr": 100, "slr_m": 0.3},
+    }
+    rows = flood_rows(
+        metrics, ["compound", "compound_slr"], {"compound": ("river", "coast")}, defs
+    )
+    by_check = {(r["check"], r["scope"]): r["status"] for r in rows}
+    assert by_check[("compound >= single driver", "compound")] == "FAIL"
+    assert by_check[("more SLR >= less SLR", "compound_slr")] == "PASS"
+    assert sum(r["check"] == "flood extent" for r in rows) == 2
+
+
+def test_upstream_rows_fail_when_sea_reaches_past_forcing_point():
+    table = pd.DataFrame(
+        [
+            {
+                "case": "gvf_extreme",
+                "scenario": float("nan"),
+                "reach_id": "7",
+                "x_f_km": 58.7,
+                "rise_mouth_m": 1.6,
+                "rise_at_forcing_m": 0.09,
+                "x_inf_km": float("inf"),
+                "margin_km": float("-inf"),
+                "passes": False,
+                "deciding": "level+distance",
+            }
+        ]
+    )
+    (row,) = upstream_rows(table, 5.0, 0.8)
+    assert row["status"] == "FAIL"
+    assert row["scope"] == "gvf_extreme"
+    assert "past the forcing point" in row["note"]
+
+
+def test_setup_logging_marks_only_warnings(tmp_path):
+    path = tmp_path / "rule.log"
+    root = logging.getLogger()
+    saved_handlers, saved_level = root.handlers[:], root.level
+    try:
+        log = setup_logging(str(path))
+        log.info("plain")
+        log.warning("watch out")
+        for handler in root.handlers:
+            handler.close()
+    finally:
+        root.handlers[:] = saved_handlers
+        root.setLevel(saved_level)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert lines == ["plain", WARNING_MARK + "watch out"]
+
+
+def test_log_warnings_dedupes_and_drops_ignored(tmp_path):
+    root = tmp_path / "logs" / "1"
+    root.mkdir(parents=True)
+    (root / "a.log").write_text(
+        f"info line\n{WARNING_MARK}reach 5 has no depth\n{WARNING_MARK}reach 5 has no depth\n"
+        "2026-12-01 12:54:10,273 WARNING  CPLE_NotSupported in COG\n"
+        "2026-12-01 12:54:10,273 WARNING  Active mask differs\n",
+        encoding="utf-8",
+    )
+    table = log_warnings([root / "a.log"], ["CPLE_"], root)
+    assert table.to_dict("records") == [
+        {"log": "a.log", "message": "Active mask differs", "count": 1},
+        {"log": "a.log", "message": "reach 5 has no depth", "count": 2},
+    ]
+
+
+def test_format_report_lists_failures_first():
+    rows = [
+        {
+            "stage": "event",
+            "check": "level swing",
+            "scope": "s",
+            "value": 0.01,
+            "limit": 1.0,
+            "unit": "m",
+            "status": "PASS",
+            "note": "",
+        },
+        {
+            "stage": "boundary",
+            "check": "upstream distance",
+            "scope": "s",
+            "value": 4.4,
+            "limit": 5.0,
+            "unit": "km",
+            "status": "FAIL",
+            "note": "reach 7",
+        },
+    ]
+    text = format_report(
+        "1", check_table(rows), pd.DataFrame(columns=["log", "message", "count"])
+    )
+    body = [line for line in text.splitlines() if line.startswith(("FAIL", "PASS"))]
+    assert body[0].startswith("FAIL")
+    assert "FAIL 1  NEAR 0  PASS 1  INFO 0" in text
+    text.encode("ascii")

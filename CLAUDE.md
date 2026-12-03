@@ -12,7 +12,7 @@ Site paths: `config/site.yml` (gitignored; copy `config/site.example.yml`), keys
 ## Entry points
 
 - `snakemake preprocess --cores N`: rules 01-11, terrain, forcing, depth and crest calibration
-- `snakemake build --cores N`: SFINCS build, spin-up, event run, flood metrics
+- `snakemake build --cores N`: SFINCS build, spin-up, event run, flood metrics, run report (rule 20; printed by `onsuccess`, kept in `<results_dir>/<basin>/run_report/`)
 - `snakemake all --cores N`: preprocess + build; the default target (`default_target`), so a bare `snakemake` runs it; any target takes `--config target_basins="[ID]" target_scenarios="['name']"`
 - `snakemake adapt --cores N --config target_strategies="['advance_1']"`: needs `build` done; strategies with `auto/<name>` locations also run rule 12c `build_adaptation_lines` (writes `<adaptation_data_root>/{basin_id}/auto/`)
 - `snakemake analysis_suite --cores N --rerun-triggers mtime`: cross-delta figures (bed set-up, travel time, upstream boundary, opt-in depth sensitivity) from finished runs; basins and events in `config/analysis_suite.yml`; see `docs/river_depth_gvf.md`
@@ -71,7 +71,7 @@ Basin `2433835` (Ebro delta), scenario `compound_100_0SLR`; adaptation: strategy
 | code health | `python tests/check_code_health.py` | OK, 82 files |
 | quick-look figures | `pytest -q tests/unit/test_quicklook.py` | 16 PNGs in `.baseline/figures/` (synthetic delta) |
 | preprocess DAG | `snakemake -n preprocess --forceall --cores 1 --config target_basins="[2433835]" target_scenarios="['compound_100_0SLR']"` | 15 jobs (17 with `analysis=True`) |
-| build DAG | same, target `build` | 22 jobs (24 with `analysis=True`) |
+| build DAG | same, target `build` | 24 jobs (26 with `analysis=True`) |
 
 CI does not use `environment.yml`: `.github/workflows/ci.yml` pip-installs its own list for `tests/unit`.
 When a test, or a `src` module a test imports, gains a module-level third-party import, add it there.

@@ -408,27 +408,44 @@ def smooth_on_network(
 ) -> np.ndarray:
     """Smooth node values along the network, like a running mean of ``window_m``.
 
-    Repeated neighbour averaging (``x <- x/2 + mean(neighbours)/2``); each pass
-    adds a variance of spacing^2 / 2 on a chain, so ``window^2 / (6 spacing^2)``
-    passes match the variance of a ``window_m`` running mean. Edges are the
-    node network's, so nothing is smoothed across a structure. A node with a
-    single neighbour (network end, either side of a structure) is mirrored
-    (ghost value 2 v_i - v_j), so it keeps its value and a linear trend runs
-    through to the ends instead of flattening there. ``fixed`` nodes keep
-    their input value.
+    Diffusion with the network Laplacian weighted by edge length, L x_i =
+    2 / sum_j d_ij * sum_j (x_j - x_i) / d_ij, so the result does not depend
+    on how nodes are spaced (short reaches have edges shorter than
+    ``spacing_m``). ``window^2 / (6 spacing^2)`` implicit steps of
+    ``spacing^2 / 4`` give a variance of window^2 / 12, that of a ``window_m``
+    running mean; at uniform spacing each step is the neighbour average
+    ``x <- x/2 + mean(neighbours)/2`` taken implicitly. Edges are the node
+    network's, so nothing is smoothed across a structure. A node with a
+    single neighbour (network end, either side of a structure) keeps its
+    value, so a linear trend runs through to the ends instead of flattening
+    there. ``fixed`` nodes keep their input value.
     """
+    from scipy.sparse import coo_matrix, diags, identity
+    from scipy.sparse.linalg import splu
+
     if window_m <= 0 or len(values) == 0:
         return values.copy()
+    n = len(values)
     n_pass = max(1, int(round(window_m**2 / (6.0 * spacing_m**2))))
-    nb = _neighbours(len(values), edges)
+    pairs = [(a, b, d) for a, b, d in edges if a != b]
+    a = np.array([p[0] for p in pairs], int)
+    b = np.array([p[1] for p in pairs], int)
+    # Coincident nodes (zero-length edges) are tied as if 1 % of a spacing apart.
+    d = np.maximum(np.array([p[2] for p in pairs], float), 0.01 * spacing_m)
+    i, j = np.r_[a, b], np.r_[b, a]
+    w = coo_matrix((np.r_[1.0 / d, 1.0 / d], (i, j)), shape=(n, n)).tocsr()
+    length = np.bincount(i, weights=np.r_[d, d], minlength=n)
+    degree = np.bincount(i, minlength=n)
+    keep = degree < 2
+    if fixed is not None:
+        keep |= np.asarray(fixed, bool)
+    scale = np.where(keep, 0.0, 2.0 / np.maximum(length, 1e-9))
+    lap = diags(scale) @ (w - diags(np.asarray(w.sum(axis=1)).ravel()))
+    step = splu((identity(n, format="csc") - 0.25 * spacing_m**2 * lap).tocsc())
     v = values.astype(float).copy()
-    keep = np.zeros(len(v), dtype=bool) if fixed is None else np.asarray(fixed, bool)
     for _ in range(n_pass):
-        mean_nb = np.array(
-            [np.mean(v[j]) if len(j) > 1 else v[i] for i, j in enumerate(nb)]
-        )
-        v = np.where(keep, values, 0.5 * v + 0.5 * mean_nb)
-    return v
+        v = step.solve(v)
+    return np.where(keep, values, v)
 
 
 def node_topological_order(net: GvfNetwork) -> list[int]:
@@ -530,15 +547,23 @@ def node_slope(net: GvfNetwork, values: np.ndarray) -> np.ndarray:
     return np.where(dist > 0, fall / np.maximum(dist, 1e-9), 0.0)
 
 
-def main_path_slope(
-    net: GvfNetwork, values: np.ndarray, reach_q: dict[str, float]
-) -> np.ndarray:
-    """Return the downstream fall of ``values`` per metre at each node along its largest-Q path.
+def node_discharge(net: GvfNetwork, reach_q: dict[str, float]) -> np.ndarray:
+    """Return per node the largest discharge of the reaches that contain it.
 
-    Inside a reach this is the central difference. At a junction the edges
-    taken are those of the up- and downstream reaches with the largest
-    discharge, so a small arm does not set the slope of the main channel.
+    A junction node takes the largest-Q reach's discharge, as main_path_slope
+    takes that reach's slope there; inside a reach it is the reach's own.
     """
+    q = np.zeros(net.n_nodes)
+    for r in net.reach_ids:
+        ids = np.asarray(net.reach_nodes[r], int)
+        q[ids] = np.maximum(q[ids], float(reach_q.get(r, 0.0)))
+    return q
+
+
+def main_path_neighbours(
+    net: GvfNetwork, reach_q: dict[str, float]
+) -> tuple[dict[int, tuple[float, int, float]], dict[int, tuple[float, int, float]]]:
+    """Return per node its (discharge, node, distance m) up- and downstream along the largest-Q path."""
     best_dn: dict[int, tuple[float, int, float]] = {}
     best_up: dict[int, tuple[float, int, float]] = {}
     for r in net.reach_ids:
@@ -552,6 +577,46 @@ def main_path_slope(
                 best_dn[a] = (q, b, d)
             if b not in best_up or q > best_up[b][0]:
                 best_up[b] = (q, a, d)
+    return best_up, best_dn
+
+
+def branch_nodes(net: GvfNetwork) -> np.ndarray:
+    """Return the ids of nodes where three or more reaches meet (bifurcations, confluences)."""
+    count = np.zeros(net.n_nodes, int)
+    for r in net.reach_ids:
+        count[np.unique(np.asarray(net.reach_nodes[r], int))] += 1
+    return np.flatnonzero(count > 2)
+
+
+def main_path_edges(
+    net: GvfNetwork, reach_q: dict[str, float]
+) -> list[tuple[int, int, float]]:
+    """Return the node edges, keeping at a branch node only those along the largest-Q path.
+
+    An arm leaving a bifurcation, or a smaller inflow at a confluence, is cut
+    off from the branch node, so values smoothed on these edges do not mix
+    channels of different discharge.
+    """
+    best_up, best_dn = main_path_neighbours(net, reach_q)
+    branch = set(branch_nodes(net).tolist())
+    return [
+        (a, b, d)
+        for a, b, d in net.node_edges()
+        if not (a in branch and a in best_dn and best_dn[a][1] != b)
+        and not (b in branch and b in best_up and best_up[b][1] != a)
+    ]
+
+
+def main_path_slope(
+    net: GvfNetwork, values: np.ndarray, reach_q: dict[str, float]
+) -> np.ndarray:
+    """Return the downstream fall of ``values`` per metre at each node along its largest-Q path.
+
+    Inside a reach this is the central difference. At a junction the edges
+    taken are those of the up- and downstream reaches with the largest
+    discharge, so a small arm does not set the slope of the main channel.
+    """
+    best_up, best_dn = main_path_neighbours(net, reach_q)
     fall = np.zeros(net.n_nodes)
     dist = np.zeros(net.n_nodes)
     for i, (_, b, d) in best_dn.items():

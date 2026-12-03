@@ -1444,12 +1444,13 @@ def _bifurcation_check(round_label: str, round_root: Path) -> None:
         )
     failed = [p for p, e in worst.items() if e > max_err and p not in accepted]
     if failed:
-        raise RuntimeError(
+        stop_failed_run(
+            round_root,
             f"[{round_label}] SFINCS splits the discharge at bifurcation(s) {failed} more than "
-            f"{max_err:g} away from the routed share (round1/bifurcation_split.csv). Fix the river "
-            "network there (arm alignment at the junction, widths), or set "
+            f"{max_err:g} away from the routed share (round1/bifurcation_split.csv).",
+            "Fix the river network there (arm alignment at the junction, widths), or set "
             "river_processing.split_override for that reach, or list it in "
-            "river_depth_modelling.bifurcation_check.accepted"
+            "river_depth_modelling.bifurcation_check.accepted",
         )
 
 

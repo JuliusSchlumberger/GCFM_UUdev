@@ -8,7 +8,7 @@
 2.  FathomDEM EGM2008 -> GOCO06s: add N_EGM2008 - N_GOCO06s (pyshtools). Mandatory:
     GEBCO/COAST-RP/MDT share the GOCO06s frame. No MDT on the DEM (sea only).
 3.  GEBCO local MSL -> GOCO06s by ADDING the MDT (HYBRID-CNES-CLS2022; MDT = mean
-    sea surface above the geoid, H_GOCO06s = H_MSL + MDT), IDW-extrapolated over
+    sea surface above the model datum, H_GOCO06s = H_MSL + MDT), IDW-extrapolated over
     land so nearshore pixels are not NaN-poisoned.
 3b. GEBCO clamped between terrain.gebco_max_depth_m and terrain.gebco_min_depth_m
     below local MSL (the MDT surface); the shallow limit on sea cells only.
@@ -320,7 +320,8 @@ else:
 log.info(f"GEBCO valid: {(~np.isnan(gebco_utm)).sum():,} px")
 
 # 3. GEBCO datum correction (add MDT: MSL → GOCO06s)
-# H_GOCO06s = H_MSL + MDT (HYBRID-CNES-CLS22), as rule 07d does for COAST-RP.
+# H_GOCO06s = H_MSL + MDT (HYBRID-CNES-CLS22, counted from the model datum by
+# load_mdt), as rule 07d does for COAST-RP.
 # Applied to every valid GEBCO pixel: the merge may fall back to GEBCO on land.
 gebco_before_mdt = gebco_utm.copy()  # snapshot before correction for the delta plot
 valid_gebco = ~np.isnan(gebco_utm)

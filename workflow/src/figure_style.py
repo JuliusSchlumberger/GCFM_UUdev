@@ -33,6 +33,10 @@ EVENT_STYLE = {
     "river": dict(color=OKABE_ITO[1], linestyle="--", marker="s"),
     "compound": dict(color=OKABE_ITO[7], linestyle=":", marker="^"),
 }
+# Separate series of one driver (e.g. river inflows) in the driver's colour;
+# no plain dash, which marks protection levels.
+SERIES_LINESTYLES = ["-", "-.", ":", (0, (6, 2, 1, 2, 1, 2)), (0, (1, 3)), (0, (10, 3))]
+PROTECTION_LINE = dict(color="0.45", linestyle="--", linewidth=0.8)
 EVENT_LABELS = {
     "coast": "Coastal flood",
     "river": "River flood",

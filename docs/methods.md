@@ -94,8 +94,8 @@ bars, bank pixels) and dips. On the node network (see *Network* under
   The mouths are set to `calm_sea_level_m` and every node median below it is
   raised to it: FathomDEM flattens open water to 0 m on the EGM2008 geoid and
   the lower rivers join that level, while the model's sea is the geoid plus
-  the MDT, so the flattened lower river sits up to ~1.3 m below it (620947,
-  1475442, 3279946), and no steady river level lies below its sea.
+  the MDT, so where the MDT is high the flattened lower river sits up to about
+  1 m below it (3279946), and no steady river level lies below its sea.
 - *Fit*: non-increasing downstream by a length-weighted isotonic regression on
   the whole node graph (Hildreth's dual coordinate ascent, in node-disjoint
   edge batches, so loops and junctions are solved together); smoothed over
@@ -241,13 +241,16 @@ bifurcation discharge splits with and without the manual SWORD widths.
 
 ## Datums and vertical references
 
-Every elevation and water level is in the GOCO06s geoid frame.
+Every elevation and water level is in the GOCO06s geoid frame (the model datum):
+the shape of the GOCO06s geoid, on the level surface of the EGM2008 grid, in
+GOCO06s's zero-tide system.
 
 | quantity | source frame | to GOCO06s |
 |---|---|---|
 | FathomDEM | EGM2008 | add `N_EGM2008 − N_GOCO06s`, synthesised with pyshtools on the WGS84 ellipsoid (boule), EGM2008 truncated to the GOCO06s degree (about 300) |
-| GEBCO | local mean sea level | add the MDT: `H_GOCO06s = H_MSL + MDT` |
-| COAST-RP storm-tide levels | local mean sea level | `storm_tide_at_rp_m = storm_tide_at_rp_raw_m + mdt` |
+| MDT (CNES-CLS22) | GOCO06s on the TOPEX/Poseidon level surface, mean tide | add `Δ(φ)` (below) |
+| GEBCO | local mean sea level | add the converted MDT: `H_GOCO06s = H_MSL + MDT` |
+| COAST-RP storm-tide levels | local mean sea level | `storm_tide_at_rp_m = storm_tide_at_rp_raw_m + mdt`, `mdt` converted |
 
 The MDT is CNES-CLS22 (HYBRID-CNES-CLS2022), the mean sea surface above the
 geoid. It is used twice: on GEBCO in rule 06 and on the COAST-RP levels in rule
@@ -256,6 +259,29 @@ geoid. It is used twice: on GEBCO in rule 06 and on the COAST-RP levels in rule
 resampling, so nearshore GEBCO pixels are not lost; rule 07d takes the nearest
 valid cell within ±`datum_correction.fallback_search_deg` (3°) of each station.
 The MDT is never applied to the DEM.
+
+**Conventions of the MDT** (`src.vertical_datum`, applied in `src.surge.load_mdt`).
+A gravity model fixes the shape of a geoid, not its absolute height. Two
+conventions remain, and the MDT and the DEM differ in both:
+
+| | MDT (CNES-CLS22) | DEM after the geoid offset |
+|---|---|---|
+| level surface (m² s⁻²) | 62 636 858.57, the potential of the ellipsoid named in the file (`crs`: 6 378 136.3 m, 1/298.257) | 62 636 855.69, the EGM2008 grid's (zero-degree term −0.410 m on WGS84) |
+| permanent tide | mean tide | zero tide |
+
+The geoid offset is tide-free EGM2008 minus zero-tide GOCO06s and both models have
+the same GM and radius, so it leaves EGM2008's level surface and carries the step
+from tide free to zero tide; only zero to mean tide is left. To the MDT is added
+the height of its reference surface above the model datum,
+
+`Δ(φ) = −(W_MDT − W_DEM) / g − 0.1985 P2(sin φ) = −0.294 − 0.1985 P2(sin φ) m`,
+`P2 = 3/2 sin²φ − 1/2`, `g = 9.7976 m s⁻²`
+
+(Bruns' formula; Hughes & Bingham 2008, §2.1 and §6.2): −0.195 m at the equator,
+−0.294 m at 35.3°, −0.493 m at the poles. It is negative everywhere, so the MDT as
+released puts the sea too high. The tide system of the MDT is stated neither in
+the file nor in its paper (Jousset et al. 2026). `Δ` belongs to this geoid offset:
+an offset between two tide-free models needs `−0.294 − 1.3 × 0.1985 P2` instead.
 
 `calm_sea_level_m` is the mean MDT over a basin's selected stations: mean sea
 level in the model frame, without SLR. It is the sea level of the initial
@@ -453,10 +479,10 @@ swinging metres per hour) amplify it. 2433835: with every crest 1 m above any
 water, levels still differ by up to 0.09 m; round 2 overtops 200 of 2,020 edges,
 mostly by a few cm. Accepted as minor; crests are not raised for it.
 
-**Depth** (`src/river_bed.py`, settings under `river_depth_modelling.bed`). At
-the low Froude numbers of these rivers the water-surface slope equals the
-friction slope, also in backwater, so the local depth follows from Manning with
-the surface slope; rule 10's surface places the bed. The channel the bed is
+**Depth** (`src/river_bed.py`, settings under `river_depth_modelling.bed`). Steady 1D
+energy gives the friction slope as the water-surface slope minus the change of
+velocity head, S_f = S_surface − d(u²/2g)/dx, also in backwater, so the local
+depth follows from Manning at S_f; rule 10's surface places the bed. The channel the bed is
 burned into carries `river_processing.channel_manning_n` (0.03) in
 `roughness.tif` and `roughness_on_grid.tif` (rule 09), the n the depth is
 computed with.
@@ -475,14 +501,34 @@ computed with.
 - *Level and slope*: rule 10's surface and slope at every node.
 - *Depth*, at every node: Manning normal depth of a rectangular channel
   (hydraulic radius `W h / (W + 2h)`, the section of the GVF solver) at
-  `max(slope, slope_floor)` (1e-5 m/m). Normal depth diverges on a flat
+  `max(S_f, slope_floor)` (1e-5 m/m). Normal depth diverges on a flat
   surface, so the floor bounds the depth there while the surface keeps its own
-  slope. W is the nearest SWORD node width, scaled so each reach's median
+  slope. With `velocity_head: true` (default) S_f comes from a fixed-point
+  iteration from the depth at the surface slope (1 mm tolerance; u capped at
+  `froude_cap`); this is the term the GVF solver keeps in its (1 − Fr²)
+  denominator, so the bed is the inverse of the forward solve up to the
+  smoothing. The velocity head is smoothed over the slope's smoothing length
+  and differenced along the largest-Q path, as the surface slope is; node to
+  node, the iteration diverges on short edges. Ebro: S_f up to 12 % (median
+  2 %) above the surface slope, most where the channel deepens towards the
+  floored reach; bed median +0.01 m, p95 +0.19 m against the surface slope
+  alone. With `false`,
+  S_f is the surface slope. W is the nearest SWORD node width, scaled so each reach's median
   matches the pipeline reach width (manual corrections included), as a running
   median and then mean over `width_smoothing_m` (5 km) of network, across reach
-  boundaries; raw node widths give ±5 m bed jumps (4267691: 172 steps > 3 m),
-  and the per-reach scaling alone steps the width at reach ends. Nodes with
-  Q ≤ `q_min_m3s` (1.0) take `h = c W^b` fitted to the others.
+  boundaries but through a bifurcation or confluence only along the largest-Q
+  path, so an arm keeps its own width; raw node widths give ±5 m bed jumps
+  (4267691: 172 steps > 3 m), and the per-reach scaling alone steps the width
+  at reach ends. Nodes with
+  Q ≤ `q_min_m3s` (1.0) take `h = c W^b` fitted to the others. A node shared
+  by reaches takes the discharge of the largest-Q one, as it takes that path's
+  slope.
+- *Branch nodes* (three or more reaches meet: bifurcations, confluences): the
+  bed is the mean of the beds of the two nodes the slope is taken from, the
+  next node up- and downstream along the largest-Q path. The slope there spans
+  the main channel and the largest arm and the width is smoothed over all arms,
+  so a Manning depth of its own can stand metres above or below both
+  neighbours (3279946: up to 6.6 m).
 - *Bed* = surface − depth. Where the DEM is GEBCO bathymetry rather than a
   FathomDEM water surface, i.e. at `water_body` nodes whose DEM is below
   GEBCO's shallow clamp (`calm_sea_level_m − gebco_min_depth_m`; a bed at the
@@ -852,6 +898,9 @@ Full citations and versions of the datasets: [data.md](data.md).
   https://doi.org/10.1038/s41467-020-18531-4
 - Garner et al. (2021), IPCC AR6 Sea Level Projections, Zenodo DOI
   10.5281/zenodo.5914710.
+- Hughes, C.W., Bingham, R.J. (2008). An oceanographer's guide to GOCE and the
+  geoid. Ocean Science 4, 15–29.
+- Jousset et al. (2026), MDT CNES-CLS22. Earth System Science Data 18, 2285–2303.
 - Kvas et al. (2021), GOCO06s — A satellite-only gravity field model. Earth
   System Science Data 13(1), 99–118.
 - Pavlis et al. (2012), The development and evaluation of the EGM2008. J.

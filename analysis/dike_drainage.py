@@ -288,6 +288,37 @@ def write_coastal_weir(basin_id: str, dst: Path) -> dict:
     )
 
 
+def write_valve_file(
+    path: Path,
+    faces: list[tuple[tuple[int, int], tuple[int, int]]],
+    wet: np.ndarray,
+    active: np.ndarray,
+    x0: float,
+    y0: float,
+    dx: float,
+    coef: float,
+) -> dict:
+    """Write one check valve per face from its dry to its wet cell; faces without that pair get none."""
+    valves, skipped = [], 0
+    for a, b in faces:
+        if not (active[a] and active[b]) or wet[a] == wet[b]:
+            skipped += 1
+            continue
+        land, water = (a, b) if wet[b] else (b, a)
+        valves.append((land, water))
+
+    def xy(c):
+        return x0 + (c[1] + 0.5) * dx, y0 + (c[0] + 0.5) * dx
+
+    with open(path, "w") as fh:
+        for land, water in valves:
+            (xl, yl), (xw, yw) = xy(land), xy(water)
+            fh.write(
+                f"{xl:.1f} {yl:.1f} {xw:.1f} {yw:.1f} {CHECK_VALVE_TYPE} {coef:g}\n"
+            )
+    return {"valves": len(valves), "faces": len(faces), "faces_without_valve": skipped}
+
+
 def write_check_valves(
     basin_id: str, dst: Path, coef: float, weir_file: Path | None = None
 ) -> dict:
@@ -312,24 +343,7 @@ def write_check_valves(
         dx,
         wet.shape,
     )
-    valves, skipped = [], 0
-    for a, b in faces:
-        if not (active[a] and active[b]) or wet[a] == wet[b]:
-            skipped += 1
-            continue
-        land, water = (a, b) if wet[b] else (b, a)
-        valves.append((land, water))
-
-    def xy(c):
-        return x0 + (c[1] + 0.5) * dx, y0 + (c[0] + 0.5) * dx
-
-    with open(dst / "sfincs.drn", "w") as fh:
-        for land, water in valves:
-            (xl, yl), (xw, yw) = xy(land), xy(water)
-            fh.write(
-                f"{xl:.1f} {yl:.1f} {xw:.1f} {yw:.1f} {CHECK_VALVE_TYPE} {coef:g}\n"
-            )
-    return {"valves": len(valves), "faces": len(faces), "faces_without_valve": skipped}
+    return write_valve_file(dst / "sfincs.drn", faces, wet, active, x0, y0, dx, coef)
 
 
 def _extend_forcing(path: Path, t_end_s: float) -> None:
@@ -1557,8 +1571,8 @@ def recession(basin_ids: list[str], root_arg: str | None = None) -> None:
     fig_dir = analysis_dir(None) / "dike_drainage"
     fig_dir.mkdir(parents=True, exist_ok=True)
     rows = [
-        ("flooded_comparable_km2", "Flooded area"),
-        ("volume_comparable_m3", "Water volume"),
+        ("flooded_protected_km2", "flooded area (km²)", 1.0),
+        ("volume_protected_m3", "water volume\n(million m³)", 1e-6),
     ]
     nb = len(basin_ids)
     with style_context():
@@ -1567,7 +1581,7 @@ def recession(basin_ids: list[str], root_arg: str | None = None) -> None:
             3,
             figsize=figure_size(55 * 2 * nb),
             sharex=True,
-            sharey=True,
+            sharey="row",
             squeeze=False,
         )
         for i, b in enumerate(basin_ids):
@@ -1585,19 +1599,16 @@ def recession(basin_ids: list[str], root_arg: str | None = None) -> None:
                         continue
                     d = ts.query("scenario == @s and config == @c").sort_values("hour")
                     lab, col, ls, _ = CONFIG_STYLE[c]
-                    for r, (var, _) in enumerate(rows):
+                    for r, (var, _, factor) in enumerate(rows):
                         x = (
                             d[var]
                             .rolling(TIDE_SMOOTH_HR, center=True, min_periods=1)
                             .mean()
                             .to_numpy()
                         )
-                        k = int(np.argmax(x))
-                        if x[k] <= x[0]:
-                            continue
                         axes[2 * i + r, j].plot(
                             d["hour"].to_numpy(),
-                            100 * (x - x[0]) / (x[k] - x[0]),
+                            factor * x,
                             color=col,
                             ls=ls,
                             label=lab,
@@ -1607,13 +1618,10 @@ def recession(basin_ids: list[str], root_arg: str | None = None) -> None:
                 axes[-1, j].set_xlabel("Time since event start (h)")
                 for r in range(2):
                     axes[2 * i + r, j].axvline(fpk[s], color="0.6", lw=0.5, ls="--")
-            for r, (_, lab) in enumerate(rows):
-                axes[2 * i + r, 0].set_ylabel(
-                    f"{delta_name(b)}\n{lab.lower()}\n(% of peak)"
-                )
-        for ax in axes.ravel():
-            ax.axhline(50, color="0.6", lw=0.5)
-            ax.set_ylim(0, 105)
+            for r, (_, lab, _) in enumerate(rows):
+                axes[2 * i + r, 0].set_ylabel(f"{delta_name(b)}\n{lab}")
+        for ax in axes[:, 0]:
+            ax.set_ylim(bottom=0)
         handles, labels = axes[0, 0].get_legend_handles_labels()
         fig.legend(
             handles, labels, loc="lower center", ncol=3, frameon=False, fontsize=7
@@ -1628,17 +1636,15 @@ def recession(basin_ids: list[str], root_arg: str | None = None) -> None:
             (
                 f"{_caption_message(path)}\n"
                 "Flooding and recession over the whole run of the 100-year events; grey dashed line: forcing peak "
-                "(river and compound: peak discharge; coastal: peak sea level), from which the times in "
-                "dike_drainage_recession.csv count. Events continued "
+                "(river and compound: peak discharge; coastal: peak sea level). Events continued "
                 f"{EXTEND_HR} h beyond the pipeline's event end (discharge back to the mean along the mirrored rising "
-                f"limb, sea level to the calm level over {CALM_SEA_RAMP_HR:g} h). Share of what the event added since the "
-                "run start that is still there, (x - start) / (peak - start), for the flooded area and water volume "
-                "on the protected land that is dry in the first hour of the scenario's no-dike run (land wet then "
-                "lies below the open water level without dikes and is left out). Series smoothed with "
-                f"a {TIDE_SMOOTH_HR} h centred running mean to remove the tide. Grey line: half drained. "
+                f"limb, sea level to the calm level over {CALM_SEA_RAMP_HR:g} h). Absolute flooded area (top) and water volume "
+                "(bottom) on all protected land (land whose model cell is dry at the end of the diked spin-up), "
+                "including the land that already holds water at the event start without dikes or with the coastal "
+                "dike only; the y axis is shared along a row. Series smoothed with "
+                f"a {TIDE_SMOOTH_HR} h centred running mean to remove the tide. "
                 "Vermillion solid: all dikes; blue dashed: all dikes + check valves; purple dash-dot: coastal dike "
-                "only; orange: coastal dike + check valves; black dotted: no dikes. Hours to 75, 50 and 25 % in "
-                "dike_drainage_recession.csv. "
+                "only; orange: coastal dike + check valves; black dotted: no dikes. "
                 f"{', '.join(f'{delta_name(b)} (basin {b})' for b in basin_ids)}; git {git_hash()}."
             ),
         )

@@ -464,10 +464,22 @@ write_sfincs_inp(
 log.info(f"sfincs.inp written: {sfincs_root / 'sfincs.inp'}")
 
 # ── forcing figure: the boundary timeseries as written for SFINCS ──
+# Protection levels in the panels' own units, per .dis column for the river.
+river_protection_m3s = None
+if n_active and river_protection_rp_yr is not None:
+    river_protection_m3s = interpolate_discharge_at_rp(
+        river_ds["discharge_rp_table"].values[active],
+        river_ds["rp_yr"].values,
+        river_protection_rp_yr,
+    )[crossings_filt["index"].to_numpy(dtype=int)]
 plot_run_forcing(
     sfincs_root,
     snakemake.output.plot_forcing,
     snakemake.params.basin_id,
     snakemake.params.run_label,
+    coastal_crest_m=float(surge_ds["coastal_protection_crest_m"]),
+    coastal_protection_rp_yr=float(surge_ds["protection_rp_yr"]),
+    river_protection_m3s=river_protection_m3s,
+    river_protection_rp_yr=river_protection_rp_yr,
 )
 log.info(f"Plot written: {snakemake.output.plot_forcing}")

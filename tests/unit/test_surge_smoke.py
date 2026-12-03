@@ -23,7 +23,9 @@ from src.surge import (
     storm_tide_event,
     surge_event_window,
 )
+from src.vertical_datum import mdt_convention_shift
 
+TOPEX_ELLIPSOID = {"semi_major_axis": 6378136.3, "inverse_flattening": 298.257}
 _LEAD_DAYS = 1.0
 _PERIOD_HR = 24.0
 
@@ -218,7 +220,10 @@ def test_load_mdt_clips_descending_lat_0_360_file_to_bbox(tmp_path):
     mdt = lat[:, None] * 1000.0 + np.where(lon > 180, lon - 360, lon)[None, :]
     path = tmp_path / "mdt.nc"
     xr.Dataset(
-        {"mdt": (("time", "latitude", "longitude"), mdt[None])},
+        {
+            "mdt": (("time", "latitude", "longitude"), mdt[None]),
+            "crs": ((), 0, TOPEX_ELLIPSOID),
+        },
         coords={"time": [0], "latitude": lat, "longitude": lon},
     ).to_netcdf(path)
 
@@ -227,10 +232,23 @@ def test_load_mdt_clips_descending_lat_0_360_file_to_bbox(tmp_path):
     assert da.dims == ("latitude", "longitude")
     np.testing.assert_array_equal(da["latitude"], np.arange(-2.0, 2.5, 1.0))
     np.testing.assert_array_equal(da["longitude"], np.arange(-3.0, 3.5, 1.0))
-    np.testing.assert_array_equal(
-        da.values,
-        da["latitude"].values[:, None] * 1000.0 + da["longitude"].values[None, :],
+    raw = da["latitude"].values[:, None] * 1000.0 + da["longitude"].values[None, :]
+    shift_m = mdt_convention_shift(
+        da["latitude"].values,
+        TOPEX_ELLIPSOID["semi_major_axis"],
+        TOPEX_ELLIPSOID["inverse_flattening"],
     )
+    np.testing.assert_allclose(da.values, raw + shift_m[:, None])
+
+
+def test_load_mdt_without_reference_ellipsoid_raises(tmp_path):
+    path = tmp_path / "mdt.nc"
+    xr.Dataset(
+        {"mdt": (("latitude", "longitude"), np.zeros((2, 2)))},
+        coords={"latitude": [0.0, 1.0], "longitude": [0.0, 1.0]},
+    ).to_netcdf(path)
+    with pytest.raises(KeyError, match="reference ellipsoid"):
+        load_mdt(str(path))
 
 
 def _coastrp_nc(path) -> str:

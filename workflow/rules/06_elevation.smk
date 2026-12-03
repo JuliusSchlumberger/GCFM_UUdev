@@ -44,7 +44,7 @@ rule get_elevation:
         # Land use on this grid (mode); its class 200 also blanks FathomDEM over sea.
         spec_landuse     = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_landuse.tif"),
         # Datum corrections, drawn by rule analysis_preprocess: geoid offset
-        # (EGM2008 - GOCO06s), raw MDT over the ocean, and the corrections
+        # (EGM2008 - GOCO06s), converted MDT over the ocean, and the corrections
         # applied to FathomDEM and GEBCO on this rule's UTM grid.
         geoid_offset     = diagnostics_path("geoid_offset.tif"),
         mdt_ocean        = diagnostics_path("mdt_ocean.tif"),

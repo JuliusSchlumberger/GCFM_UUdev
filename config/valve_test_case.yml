@@ -1,0 +1,51 @@
+# Synthetic deltas for the check-valve test (analysis/valve_test_case.py). Numerical settings
+# (advection, alpha, subgrid table, channel Manning n, flood threshold) come from config.yml.
+# Elevations in m relative to mean sea level; x is the distance inland from the coast.
+
+grid: {dx_m: 100, sea_km: 5, land_km: 20, width_km: 12.3, x0: 300000, y0: 4500000, epsg: 32631}
+
+river:
+  width_m: 300              # whole cells, on the axis of the delta
+  bed_at_coast_m: -4.4
+  slope: 2.0e-4
+  mean_m3s: 300
+  protection_m3s: 2500      # confined steady level at this discharge = river dike crest
+  peak_m3s: 3500
+  rise_hr: 48               # half-cosine limbs
+  fall_hr: 96
+
+sea:
+  bed_at_coast_m: -1.5
+  bed_slope: 1.5e-3
+  tide_amplitude_m: 0.5
+  tide_period_hr: 12.42
+  coastal_crest_m: 2.0      # also the floor of the river dike crest
+  peak_m: 2.3               # storm-tide peak, at a high water
+  surge_half_window_hr: 24  # cos2 surge
+
+land_manning_n: 0.04
+sea_manning_n: 0.02
+
+# Profile along the delta: [x_km, elevation_m], monotone cubic between the points.
+slope:    [[0, 0.6], [20, 4.6]]
+bathtub:  [[0, 1.5], [0.5, 1.5], [5, 0.5], [7, 0.5], [14, 3.4], [20, 4.6]]
+bathtub_floor_m: 0.5
+
+time: {spinup_hr: 72, lead_hr: 72, after_hr: 336, confined_hr: 96}
+
+valves:
+  main_coef: 100            # m2.5/s per 100 m face, as analysis/dike_drainage.py
+  coefs: [1, 10]            # sensitivity, on every face
+  sluice: {coef: 10, spacing_m: 2000}   # one structure per spacing along each dike
+
+# Terrains besides slope and bathtub. floor_m: lowest bathtub level; lateral_drop_m: land
+# lowered away from the river; ditch_depth_m: 10 m wide ditches every 500 m.
+terrains:
+  bathtub_floor_-0.5: {terrain: bathtub, floor_m: -0.5}
+  bathtub_floor_0: {terrain: bathtub, floor_m: 0.0}
+  bathtub_floor_1: {terrain: bathtub, floor_m: 1.0}
+  slope_lateral_low: {terrain: slope, lateral_drop_m: 0.8}
+  bathtub_lateral_low: {terrain: bathtub, lateral_drop_m: 0.8}
+  bathtub_ditches: {terrain: bathtub, ditch_depth_m: 1.0}
+
+small_tide_amplitude_m: 0.1

@@ -35,6 +35,7 @@ include: "rules/17b_adapt_pre.smk"
 include: "rules/17c_adapt_post.smk"
 include: "rules/18_adapt_compare.smk"
 include: "rules/19_analysis_figures.smk"
+include: "rules/20_run_report.smk"
 include: "rules/90_analysis_suite.smk"
 
 # ── Output lists for the named targets ──
@@ -118,7 +119,10 @@ _BUILD_OUTPUTS_SCENARIO = [
     expand(results_path("{basin_id}/runs/{scenario}/metrics/flood_metrics.csv"), basin_id=BASINS, scenario=SCENARIOS),
 ]
 
-_BUILD_OUTPUTS = _BUILD_OUTPUTS_BASIN + _BUILD_OUTPUTS_SCENARIO
+# Per basin: the end-of-run report (rules upstream_boundary_check, run_report).
+_REPORT_OUTPUTS = expand(results_path("{basin_id}/run_report/run_report.txt"), basin_id=BASINS)
+
+_BUILD_OUTPUTS = _BUILD_OUTPUTS_BASIN + _BUILD_OUTPUTS_SCENARIO + _REPORT_OUTPUTS
 
 
 # Every adaptation output is listed so each is directly targetable.
@@ -207,3 +211,12 @@ rule all:
     """
     default_target: True
     input: _PREPROCESS_OUTPUTS + _BUILD_OUTPUTS
+
+
+onsuccess:
+    # Each targeted basin's report, also when it was already up to date.
+    if {job.rule.name for job in workflow.dag.targetjobs} & {"build", "all"}:
+        for _basin in BASINS:
+            _report = results_path(f"{_basin}/run_report/run_report.txt")
+            if os.path.exists(_report):
+                print(open(_report, encoding="utf-8").read())

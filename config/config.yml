@@ -127,6 +127,7 @@ river_processing:
       design_discharge: bankfull    # bankfull | mean | period_median: GloFAS discharge the Manning depth is computed for, routed through the network. The depth hangs below the
                                     # mean-flow level (FathomDEM), so bankfull treats that level as the bankfull stage: bed lower by h_bankfull - h_mean than with mean
       slope_floor: 1.0e-5           # m/m, lowest slope the depth is computed at (the surface keeps its own slope); normal depth diverges on a flat surface
+      velocity_head: true           # true: depth at the friction slope S_surface - d(u^2/2g)/dx (src.river_bed.velocity_head_depth); false: at the surface slope
       width_smoothing_m: 5000       # running median then mean of SWORD node widths along the network, across reach boundaries; raw node widths give +-5 m bed jumps (4267691: 172 steps > 3 m)
       bathymetry_handover_m: 5000   # river bed blends linearly into GEBCO bathymetry (wide sea-class nodes) over this distance
       q_min_m3s: 1.0                # at or below: depth from the width-depth fit of the other nodes
@@ -292,6 +293,19 @@ testing: # Diagnostic-only side branch
     high_gradient_elevation_m: 10         # DE2's rule of thumb, reported for comparison: river
                                           # level at the forcing point this far above local MSL
 
+# ── Run report (rule run_report, printed when build/all finishes) ──────────────
+run_report:
+  near_fraction: 0.8   # NEAR: a check within this fraction of its limit (value >= 0.8 x a maximum, or a
+                       # margin <= its minimum / 0.8); thresholds are the checks' own config values
+  log_ignore:          # regexes: library log lines left out of the report's warning list
+    - "CPLE_"
+    - "RuntimeWarning"
+    - "Replacing grid map"
+    - "No region component"
+    - "Interpolate elevation"
+    - "does not fully cover bbox"
+    - "sfincs_(his|map)\\.nc not found"
+
 # ── SFINCS model build & run (rules 12-15) ─────────────────────────────
 sfincs:
   boundary_setup: # rule 14
@@ -326,7 +340,7 @@ sfincs:
       elevation_buffer_m: 20.0  # active-cell elevation ceiling = river_elevation_max.json's own
                                  # river_elevation_max_m (rule river_surface, 10, max conditioned centerline
                                  # elevation, always attained at a seed reach) + this buffer
-  advection: 0                   # SFINCS momentum advection (0 off, 1 on); rules 11 and 12a, so calibration
+  advection: 1                   # SFINCS momentum advection (0 off, 1 on); rules 11 and 12a, so calibration
                                  # and events match. On, steady channel levels stand up to 7 m above a 1D GVF
                                  # profile along deep sub-cell trenches (Chao Phraya); off, the gap median is
                                  # 0.19 m (Ebro) and 0.25 m (Chao Phraya)

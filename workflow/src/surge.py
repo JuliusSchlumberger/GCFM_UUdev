@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 from src.raster import latlon_dims
+from src.vertical_datum import mdt_convention_shift
 
 log = logging.getLogger(__name__)
 
@@ -504,14 +505,24 @@ def load_mdt(
     bbox: tuple[float, float, float, float] | None = None,
     margin_deg: float = 0.0,
 ) -> xr.DataArray:
-    """Load AVISO MDT_CNES-CLS22 mean dynamic topography as a 2-D ascending lat/lon array.
+    """Load the AVISO CNES-CLS22 MDT, counted from the model datum, on ascending lat/lon.
 
-    Extra dimensions (e.g. time) take their first index; longitudes are
+    Adds src.vertical_datum.mdt_convention_shift, with the reference ellipsoid
+    read from the file's ``crs`` variable. Extra dimensions (e.g. time) take their first index; longitudes are
     remapped from 0..360 to -180..180 if needed. ``bbox`` (lon_min, lat_min,
     lon_max, lat_max; degrees) clips to that box widened by ``margin_deg``.
     """
     with xr.open_dataset(mdt_path) as ds:
         da = ds[mdt_variable]
+        try:
+            ellipsoid = ds["crs"].attrs
+            semi_major_m = float(ellipsoid["semi_major_axis"])
+            inverse_flattening = float(ellipsoid["inverse_flattening"])
+        except KeyError as err:
+            raise KeyError(
+                f"{mdt_path}: no reference ellipsoid (crs: semi_major_axis, "
+                f"inverse_flattening), which fixes the MDT's level surface"
+            ) from err
         lat_dim, lon_dim = latlon_dims(da)
         for extra in [d for d in da.dims if d not in (lat_dim, lon_dim)]:
             da = da.isel({extra: 0})
@@ -529,7 +540,9 @@ def load_mdt(
                     lon_dim: slice(lon_min - margin_deg, lon_max + margin_deg),
                 }
             )
-        return da.load()
+        da = da.load()
+    shift_m = mdt_convention_shift(da[lat_dim], semi_major_m, inverse_flattening)
+    return (da + shift_m).transpose(*da.dims)
 
 
 def apply_mdt_correction(
@@ -537,14 +550,13 @@ def apply_mdt_correction(
     mdt_da: xr.DataArray,
     fallback_deg: float = 3.0,
 ) -> gpd.GeoDataFrame:
-    """Re-reference station 'storm_tide_at_rp_m' from local MSL to the GOCO06s geoid with AVISO MDT.
+    """Re-reference station 'storm_tide_at_rp_m' from local MSL to the model datum.
 
-    Adds storm_tide_at_rp_raw_m (original, local-MSL per COAST-RP), mdt (m; NaN if no
+    mdt_da is the converted MDT of load_mdt. Adds storm_tide_at_rp_raw_m (original, local-MSL per COAST-RP), mdt (m; NaN if no
     valid cell within +/-fallback_deg) and storm_tide_at_rp_m = storm_tide_at_rp_raw_m + mdt,
     matching GEBCO's re-referencing (gebco += mdt) in 06_get_elevation.py.
     Sign: MDT is the mean sea surface height ABOVE the geoid (CF
-    mean_dynamic_topography; e.g. +0.6 m Sargasso Sea, -1.5 m Southern
-    Ocean), so H_GOCO06s = H_MSL + MDT.
+    mean_dynamic_topography), so H_GOCO06s = H_MSL + MDT.
     """
     lat_dim, lon_dim = latlon_dims(mdt_da)
 
@@ -978,7 +990,7 @@ def build_surge_dataset(
         },
         "mdt": {
             "units": "m",
-            "long_name": "MDT correction applied (local MSL -> geoid)",
+            "long_name": "MDT counted from the model datum (local MSL -> model datum)",
         },
         "slr_fingerprint": {
             "units": "1",

@@ -16,9 +16,11 @@ max(level_tol_m, amplitude_threshold_fraction x the rise at the mouth); the
 forcing point passes with margin_km beyond it (testing.upstream_boundary_check).
 
 Writes <basin>_profiles.csv per basin, summary.csv and upstream_boundary.png to
-<results_dir>/figures/analysis/upstream_boundary/.
+<results_dir>/figures/analysis/upstream_boundary/. With --report-csv, one
+basin's verdicts per case and scenario to that file (rule upstream_boundary_check).
 
 Usage: python analysis/upstream_boundary.py 2433835 3279946 [--coast coast_100_03SLR]
+       python analysis/upstream_boundary.py 2433835 --report-csv out.csv --gvf-scenarios compound_100_0SLR
 """
 
 import logging
@@ -71,6 +73,16 @@ def scenario_case(name: str) -> tuple[float, float]:
 
 
 def gvf_profiles(basin_id: str, coast: str) -> pd.DataFrame:
+    return gvf_rise(basin_id, {"event": scenario_case(coast)}).drop(
+        columns="dist_from_mouth_km"
+    )
+
+
+def gvf_rise(basin_id: str, events: dict[str, tuple[float, float]]) -> pd.DataFrame:
+    """Return per mainstem node the steady GVF rise over calm for each event and SWL_ext.
+
+    events: column key -> (surge RP, SLR); columns dz_gvf_<key>_m and dz_gvf_extreme_m.
+    """
     from src.gvf_solver import forward_network
 
     cfg = _config()
@@ -83,7 +95,7 @@ def gvf_profiles(basin_id: str, coast: str) -> pd.DataFrame:
     ends = [int(net.reach_nodes[r][-1]) for r in net.reach_ids if not net.downstream[r]]
     mouths = {int(m) for m in bed.mouths}
     cases = {
-        "event": scenario_case(coast),
+        **events,
         **extreme_cases(opts["stress_surge_rp_yr"], opts["stress_slr_m"]),
     }
     sea = sea_levels_at(
@@ -91,7 +103,7 @@ def gvf_profiles(basin_id: str, coast: str) -> pd.DataFrame:
     )
     levels = {
         "calm": sea["calm"],
-        "event": sea["cases"]["event"],
+        **{key: sea["cases"][key] for key in events},
         "extreme": sea["swl_ext"],
     }
     n = float(cfg["river_processing"]["channel_manning_n"])
@@ -117,26 +129,44 @@ def gvf_profiles(basin_id: str, coast: str) -> pd.DataFrame:
             continue
         ids, dist = path_nodes(net, mainstem_path(net.downstream, p.reach_id, q_bf))
         k = int(np.argmin(np.hypot(net.node_x[ids] - p.x, net.node_y[ids] - p.y)))
-        ids = ids[k:]
         parts.append(
             pd.DataFrame(
                 {
                     "reach_id": p.reach_id,
-                    "node": ids,
-                    "x": net.node_x[ids],
-                    "y": net.node_y[ids],
-                    "dz_gvf_event_m": (wl["event"] - wl["calm"])[ids],
-                    "dz_gvf_extreme_m": (wl["extreme"] - wl["calm"])[ids],
+                    "node": ids[k:],
+                    "x": net.node_x[ids[k:]],
+                    "y": net.node_y[ids[k:]],
+                    "dist_from_mouth_km": dist[k:] / 1000,
+                    **{
+                        f"dz_gvf_{key}_m": (wl[key] - wl["calm"])[ids[k:]]
+                        for key in levels
+                        if key != "calm"
+                    },
                 }
             )
         )
     return pd.concat(parts, ignore_index=True)
 
 
-def basin(basin_id: str, coast: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+def verdict(dist_m: np.ndarray, dz_m: np.ndarray) -> dict:
+    """Return the boundary check of one mainstem profile, forcing point first, mouth last."""
     test = _config()["testing"]["upstream_boundary_check"]
     tol, frac = float(test["level_tol_m"]), float(test["amplitude_threshold_fraction"])
     margin_m = float(test["margin_km"]) * 1000
+    thr = max(tol, frac * float(dz_m[-1]))
+    x_inf = influence_length(dist_m, dz_m, thr)
+    ok, why = boundary_verdict(dist_m[0], float(dz_m[0]), x_inf, tol, margin_m)
+    return {
+        "rise_mouth_m": float(dz_m[-1]),
+        "rise_at_forcing_m": float(dz_m[0]),
+        "x_inf_km": x_inf / 1000,
+        "margin_km": (dist_m[0] - x_inf) / 1000,
+        "passes": ok,
+        "deciding": why,
+    }
+
+
+def basin(basin_id: str, coast: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     _summary, sfincs = reach_basin(basin_id, coast)
     sfincs = sfincs.rename(columns={"dz_m": "dz_sfincs_event_m"})
     prof = sfincs.merge(
@@ -147,18 +177,46 @@ def basin(basin_id: str, coast: str) -> tuple[pd.DataFrame, pd.DataFrame]:
         dist = p["dist_from_mouth_km"].to_numpy() * 1000
         row = {"basin_id": basin_id, "reach_id": reach_id, "x_f_km": dist[0] / 1000}
         for case in CASES:
-            dz = p[f"dz_{case}_m"].to_numpy(float)
-            thr = max(tol, frac * float(dz[-1]))
-            x_inf = influence_length(dist, dz, thr)
-            ok, _why = boundary_verdict(dist[0], float(dz[0]), x_inf, tol, margin_m)
+            v = verdict(dist, p[f"dz_{case}_m"].to_numpy(float))
             row |= {
-                f"rise_mouth_{case}_m": float(dz[-1]),
-                f"x_inf_{case}_km": x_inf / 1000,
-                f"margin_{case}_km": (dist[0] - x_inf) / 1000,
-                f"passes_{case}": ok,
+                f"rise_mouth_{case}_m": v["rise_mouth_m"],
+                f"x_inf_{case}_km": v["x_inf_km"],
+                f"margin_{case}_km": v["margin_km"],
+                f"passes_{case}": v["passes"],
             }
         rows.append(row)
     return pd.DataFrame(rows), prof
+
+
+def boundary_check(
+    basin_id: str, gvf_scenarios: list[str], sfincs_scenarios: list[str]
+) -> pd.DataFrame:
+    """Return one verdict row per forcing point and case, for the run report.
+
+    Cases: gvf_extreme (SWL_ext); gvf_event per scenario in gvf_scenarios (numeric
+    surge RP); sfincs_event per scenario in sfincs_scenarios (finished run with
+    the river at mean discharge).
+    """
+    gvf = gvf_rise(basin_id, {s: scenario_case(s) for s in gvf_scenarios})
+    profiles = [("gvf_extreme", "", gvf, "dz_gvf_extreme_m")]
+    profiles += [("gvf_event", s, gvf, f"dz_gvf_{s}_m") for s in gvf_scenarios]
+    for s in sfincs_scenarios:
+        profiles.append(("sfincs_event", s, reach_basin(basin_id, s)[1], "dz_m"))
+    rows = []
+    for case, scenario, prof, column in profiles:
+        for reach_id, p in prof.groupby("reach_id", sort=True):
+            dist = p["dist_from_mouth_km"].to_numpy() * 1000
+            rows.append(
+                {
+                    "basin_id": basin_id,
+                    "case": case,
+                    "scenario": scenario,
+                    "reach_id": reach_id,
+                    "x_f_km": dist[0] / 1000,
+                    **verdict(dist, p[column].to_numpy(float)),
+                }
+            )
+    return pd.DataFrame(rows)
 
 
 def write_figure(out, basin_ids: list[str], coast: str) -> None:
@@ -253,8 +311,23 @@ def main() -> int:
     parser.add_argument(
         "--figure-only", action="store_true", help="redraw from the written CSVs"
     )
+    parser.add_argument(
+        "--report-csv",
+        help="write boundary_check() of the one basin to this CSV instead (no figure)",
+    )
+    parser.add_argument("--gvf-scenarios", nargs="*", default=[])
+    parser.add_argument("--sfincs-scenarios", nargs="*", default=[])
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    if args.report_csv:
+        if len(args.basin_ids) != 1:
+            parser.error("--report-csv takes exactly one basin_id")
+        table = boundary_check(
+            str(args.basin_ids[0]), args.gvf_scenarios, args.sfincs_scenarios
+        )
+        table.to_csv(args.report_csv, index=False, float_format="%.3f")
+        print(table.round(2).to_string(index=False))
+        return 0
     out = site_path("results_dir") / "figures" / "analysis" / "upstream_boundary"
     out.mkdir(parents=True, exist_ok=True)
     basin_ids = [str(b) for b in args.basin_ids]

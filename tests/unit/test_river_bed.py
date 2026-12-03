@@ -130,6 +130,74 @@ def test_forward_solve_on_the_bed_returns_the_surface_where_the_slope_steepens(
     assert abs(fwd["river_median_m"]) < 0.05
 
 
+def test_velocity_head_term_vanishes_in_uniform_flow(water_surface_cfg, bed_cfg):
+    def level_fn(x):
+        return 1e-4 * (20000.0 - x)
+
+    off = _run(_rivers(120.0), level_fn, water_surface_cfg, bed_cfg)
+    on = _run(
+        _rivers(120.0), level_fn, water_surface_cfg, dict(bed_cfg, velocity_head=True)
+    )
+    # The smoothing leaves the surface slope uneven within ~4 km of the upstream end (20 km).
+    uniform = (
+        (off.dist_to_sea_m > 2000.0) & (off.dist_to_sea_m < 14000.0) & ~off.bathymetry
+    )
+    assert uniform.sum() >= 10
+    np.testing.assert_allclose(on.depth_m[uniform], off.depth_m[uniform], rtol=1e-3)
+
+
+def test_velocity_head_raises_friction_slope_where_depth_grows_downstream(
+    water_surface_cfg, bed_cfg
+):
+    def level_fn(x):  # 4e-4 upstream of x = 10 km, 1e-4 below: depth grows downstream
+        return np.where(x < 10000.0, 1.0 + 4e-4 * (10000.0 - x), 1e-4 * (20000.0 - x))
+
+    from src.gvf_target import main_path_slope
+
+    rivers = _rivers(120.0)
+    off = _run(rivers, level_fn, water_surface_cfg, bed_cfg)
+    on = _run(rivers, level_fn, water_surface_cfg, dict(bed_cfg, velocity_head=True))
+    growing = (main_path_slope(on.net, on.depth_m, {"1": Q, "2": Q}) < -1e-5) & (
+        ~on.bathymetry
+    )
+    assert growing.sum() >= 5
+    # The velocity head is smoothed like the surface, so the term holds over the region, not node by node.
+    assert np.mean(on.friction_slope[growing] > off.friction_slope[growing]) > 0.8
+    assert on.depth_m[growing].mean() < off.depth_m[growing].mean()
+    assert np.all(on.friction_slope >= bed_cfg["slope_floor"])
+
+
+def test_velocity_head_depth_holds_at_a_short_head_reach(water_surface_cfg, bed_cfg):
+    # A 70 m head reach above the test reaches, as at the Ebro inflow: node to
+    # node, the velocity-head iteration collapses the depth there.
+    head = gpd.GeoDataFrame(
+        {"reach_id": ["0"], "rch_id_dn": ["[1]"], "width": [120.0], "obstr_type": [0]},
+        geometry=[LineString([(-70.0, 0.0), (0.0, 0.0)])],
+        crs=CRS,
+    )
+    rivers = pd.concat([head, _rivers(120.0)], ignore_index=True)
+
+    def level_fn(x):
+        return 1e-4 * (20000.0 - x)
+
+    def run(cfg):
+        return estimate_river_bed(
+            rivers,
+            {"0": Q, "1": Q, "2": Q},
+            _surface(level_fn, rivers, water_surface_cfg),
+            NO_SWORD_NODES,
+            sea_level_m=0.0,
+            gebco_shallow_m=-2.0,
+            manning_n=N,
+            surface_cfg=water_surface_cfg,
+            cfg=cfg,
+        )
+
+    off, on = run(bed_cfg), run(dict(bed_cfg, velocity_head=True))
+    top = np.argsort(off.dist_to_sea_m)[-3:]
+    np.testing.assert_allclose(on.depth_m[top], off.depth_m[top], rtol=0.02)
+
+
 def test_flat_surface_keeps_its_level_and_the_depth_takes_the_floor(
     water_surface_cfg, bed_cfg
 ):
@@ -257,3 +325,61 @@ def test_sea_inversion_meets_the_surface_at_the_first_resolved_node(
     first = np.flatnonzero(~rb.inverted & (rb.slope > cfg["slope_resolved_min"]))
     edge = first[np.argmin(rb.dist_to_sea_m[first])]
     assert abs(rb.forward_level_m[edge] - rb.level_m[edge]) < 0.05
+
+
+def _bifurcation():
+    from src.gvf_target import build_node_network
+
+    rivers = gpd.GeoDataFrame(
+        {"reach_id": ["1", "2", "3"]},
+        geometry=[
+            LineString([(0.0, 0.0), (1000.0, 0.0)]),
+            LineString([(1000.0, 0.0), (2000.0, 0.0)]),
+            LineString([(1000.0, 0.0), (1000.0, 1000.0)]),
+        ],
+        crs=CRS,
+    )
+    net = build_node_network(rivers, {"1": ["2", "3"], "2": [], "3": []}, 500.0)
+    split = int(net.reach_nodes["1"][-1])
+    return net, split, {"1": 100.0, "2": 70.0, "3": 30.0}
+
+
+def test_junction_node_takes_the_largest_reach_discharge():
+    from src.gvf_target import node_discharge
+
+    net, split, reach_q = _bifurcation()
+    q = node_discharge(net, reach_q)
+    assert q[split] == 100.0
+    assert q[int(net.reach_nodes["3"][-1])] == 30.0
+
+
+def test_junction_bed_lies_between_its_main_path_neighbours():
+    from src.river_bed import junction_depth
+
+    net, split, reach_q = _bifurcation()
+    level = np.full(net.n_nodes, 10.0)
+    depth = np.full(net.n_nodes, 5.0)
+    up, main_arm, side_arm = (
+        int(net.reach_nodes["1"][-2]),
+        int(net.reach_nodes["2"][1]),
+        int(net.reach_nodes["3"][1]),
+    )
+    depth[[up, main_arm, side_arm]] = [6.0, 4.0, 1.0]
+    depth[split] = 1.0  # side-arm depth: a hump at the split
+    out = junction_depth(net, reach_q, level, depth)
+    assert level[split] - out[split] == pytest.approx(0.5 * ((10 - 6.0) + (10 - 4.0)))
+    np.testing.assert_array_equal(np.delete(out, split), np.delete(depth, split))
+
+
+def test_width_smoothing_crosses_a_bifurcation_only_along_the_main_path():
+    from src.gvf_target import main_path_edges
+
+    net, split, reach_q = _bifurcation()
+    side_first = int(net.reach_nodes["3"][1])
+    kept = {(a, b) for a, b, _ in main_path_edges(net, reach_q)}
+    assert (split, int(net.reach_nodes["2"][1])) in kept
+    assert (split, side_first) not in kept
+    sword = pd.DataFrame(columns=["reach_id", "x", "y", "width"])
+    width = {"1": 300.0, "2": 300.0, "3": 30.0}
+    smooth = node_widths(net, width, sword, 2000.0, 500.0, reach_q=reach_q)
+    assert smooth[side_first] == pytest.approx(30.0)
