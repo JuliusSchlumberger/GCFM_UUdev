@@ -1,4 +1,4 @@
-"""Workarounds for the pinned hydromt_sfincs subgrid table: float32 zlib write, fast gap fill, chunked sources, reuse."""
+"""Workarounds for the pinned hydromt_sfincs subgrid table: zlib write, fast gap fill, chunked sources, reuse."""
 
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ import xarray as xr
 
 log = logging.getLogger(__name__)
 
-PATCHED_VERSION = "2.0.0rc2"
-PATCHED_HYDROMT_VERSION = "1.3.1"
+PATCHED_VERSION = "2.0.0"
+PATCHED_HYDROMT_VERSION = "1.4.1"
 # Lossless; SFINCS v2.3.0 reads it with identical results and about 40% less disk.
 SUBGRID_ZLIB_LEVEL = 4
 # Dask chunk edge (px) of catalog rasters. Unchunked, every subgrid block's
@@ -61,19 +61,6 @@ def copy_subgrid_table(src_root: Path, dst_root: Path) -> bool:
     return True
 
 
-class _Float32ZerosNumpy:
-    """numpy stand-in whose ``zeros`` defaults to float32; everything else is forwarded."""
-
-    def __init__(self, numpy_module):
-        self._np = numpy_module
-
-    def zeros(self, shape, dtype=np.float32, **kwargs):
-        return self._np.zeros(shape, dtype=dtype, **kwargs)
-
-    def __getattr__(self, name):
-        return getattr(self._np, name)
-
-
 class _ZlibDataset(xr.Dataset):
     """Dataset whose ``to_netcdf`` zlib-compresses every data variable by default."""
 
@@ -102,26 +89,23 @@ class _ZlibXarray:
 
 
 def patch_subgrid_write() -> bool:
-    """Make the subgrid netCDF writer use float32 buffers and zlib compression.
+    """Make the subgrid netCDF writer zlib-compress every variable.
 
-    hydromt_sfincs 2.0.0rc2 ``SfincsSubgridTable.write_netcdf`` copies float32
-    subgrid arrays into ``np.zeros`` buffers without a dtype (float64), doubling
-    peak memory; on ~1e6 active cells this raises an out-of-memory error. The
-    written values are identical; ``z_level`` and ``uv_*`` are stored as float32
-    instead of float64, and every variable zlib-compressed. Applied only to the
-    pinned version, since a later release may change the method. Returns
-    whether the fix is active.
+    hydromt_sfincs 2.0.0 ``SfincsSubgridTable.write_netcdf`` writes the table
+    uncompressed. The written values are identical. Applied only to the pinned
+    version, since a later release may change the method. Returns whether the
+    fix is active.
     """
     from hydromt_sfincs.components.grid import subgrid as subgrid_module
 
     table = subgrid_module.SfincsSubgridTable
-    if getattr(table.write_netcdf, "_float32_patch", False):
+    if getattr(table.write_netcdf, "_zlib_patch", False):
         return True
     installed = version("hydromt_sfincs")
     if installed != PATCHED_VERSION:
         log.warning(
-            "hydromt_sfincs %s is not %s: float32 subgrid-write fix not applied; "
-            "check whether the release fixes write_netcdf's float64 buffers",
+            "hydromt_sfincs %s is not %s: zlib subgrid-write patch not applied; "
+            "check whether the release compresses write_netcdf's output",
             installed,
             PATCHED_VERSION,
         )
@@ -131,19 +115,16 @@ def patch_subgrid_write() -> bool:
 
     @functools.wraps(upstream_write)
     def write_netcdf(self, filename=None):
-        real_np, real_xr = subgrid_module.np, subgrid_module.xr
-        subgrid_module.np = _Float32ZerosNumpy(real_np)
+        real_xr = subgrid_module.xr
         subgrid_module.xr = _ZlibXarray(real_xr)
         try:
             return upstream_write(self, filename)
         finally:
-            subgrid_module.np, subgrid_module.xr = real_np, real_xr
+            subgrid_module.xr = real_xr
 
-    write_netcdf._float32_patch = True
+    write_netcdf._zlib_patch = True
     table.write_netcdf = write_netcdf
-    log.info(
-        "hydromt_sfincs %s: subgrid netCDF written float32, zlib-compressed", installed
-    )
+    log.info("hydromt_sfincs %s: subgrid netCDF written zlib-compressed", installed)
     return True
 
 
@@ -151,7 +132,7 @@ def patch_nearest_extrapolation() -> bool:
     """Fill the subgrid builder's remaining gaps with a distance transform instead of griddata.
 
     hydromt_sfincs builds every subgrid block with
-    ``interpolate_na(method="rio_idw", extrapolate=True)``; hydromt 1.3.1 then
+    ``interpolate_na(method="rio_idw", extrapolate=True)``; hydromt 1.4.1 then
     fills every pixel left empty, mostly the inactive area outside the delta
     polygon, by ``scipy.interpolate.griddata(method="nearest")`` over all valid
     pixels of the block, about 17 s per block (2433835: 96 of 146 s). On a

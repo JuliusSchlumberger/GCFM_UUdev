@@ -76,6 +76,7 @@ from src.postprocessing import (  # noqa: E402
     read_land_bed_level,
 )
 from src.sfincs_run import (  # noqa: E402
+    observation_levels,
     parse_sfincs_inp,
     river_network_stability,
     river_network_steady,
@@ -702,12 +703,12 @@ def comparable_land(
     would hold water with or without the event; leaving it out compares the
     representations on land that every one of them starts dry.
     """
-    from hydromt_sfincs import utils as sfincs_utils
+    from hydromt_sfincs.workflows import downscale_floodmap
 
     if not (no_dike_run / "sfincs_map.nc").exists():
         return None
     zsmax = load_sfincs_output(no_dike_run).output.data["zsmax"]
-    h = sfincs_utils.downscale_floodmap(
+    h = downscale_floodmap(
         zsmax=zsmax.transpose("timemax", ...).isel(timemax=0), dep=da_dep, hmin=hmin
     ).values
     return prot & ~np.isfinite(h)
@@ -873,7 +874,7 @@ def summarise(
         with xr.open_dataset(run / "sfincs_his.nc") as his:
             t = (his["time"].values - his["time"].values[0]) / np.timedelta64(1, "h")
             for name, idx in stations.items():
-                for tt, z in zip(t, his["point_zs"].isel(stations=idx).values):
+                for tt, z in zip(t, observation_levels(his).isel(stations=idx).values):
                     stage.append(
                         {
                             "scenario": scenario,

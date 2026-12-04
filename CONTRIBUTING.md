@@ -203,11 +203,12 @@ configures how the built model consumes it. Before adding a new key:
 - `environment.win-64.lock.yml` is the full `conda env export` of the
   reference Windows environment (exact builds); create from it to reproduce
   that machine exactly on Windows.
-- `hydromt-sfincs` is pinned to `2.0.0rc2` in the `pip:` section of both
+- `hydromt-sfincs` is pinned to `2.0.0` in the `pip:` section of both
   files, so the commands above install it; no source clone is needed.
-  `workflow/src/hydromt_sfincs_patch.py` holds a runtime fix for that release
-  (float32 subgrid write buffers), called by the scripts that write a SFINCS
-  model (rules 11, 13a, 17b).
+  `workflow/src/hydromt_sfincs_patch.py` holds runtime workarounds for that
+  release (zlib-compressed subgrid table), called by the scripts that write a
+  SFINCS model (rules 11, 12a, 17b). hydromt-sfincs imports IPython when
+  loaded without declaring it, so both files also list `ipython`.
 - If your work needs a new package, add it with a major.minor pin to
   `environment.yml`, install it into `<env>`, then `git add
   environment.win-64.lock.yml` (even without editing it) and commit. The

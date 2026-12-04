@@ -255,6 +255,27 @@ def _levee_crests(
     return crests
 
 
+def _mean_vertex_crest(weirs: gpd.GeoDataFrame) -> float:
+    """Return the crest averaged over every vertex of ``weirs``.
+
+    A line's Z, where present, is its crest (utils.gdf2linestring writes Z over
+    the column); otherwise the "elevation" column, one value per line or per
+    vertex, where SfincsWeirs.read() and create() store crests.
+    """
+    column = weirs["elevation"] if "elevation" in weirs.columns else [None] * len(weirs)
+    crests = np.concatenate(
+        [
+            np.array([c[2] for c in geom.coords], dtype=float)
+            if geom.has_z
+            else np.broadcast_to(np.asarray(z, dtype=float), (len(geom.coords),))
+            for geom, z in zip(weirs.geometry, column)
+        ]
+    )
+    if not np.isfinite(crests).all():
+        raise ValueError("weir crest missing on some vertices")
+    return float(crests.mean())
+
+
 # Grey protect-open: river_levee
 def _apply_levee(
     name,
@@ -804,8 +825,7 @@ def apply_water_retention(
     )
 
     if nearby_weir is not None and not nearby_weir.empty:
-        nearby_zs = [pt[2] for geom in nearby_weir.geometry for pt in geom.coords]
-        weir_elevation = float(np.mean(nearby_zs))
+        weir_elevation = _mean_vertex_crest(nearby_weir)
         weir_source_kwargs = dict(elevation=weir_elevation, dep=None)
         weir_source_note = f"existing protection standard (~{weir_elevation:.2f} m, {len(nearby_weir)} nearby segment(s))"
     else:

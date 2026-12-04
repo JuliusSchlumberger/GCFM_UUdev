@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import threading
 from collections.abc import Sequence
 from pathlib import Path
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 import geopandas as gpd
 import numpy as np
@@ -24,6 +25,9 @@ from shapely.geometry import LineString
 from src.geometry import snap_points_into_region
 from src.raster import restrict_water_level_boundary_to_sea
 from src.river_burn import snap_points_to_centerline_cells
+
+if TYPE_CHECKING:
+    import xarray as xr
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +146,34 @@ def forward_geometry_files(
 
 
 FORCING_FILE_KEYS = ("bndfile", "bzsfile", "srcfile", "disfile", "netsrcdisfile")
+# SFINCS writes sfincs.toml.drn beside the sfincs.drn it reads, so every run gets
+# its own copy instead of a reference into a shared skeleton.
+COPIED_FILE_KEYS = ("drnfile",)
+
+
+def copy_geometry_files(
+    cfg: dict[str, str],
+    source_root: str | Path,
+    dest_root: str | Path,
+    keys: Sequence[str],
+) -> list[str]:
+    """Copy ``cfg``'s ``keys`` files into ``dest_root``; return their sfincs.inp lines.
+
+    Missing and 0-byte targets are skipped, as in forward_geometry_files.
+    """
+    dest_root = Path(dest_root)
+    lines = []
+    for key in keys:
+        if key not in cfg:
+            continue
+        src = Path(source_root) / cfg[key]
+        if not src.exists() or src.stat().st_size == 0:
+            continue
+        dst = dest_root / src.name
+        if src.resolve() != dst.resolve():
+            shutil.copy2(src, dst)
+        lines.append(f"{key:<20} = {src.name}")
+    return lines
 
 
 def write_sfincs_inp(
@@ -157,12 +189,14 @@ def write_sfincs_inp(
     Hand-written because HydroMT makes paths outside the model root absolute.
     Skeleton scalars are copied unless ``settings`` sets them; skeleton ``*file``
     entries are re-pointed relative to ``path``'s directory, except rstfile, the
-    forcing files and ``exclude_files``. ``files`` holds the file entries the
-    caller wrote next to ``path`` (forcing, adapted components); falsy values
-    are skipped.
+    forcing files and ``exclude_files``, and the COPIED_FILE_KEYS files are copied
+    next to ``path``. ``files`` holds the file entries the caller wrote next to
+    ``path`` (forcing, adapted components); falsy values are skipped.
     """
     path = Path(path)
-    exclude = frozenset({"rstfile", *FORCING_FILE_KEYS}) | exclude_files
+    exclude = (
+        frozenset({"rstfile", *FORCING_FILE_KEYS, *COPIED_FILE_KEYS}) | exclude_files
+    )
     lines = [
         f"{k:<20} = {v}"
         for k, v in skeleton_cfg.items()
@@ -170,6 +204,12 @@ def write_sfincs_inp(
     ]
     lines += forward_geometry_files(
         skeleton_cfg, skeleton_root, path.parent, exclude=exclude
+    )
+    lines += copy_geometry_files(
+        skeleton_cfg,
+        skeleton_root,
+        path.parent,
+        [k for k in COPIED_FILE_KEYS if k not in exclude_files],
     )
     lines += [f"{k:<20} = {v}" for k, v in settings.items()]
     lines += [f"{k:<20} = {v}" for k, v in files.items() if v]
@@ -221,7 +261,10 @@ def place_discharge_points(
         index=discharge.index,
         columns=kept["index"].to_numpy(),
     )
-    sf.discharge_points.create(timeseries=timeseries, locations=kept)
+    # SFINCS v2.5.0 splits sfincs.src lines on whitespace and stops on
+    # hydromt's default point names ("Point 001").
+    named = kept.assign(name=[f"src{int(i)}" for i in kept["index"]])
+    sf.discharge_points.create(timeseries=timeseries, locations=named)
     return kept
 
 
@@ -273,16 +316,15 @@ def read_face_zmin(subgrid_path: str | Path, mask) -> tuple[np.ndarray, np.ndarr
 
 
 def write_weir_file(sf) -> Path | None:
-    """Rewrite ``sf``'s sfincs.weir with crests at 1 cm instead of hydromt's 0.1 m.
+    """Rewrite ``sf``'s sfincs.weir with crests rounded to 1 cm.
 
-    ``sf.weirs.write()`` calls ``hydromt_sfincs.utils.write_geoms`` without
-    ``fmt_z`` (default "%.1f", round to nearest) and offers no way to change it.
+    ``sf.weirs.write()`` writes them to the millimetre (``fmt_z`` "%.3f").
     SFINCS honours crests to the millimetre (one weir in a flat basin: crests of
     0.430 and 0.437 m start overtopping 7 mm of water level apart). Call AFTER
     ``sf.write()`` / ``sf.weirs.write()``; overwrites their file with the same
     writer and x/y format. Returns None when the model has no weirs.
     """
-    from hydromt_sfincs import utils
+    from hydromt_sfincs import utils, writers
 
     if sf.weirs.data is None or sf.weirs.data.empty:
         return None
@@ -290,7 +332,7 @@ def write_weir_file(sf) -> Path | None:
         key="weirfile", value=None, default="sfincs.weir"
     )
     fmt_xy = "%11.6f" if sf.crs.is_geographic else "%11.1f"
-    utils.write_geoms(
+    writers.write_geoms(
         path,
         utils.gdf2linestring(sf.weirs.data),
         stype="weir",
@@ -619,6 +661,15 @@ def stability_metrics(path: str | Path) -> dict:
     }
 
 
+def observation_levels(his: xr.Dataset) -> xr.DataArray:
+    """Return ``his``'s point_zs, completely dry points at their bed level point_zb.
+
+    SFINCS writes fill (read as NaN) where a point holds at most 0.1 mm of water;
+    point_zb is where a dry cell's water surface sits (its lowest subgrid level).
+    """
+    return his["point_zs"].fillna(his["point_zb"])
+
+
 def read_observation_levels(run_dir: str | Path) -> tuple[np.ndarray, np.ndarray]:
     """Return (hours since tref, water level (n_time, n_points)) of a run's sfincs_his.nc."""
     import xarray as xr
@@ -629,7 +680,7 @@ def read_observation_levels(run_dir: str | Path) -> tuple[np.ndarray, np.ndarray
     )
     with xr.open_dataset(run_dir / "sfincs_his.nc") as ds:
         t_hr = (pd.to_datetime(ds["time"].values) - tref) / pd.Timedelta(hours=1)
-        zs = ds["point_zs"].transpose("time", ...).values
+        zs = observation_levels(ds).transpose("time", ...).values
     return np.asarray(t_hr, dtype=float), zs.reshape(len(t_hr), -1)
 
 

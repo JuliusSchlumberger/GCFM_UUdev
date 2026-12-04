@@ -375,15 +375,15 @@ _da_ini_coarse = _da_ini_coarse.rio.write_transform(
 )
 _da_ini_coarse.raster.set_nodata(np.nan)
 
-initial_conditions_component.create(ini=_da_ini_coarse, reproj_method="nearest")
-_n_wet_coarse = int((sf.grid.data["ini"].values > -9998.0).sum())
+initial_conditions_component.create(zsini=_da_ini_coarse, reproj_method="nearest")
+_n_wet_coarse = int((sf.grid.data["zs"].values > -9998.0).sum())
 log.info(
     f"Default initial conditions set: sea = {calm_sea_level_m:+.4f} m, {_n_river_coarse:,} river channel "
     f"cell(s) at the mean-discharge level, land = -9999 (bed level / dry) "
     f"-- {_n_wet_coarse:,} wet cell(s) at this model's own grid resolution"
 )
 
-# zsini.tif mirrors sf.grid.data["ini"] exactly.
+# zsini.tif mirrors sf.grid.data["zs"] exactly.
 _zsini_meta_coarse = {
     "driver": "GTiff",
     "dtype": "float32",

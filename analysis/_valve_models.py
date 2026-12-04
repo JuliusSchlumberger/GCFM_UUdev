@@ -209,7 +209,7 @@ def build_skeleton(
     )
     da_ini.raster.set_crs(grid["epsg"])
     da_ini.raster.set_nodata(np.nan)
-    sf.initial_conditions.create(ini=da_ini, reproj_method="nearest")
+    sf.initial_conditions.create(zsini=da_ini, reproj_method="nearest")
     px = dx / per_cell
     man = tif("manning.tif", manning, px)
     sf.roughness.create(roughness_list=[{"manning": man}])
@@ -273,7 +273,6 @@ def run_model(
         ("dthisout", "600"),
         ("baro", "0"),
         ("zsini", "-9999.0"),
-        ("storeqdrain", "1"),
     ]
     for name, table, xy in (("bnd", sea, sea_xy), ("src", inflow, inflow_xy)):
         if table is None:

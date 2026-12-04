@@ -1122,7 +1122,7 @@ _da_zsini = xr.DataArray(
 _da_zsini = _da_zsini.rio.write_crs(sf.grid.data["dep"].rio.crs)
 _da_zsini = _da_zsini.rio.write_transform(sf.grid.data["dep"].raster.transform)
 _da_zsini.raster.set_nodata(np.nan)
-sf.initial_conditions.create(ini=_da_zsini, reproj_method="nearest")
+sf.initial_conditions.create(zsini=_da_zsini, reproj_method="nearest")
 log.info(
     f"Initial conditions: {_n_river_zsini:,} river channel cell(s) at the mean-discharge level; "
     f"sea at {calm_sea_level_m:+.2f} m; land dry"

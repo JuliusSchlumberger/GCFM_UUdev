@@ -47,6 +47,7 @@ from src.figure_style import (
     style_context,
     write_caption,
 )
+from src.sfincs_run import observation_levels
 
 log = logging.getLogger(__name__)
 
@@ -99,8 +100,8 @@ def lag_basin(results_dir, basin_id: str, coast: str, river: str) -> list[dict]:
     rows, panels = [], []
     for _, m in mouths.iterrows():
         k = int(m["obs_index"])
-        zs_coast = cds["point_zs"].values[:, k]
-        zs_river = rds["point_zs"].values[:, k]
+        zs_coast = observation_levels(cds).values[:, k]
+        zs_river = observation_levels(rds).values[:, k]
         q_river = np.abs(
             rds["crosssection_discharge"].values[:, crs_names.index(m["name"])]
         )

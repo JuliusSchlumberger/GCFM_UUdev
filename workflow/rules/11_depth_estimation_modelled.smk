@@ -120,6 +120,7 @@ rule modelled_depth_estimation:
         advection          = config["sfincs"]["advection"],
         alpha              = lambda wildcards: basin_alpha(wildcards.basin_id),
         alpha_reversal_max_m = config["sfincs"]["alpha_reversal_max_m"],
+        sfincs_build       = sfincs_build,
     threads: rule_threads("modelled_depth_estimation")
     log:
         "logs/{basin_id}/11_depth_estimation_modelled.log"

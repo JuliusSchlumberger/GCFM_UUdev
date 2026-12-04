@@ -53,7 +53,7 @@ hand-drawn measure files.
    |---|---|
    | `results_dir` | `<results_dir>`, where outputs are written |
    | `raw_data_root` | `<raw_data_root>`, the root of every `file_path` in `config/data_catalogue.yml` |
-   | `sfincs_exe` | `<sfincs_exe>`, the SFINCS binary (must be set for every run, dry runs included; any path works for `-n`) |
+   | `sfincs_exe` | `<sfincs_exe>`, the SFINCS binary (needed for every run, dry runs included) |
    | `adaptation_data_root` | `<adaptation_data_root>`, the per-basin adaptation measure files (only for the `adapt` target) |
 
    The environment variables `GCFM_RESULTS_DIR`, `GCFM_RAW_DATA_ROOT`,

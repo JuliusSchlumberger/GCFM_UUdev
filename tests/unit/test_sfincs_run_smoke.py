@@ -13,6 +13,7 @@ from shapely.geometry import LineString, box
 from src.sfincs_run import (
     event_timeline,
     forward_geometry_files,
+    observation_levels,
     parse_sfincs_inp,
     place_discharge_points,
     write_sfincs_inp,
@@ -121,6 +122,54 @@ def test_write_sfincs_inp_settings_override_skeleton_and_restart_is_never_forwar
     )
 
 
+def test_write_sfincs_inp_copies_the_drn_into_each_run_folder(tmp_path):
+    skeleton = tmp_path / "skeleton"
+    skeleton.mkdir()
+    (skeleton / "sfincs.dep").write_bytes(b"x")
+    (skeleton / "sfincs.drn").write_text("0 0 100 0 1 5.0\n")
+    cfg = {"depfile": "sfincs.dep", "drnfile": "sfincs.drn"}
+    run = tmp_path / "runs" / "sfincs"
+    run.mkdir(parents=True)
+
+    out = parse_sfincs_inp(write_sfincs_inp(run / "sfincs.inp", cfg, skeleton, {}, {}))
+
+    assert out["drnfile"] == "sfincs.drn"
+    assert (run / "sfincs.drn").read_text() == (skeleton / "sfincs.drn").read_text()
+    assert Path(out["depfile"]) == Path("../../skeleton/sfincs.dep")
+
+    own = tmp_path / "runs" / "adapted"
+    own.mkdir()
+    out = parse_sfincs_inp(
+        write_sfincs_inp(
+            own / "sfincs.inp",
+            cfg,
+            skeleton,
+            {},
+            {"drnfile": "sfincs.drn"},
+            exclude_files=frozenset({"drnfile"}),
+        )
+    )
+    assert out["drnfile"] == "sfincs.drn"
+    assert not (own / "sfincs.drn").exists()
+
+
+def test_observation_levels_put_completely_dry_points_at_their_bed_level():
+    import xarray as xr
+
+    his = xr.Dataset(
+        {
+            "point_zs": (
+                ("time", "stations"),
+                np.array([[np.nan, 1.5], [0.4, np.nan]]),
+            ),
+            "point_zb": (("stations",), np.array([-0.2, 0.3])),
+        }
+    )
+    levels = observation_levels(his)
+    assert levels.dims == ("time", "stations")
+    np.testing.assert_allclose(levels.values, [[-0.2, 1.5], [0.4, 0.3]])
+
+
 def _discharge_model(created):
     region = gpd.GeoDataFrame(geometry=[box(0, 0, 1000, 1000)], crs="EPSG:32631")
     return SimpleNamespace(
@@ -172,6 +221,22 @@ def test_place_discharge_points_drops_outside_crossing_and_its_column():
     )
     snapped = kept.to_crs("EPSG:32631").geometry
     np.testing.assert_allclose(snapped.x, [150.0, 250.0], atol=1e-3)
+
+
+def test_discharge_point_names_are_src_plus_crossing_index():
+    created = {}
+    times = pd.date_range("2000-01-01", periods=2, freq="h")
+    discharge = pd.DataFrame({0: [10.0] * 2, 1: [20.0] * 2}, index=times)
+    crossings = _crossings([(160.0, 520.0), (240.0, 480.0)]).assign(index=[4, 7])
+    place_discharge_points(
+        _discharge_model(created),
+        crossings,
+        discharge,
+        _centerline_cells(),
+        ["1", "1"],
+        100.0,
+    )
+    assert created["locations"]["name"].tolist() == ["src4", "src7"]
 
 
 def test_place_discharge_points_raises_when_no_crossing_is_inside():

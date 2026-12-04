@@ -1,7 +1,9 @@
 """I/O utilities for loading the data catalogue and reading spatial datasets."""
 
+import functools
 import logging
 import os
+import re
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -50,6 +52,28 @@ def site_setting(key: str) -> str:
             f"  cp config/site.example.yml config/site.yml"
         )
     return value
+
+
+@functools.cache
+def sfincs_build_revision(sfincs_exe: str | Path) -> str:
+    """Return the "$Rev: ..." build revisions compiled into the SFINCS binary, joined.
+
+    A release binary carries SFINCS's own revision (e.g. "v2.5.0 Hautacam Release
+    2026.02", the Build-Revision of its output) and one per bundled component.
+    """
+    path = Path(sfincs_exe)
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"sfincs_exe {path} does not exist: point it at the SFINCS binary in "
+            f"{SITE_FILE} or with {SITE_ENV_VARS['sfincs_exe']}"
+        )
+    found = re.findall(rb"\$Rev: ([\x20-\x7e]+)", path.read_bytes())
+    revisions = sorted({m.decode("ascii").rstrip(" $") for m in found})
+    if not revisions:
+        raise ValueError(
+            f"{path} holds no '$Rev:' build revision; is it a SFINCS binary?"
+        )
+    return "; ".join(revisions)
 
 
 def require_keys(cfg: dict, keys: Iterable[str], where: str) -> None:

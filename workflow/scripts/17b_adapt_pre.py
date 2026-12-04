@@ -180,7 +180,7 @@ if not (RESTART_WRITING_MEASURES & applied):
 # 4. Write only touched components
 if "weirs" in touched:
     sf.weirs.write()
-    write_weir_file(sf)  # crests at 1 cm, not hydromt_sfincs' 0.1 m
+    write_weir_file(sf)  # crests at 1 cm as in the skeleton, not hydromt_sfincs' 1 mm
 if "drainage_structures" in touched:
     sf.drainage_structures.write()
 if "subgrid" in touched:

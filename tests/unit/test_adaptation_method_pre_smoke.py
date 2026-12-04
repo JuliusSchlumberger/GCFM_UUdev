@@ -62,14 +62,60 @@ def test_bool_param_rejects_non_bool_value():
         validate_measure_params("coastal_levee", {"merge": "no"}, METHOD, spec)
 
 
-def test_raise_by_lifts_matched_segments_and_new_stretches_get_the_design_crest():
-    baseline = gpd.GeoDataFrame(geometry=[LineString([(0, 0, 3.0), (500, 0, 3.0)])])
+BASELINE_CREST_AS_Z = gpd.GeoDataFrame(
+    geometry=[LineString([(0, 0, 3.0), (500, 0, 3.0)])]
+)
+# SfincsWeirs.read(): 2D lines, crests per vertex in the "elevation" column.
+BASELINE_CREST_AS_COLUMN = gpd.GeoDataFrame(
+    {"elevation": [[3.0, 3.0]]}, geometry=[LineString([(0, 0), (500, 0)])]
+)
+
+
+@pytest.mark.parametrize(
+    "baseline",
+    [BASELINE_CREST_AS_Z, BASELINE_CREST_AS_COLUMN],
+    ids=["crest_as_z", "crest_as_column"],
+)
+def test_raise_by_lifts_matched_segments_and_new_stretches_get_the_design_crest(
+    baseline,
+):
     new = gpd.GeoDataFrame(
         geometry=[LineString([(0, 0), (500, 0)]), LineString([(0, 1000), (500, 1000)])]
     )
     crests = _levee_crests(new, 5.0, baseline, 2.0, raise_by=0.5)
     assert np.allclose(crests, [3.5, 5.0])
     assert _levee_crests(new, 5.0, baseline, 2.0) == 5.0
+
+
+def test_retention_crest_is_the_vertex_mean_for_z_and_column_crests():
+    from src.adaptation_method_pre import _mean_vertex_crest
+
+    as_z = gpd.GeoDataFrame(
+        geometry=[
+            LineString([(0, 0, 2.0), (50, 0, 4.0), (100, 0, 6.0)]),
+            LineString([(0, 50, 3.0), (50, 50, 3.0)]),
+        ]
+    )
+    as_column = gpd.GeoDataFrame(
+        {"elevation": [[2.0, 4.0, 6.0], 3.0]},
+        geometry=[
+            LineString([(0, 0), (50, 0), (100, 0)]),
+            LineString([(0, 50), (50, 50)]),
+        ],
+    )
+    expected = np.mean([2.0, 4.0, 6.0, 3.0, 3.0])
+    assert _mean_vertex_crest(as_z) == pytest.approx(expected)
+    assert _mean_vertex_crest(as_column) == pytest.approx(expected)
+
+
+def test_retention_crest_rejects_weirs_without_crest():
+    from src.adaptation_method_pre import _mean_vertex_crest
+
+    no_crest = gpd.GeoDataFrame(
+        {"elevation": [None]}, geometry=[LineString([(0, 0), (50, 0)])]
+    )
+    with pytest.raises(ValueError, match="crest missing"):
+        _mean_vertex_crest(no_crest)
 
 
 def test_subgrid_rebuild_uses_the_baseline_table_settings():

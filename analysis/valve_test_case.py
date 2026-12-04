@@ -339,6 +339,7 @@ def verify(threads: int) -> pd.DataFrame:
         q = np.nan
         if valves:
             with xr.open_dataset(dst / "sfincs_his.nc") as his:
+                # SFINCS: positive from intake to outfall
                 q = float(his["drainage_discharge"].values[3].sum())
         hour = np.arange(z.size)
         expected = (

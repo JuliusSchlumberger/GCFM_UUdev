@@ -9,26 +9,16 @@ import xarray as xr
 from src import hydromt_sfincs_patch
 from src.hydromt_sfincs_patch import (
     ReusableSubgrid,
-    _Float32ZerosNumpy,
     patch_subgrid_write,
 )
 
 subgrid_module = pytest.importorskip("hydromt_sfincs.components.grid.subgrid")
 
 
-def test_zeros_defaults_to_float32_and_respects_explicit_dtype():
-    shim = _Float32ZerosNumpy(np)
-    assert shim.zeros((2, 3)).dtype == np.float32
-    assert shim.zeros(4, dtype=np.int64).dtype == np.int64
-    assert shim.where is np.where
-
-
-def test_write_netcdf_sees_float32_zeros_and_restores_numpy(monkeypatch):
+def test_write_netcdf_restores_xarray_after_upstream_failure(monkeypatch):
     table = subgrid_module.SfincsSubgridTable
-    seen = {}
 
     def fake_upstream(self, filename=None):
-        seen["dtype"] = subgrid_module.np.zeros(3).dtype
         raise RuntimeError("upstream failure")
 
     monkeypatch.setattr(table, "write_netcdf", fake_upstream)
@@ -38,8 +28,7 @@ def test_write_netcdf_sees_float32_zeros_and_restores_numpy(monkeypatch):
     assert patch_subgrid_write()
     with pytest.raises(RuntimeError):
         table.write_netcdf(object())
-    assert seen["dtype"] == np.float32
-    assert subgrid_module.np is np
+    assert subgrid_module.xr is xr
 
 
 def test_write_netcdf_compresses_losslessly_and_restores_xarray(monkeypatch, tmp_path):

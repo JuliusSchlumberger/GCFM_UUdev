@@ -30,6 +30,7 @@ import yaml
 from _common import REPO_ROOT, analysis_path, script_parser, site_path
 from check_river_bed import _git_hash
 from peak_lag import DEFAULT_BASINS, _his, _table, godin, peak_hr
+from src.sfincs_run import observation_levels
 
 
 def configured_lag_hr(basin_id: str, scenario: str) -> float:
@@ -71,7 +72,7 @@ def plateau_basin(
         q = -rds["crosssection_discharge"].values[:, crs_names.index(m["name"])]
         q_f = godin(q, dt_r)
         if best is None or np.nanmax(q_f) > np.nanmax(best[2]):
-            best = (m, q, q_f, cds["point_zs"].values[:, int(m["obs_index"])])
+            best = (m, q, q_f, observation_levels(cds).values[:, int(m["obs_index"])])
     cds.close()
     rds.close()
     m, q, q_f, zs_coast = best

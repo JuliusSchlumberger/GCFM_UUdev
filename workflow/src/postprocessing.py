@@ -16,7 +16,7 @@ import xarray as xr
 from affine import Affine
 from hydromt import DataCatalog
 from hydromt_sfincs import SfincsModel
-from hydromt_sfincs import utils as sfincs_utils
+from hydromt_sfincs.workflows import downscale_floodmap
 
 # Open sea (not inland water/rivers, which stay visible on purpose) is excluded
 # from flood-extent stats and plots via sea_mask_path, which points at
@@ -205,9 +205,7 @@ def compute_max_inundation(
     if "timemax" in da_zsmax.dims:
         da_zsmax = da_zsmax.max(dim="timemax")
 
-    da_hmax = sfincs_utils.downscale_floodmap(
-        zsmax=da_zsmax, dep=da_land_dep, hmin=hmin
-    )
+    da_hmax = downscale_floodmap(zsmax=da_zsmax, dep=da_land_dep, hmin=hmin)
     return da_hmax.compute(), da_land_dep
 
 

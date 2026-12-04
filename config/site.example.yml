@@ -12,7 +12,8 @@ results_dir: <results_dir>
 #   raw_data_root: /data/gcfm/raw_data
 raw_data_root: <raw_data_root>
 
-# SFINCS executable; needed only by rules that run the solver (env: GCFM_SFINCS_EXE), e.g.
+# SFINCS binary; the rules that run the solver read its build revision, dry runs
+# included (env: GCFM_SFINCS_EXE), e.g.
 #   sfincs_exe: /opt/sfincs/bin/sfincs
 sfincs_exe: <sfincs_exe>
 

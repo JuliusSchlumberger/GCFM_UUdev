@@ -407,10 +407,9 @@ def cap_pocket_cells(
 
 
 def _flatten_elevation_from_z(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    # hydromt_sfincs SfincsWeirs.read() (utils.linestring2gdf) stores elevation
-    # in the geometry's Z when its length matches the vertex count, leaving no
-    # "elevation" column; gis/weir.geojson (utils.write_vector) would then show
-    # a Null elevation. The sfincs.weir writer itself reconstructs it from Z.
+    # Crests given as Z (3D input lines) move to the "elevation" column, where
+    # SfincsWeirs.read() and create() keep them; utils.gdf2linestring would write
+    # a remaining Z over that column.
     if gdf.empty:
         return gdf
     gdf = gdf.copy()

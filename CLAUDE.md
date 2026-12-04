@@ -5,7 +5,7 @@ models for river deltas from global datasets, and tests adaptation strategies on
 
 ## Environment
 
-Conda env `gcfm`: portable `environment.yml`; exact Windows reproduction `environment.win-64.lock.yml` (pinned pip `hydromt-sfincs==2.0.0rc2`, runtime fix in `workflow/src/hydromt_sfincs_patch.py`).
+Conda env `gcfm`: portable `environment.yml`; exact Windows reproduction `environment.win-64.lock.yml` (pinned pip `hydromt-sfincs==2.0.0`, runtime fix in `workflow/src/hydromt_sfincs_patch.py`).
 `conda activate gcfm`, or `conda run -n gcfm <cmd>` when conda is not on PATH. Machine-specific notes: `CLAUDE.local.md`.
 Site paths: `config/site.yml` (gitignored; copy `config/site.example.yml`), keys `results_dir`, `raw_data_root`, `sfincs_exe`, `adaptation_data_root` (adapt only); `GCFM_*` env vars override them.
 

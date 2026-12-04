@@ -119,3 +119,24 @@ def test_require_keys_names_every_missing_key_path():
     require_keys({"a": 1, "b": None}, ("a", "b"), "block")
     with pytest.raises(KeyError, match=r"block\.b, block\.c"):
         require_keys({"a": 1}, ("a", "b", "c"), "block")
+
+
+def test_build_revision_joins_the_revisions_compiled_into_the_binary(tmp_path):
+    exe = tmp_path / "sfincs.exe"
+    exe.write_bytes(
+        b"MZ\x90\x00$Rev: v2.5.0 Hautacam Release 2026.02\x00\x01\x02"
+        b"$Rev: git SFINCS_SnapWave:main\x00$Rev: v2.5.0 Hautacam Release 2026.02\x00"
+    )
+    assert (
+        src.io.sfincs_build_revision(exe)
+        == "git SFINCS_SnapWave:main; v2.5.0 Hautacam Release 2026.02"
+    )
+
+
+def test_build_revision_rejects_a_missing_binary_and_one_without_revision(tmp_path):
+    with pytest.raises(FileNotFoundError, match="sfincs_exe"):
+        src.io.sfincs_build_revision(tmp_path / "missing.exe")
+    plain = tmp_path / "plain.exe"
+    plain.write_bytes(b"MZ\x90\x00no revision here\x00")
+    with pytest.raises(ValueError, match="build revision"):
+        src.io.sfincs_build_revision(plain)

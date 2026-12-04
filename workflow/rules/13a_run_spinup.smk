@@ -37,6 +37,7 @@ rule run_spinup:
         water_level_buffer_m      = config["sfincs"]["boundary_setup"]["water_level_buffer_m"],
         boundary_ramp_hr          = config["sfincs"]["spinup"]["boundary_ramp_hr"],
         alpha_reversal_max_m      = config["sfincs"]["alpha_reversal_max_m"],
+        sfincs_build              = sfincs_build,
     wildcard_constraints:
         slr = r"-?[0-9]+(\.[0-9]+)?",
     threads: rule_threads("run_spinup")

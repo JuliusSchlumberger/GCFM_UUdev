@@ -10,7 +10,7 @@ import rioxarray  # noqa: F401
 import xarray as xr
 from affine import Affine
 from hydromt.gis.raster_utils import full_from_transform
-from hydromt_sfincs import utils as sfincs_utils
+from hydromt_sfincs.workflows import downscale_floodmap
 from shapely.geometry import box
 from src import postprocessing
 from src.postprocessing import (
@@ -79,7 +79,7 @@ def test_max_depth_is_upper_bound_of_every_timestep(synthetic_run):
     assert hmax.shape == dep.shape == synthetic_run.dep.shape
     for t in range(synthetic_run.zsmax.sizes["timemax"]):
         zs_t = synthetic_run.zsmax.isel(timemax=t)
-        h_t = sfincs_utils.downscale_floodmap(zs_t, synthetic_run.dep, hmin=0.0)
+        h_t = downscale_floodmap(zs_t, synthetic_run.dep, hmin=0.0)
         both = hmax.notnull().values & h_t.notnull().values
         assert np.all(hmax.values[both] >= h_t.values[both] - 1e-6)
 
@@ -146,7 +146,7 @@ def test_downscale_depth_is_bit_identical_to_downscale_floodmap(zs_nodata):
     assert (cell_index == -1).any() and (cell_index >= 0).any()
     for t in range(zs.sizes["time"]):
         frame = zs.isel(time=t)
-        expected = sfincs_utils.downscale_floodmap(frame, dep, hmin=0.0).values
+        expected = downscale_floodmap(frame, dep, hmin=0.0).values
         h = _downscale_depth(frame.values, frame.raster.nodata, cell_index, dep.values)
         assert h.dtype == expected.dtype
         assert np.isfinite(expected).sum() > expected.size // 4
@@ -158,7 +158,7 @@ def test_timeseries_stats_match_per_frame_downscale_floodmap(synthetic_run):
     water = np.zeros(synthetic_run.dep.shape, dtype=bool)
     water[:, :2] = True  # sea column 0 of the 100 m grid
     for t in range(synthetic_run.zs.sizes["time"]):
-        h = sfincs_utils.downscale_floodmap(
+        h = downscale_floodmap(
             synthetic_run.zs.isel(time=t), synthetic_run.dep, hmin=0.0
         ).values
         h[water] = np.nan

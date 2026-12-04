@@ -52,16 +52,18 @@ file is staged (see [CONTRIBUTING.md](../CONTRIBUTING.md#environment-management-
 
 ### hydromt-sfincs
 
-`hydromt-sfincs` is pinned to `2.0.0rc2` and installed by pip from the `pip:`
+`hydromt-sfincs` is pinned to `2.0.0` and installed by pip from the `pip:`
 section of both files; no source clone is needed. The same section installs
 `pyshtools` (geoid synthesis), `cdsapi` (download tools) and `line-profiler`.
+hydromt-sfincs imports IPython when loaded without declaring it, so both files
+also list `ipython`.
 
-`workflow/src/hydromt_sfincs_patch.py` fixes a memory bug in that release at
-run time: `SfincsSubgridTable.write_netcdf` copies float32 subgrid arrays into
-float64 buffers, which runs out of memory on about 1e6 active cells; the patched
-writer also zlib-compresses the file. The scripts that write a SFINCS model
-(rules 11, 12a and 17b) call `patch_subgrid_write()` first. The fix applies only to `2.0.0rc2`; any
-other installed version logs a warning and runs unpatched.
+`workflow/src/hydromt_sfincs_patch.py` changes that release at run time:
+`SfincsSubgridTable.write_netcdf` writes the subgrid table uncompressed, and the
+patched writer zlib-compresses it (lossless). The scripts that write a SFINCS
+model (rules 11, 12a and 17b) call `patch_subgrid_write()` first. The patch
+applies only to `2.0.0`; any other installed version logs a warning and runs
+unpatched.
 
 ## SFINCS executable
 
@@ -72,14 +74,15 @@ this repository and is licensed and obtained separately.
 |---|---|
 | needed by | rules that run the solver: `modelled_depth_estimation` (11), `run_spinup` (13), `run_event` (15), `adapt_run_event_pre` (17b) |
 | not needed by | every other rule, including `build_sfincs`, which only writes input files |
-| version | SFINCS v2.3.0 ("Faber" release), multithreaded build (`_mt`); the restart files follow the `sfincs.YYYYMMDD.HHMMSS.rst` naming |
+| version | SFINCS v2.5.0 ("Hautacam" release), multithreaded build; the restart files follow the `sfincs.YYYYMMDD.HHMMSS.rst` naming |
+| reruns | the solver rules take the binary's build revision (its `$Rev:` strings) as a param: a binary of another release reruns them, the same binary at another path does not |
 | source | Deltares SFINCS releases, https://github.com/Deltares/SFINCS/releases |
 | licence | see the SFINCS repository |
 | threads | each solver rule takes the whole `--cores` budget and sets `OMP_NUM_THREADS` for the SFINCS process |
 
 Point `sfincs_exe` in the site settings at the binary. Every run, dry runs
-included, needs the key set (rule 11 resolves the path while the DAG is built);
-for `-n` any path works.
+included, needs it: the solver rules read its build revision while the DAG is
+built.
 
 ## Site settings
 
@@ -94,7 +97,7 @@ cp config/site.example.yml config/site.yml
 |---|---|---|---|
 | `results_dir` | `GCFM_RESULTS_DIR` | `<results_dir>`, where outputs are written | every run |
 | `raw_data_root` | `GCFM_RAW_DATA_ROOT` | `<raw_data_root>`, root of every `file_path` in `config/data_catalogue.yml` | every run |
-| `sfincs_exe` | `GCFM_SFINCS_EXE` | `<sfincs_exe>`, the SFINCS binary | every run, dry runs included (any path for `-n`) |
+| `sfincs_exe` | `GCFM_SFINCS_EXE` | `<sfincs_exe>`, the SFINCS binary | every run, dry runs included |
 | `adaptation_data_root` | `GCFM_ADAPTATION_DATA_ROOT` | `<adaptation_data_root>`, root of the per-basin measure files in `config/adaptation_strategies.yml` | the `adapt` target |
 
 For example:

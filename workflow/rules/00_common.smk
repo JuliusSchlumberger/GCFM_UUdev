@@ -2,7 +2,7 @@
 import json
 import os
 
-from src.io import load_catalogue, catalogue_entry,read_geometry, raw_input_path, site_setting, require_keys
+from src.io import load_catalogue, catalogue_entry,read_geometry, raw_input_path, site_setting, require_keys, sfincs_build_revision
 from src.io import general_path as _gen_path
 from src.river_forcing import derive_forcing_mode
 from src.hydromt_sfincs_patch import MASK_FILES, SUBGRID_TABLE_FILES
@@ -21,8 +21,11 @@ CATALOGUE = load_catalogue(config["data_catalogue"])
 # results_dir, raw_data_root (applied in load_catalogue) and sfincs_exe.
 # Forward slashes: mixed separators break Snakemake output/input matching.
 config["results_dir"] = Path(site_setting("results_dir")).as_posix()
-# sfincs_exe is read by the solver scripts themselves (rules 11, 13a, 15), so
-# only they require it and moving the executable reruns nothing.
+# The rules that run SFINCS (11, 13a, 15, adapt_run_event_pre) take the binary's
+# build revision as a param: a binary of another release reruns them, the same
+# binary moved elsewhere does not.
+def sfincs_build(wildcards):
+    return sfincs_build_revision(site_setting("sfincs_exe"))
 
 def catalogue_path(name):
     """Return the raw-data path of a catalogue entry."""
@@ -533,4 +536,5 @@ def run_event_params():
     return dict(
         basin_id                   = lambda wildcards: wildcards.basin_id,
         alpha_reversal_max_m       = config["sfincs"]["alpha_reversal_max_m"],
+        sfincs_build               = sfincs_build,
     )
