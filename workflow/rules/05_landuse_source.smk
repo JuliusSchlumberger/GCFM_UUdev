@@ -38,6 +38,7 @@ rule prepare_landuse:
         source                     = config["landuse"]["source"],
         river_barrier_width_factor = config["landuse"]["river_barrier_width_factor"],
         river_barrier_min_width_m  = config["landuse"]["river_barrier_min_width_m"],
+        width_source               = config["river_processing"]["width_qa"]["width_source"],
         sea_max_elevation_m        = config["landuse"]["sea_max_elevation_m"],
     threads: rule_threads("prepare_landuse")
     log:

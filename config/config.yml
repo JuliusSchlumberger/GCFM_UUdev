@@ -97,6 +97,7 @@ river_processing:
     discharge_variable: bankfull_discharge_m3s
   width_qa:  # rule 08 (and 07): SWORD width checks
     max_width_fill_m: 30.0          # SWORD max_width fill value: never swapped into width (Waal: 389 m width, 30 m max_width)
+    width_source: swot_p50          # channel width for rules 05 (sea-fill barrier), 07d, 08 and 19a: sword (SWORD width) or swot_p50 (SWOT median observed width, SWORD width where SWOT has none; manual widths always win)
   canal_routing:  # rule 08/11 discharge accumulation: canals get no share at a bifurcation
     auto: true                      # arm excluded if it, or its chain to the next junction, is a SWORD canal (lakeflag 2) and a sibling arm is not (see src.river_network.canal_excluded_arms)
     force_exclude:                  # reach ids always excluded when they are a bifurcation arm

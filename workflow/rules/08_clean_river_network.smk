@@ -11,6 +11,7 @@ rule clean_river_network:
     params:
         discharge_variable = config["river_processing"]["flow_accumulation"]["discharge_variable"],
         max_width_fill_m   = config["river_processing"]["width_qa"]["max_width_fill_m"],
+        width_source       = config["river_processing"]["width_qa"]["width_source"],
         canal_routing      = config["river_processing"]["canal_routing"],
         split_override     = config["river_processing"]["split_override"],
     threads: rule_threads("clean_river_network")

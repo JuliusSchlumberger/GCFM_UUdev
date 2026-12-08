@@ -43,7 +43,7 @@ changed without changing their content.
 3. **Depth and bed (rule 11, round 0):** Manning normal depth of a rectangular
    channel, h = (n Q / (W √S))^(3/5), at the friction slope
    S = S_surface − d(u²/2g)/dx (`bed.velocity_head`), with Q the routed GloFAS bankfull
-   discharge, W the SWORD width and n `channel_manning_n` (0.03); bed =
+   discharge, W the channel width (`width_source`) and n `channel_manning_n` (0.03); bed =
    surface − h.
 4. **Forward check:** a steady GVF solve on that bed at Q_bankfull should
    return the surface. The bed is hung from the surface, so the GVF solve

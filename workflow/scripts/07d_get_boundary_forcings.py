@@ -393,7 +393,9 @@ if river_gdf.crs is not None and river_gdf.crs != domain_gdf.crs:
 
 # Same width fix as rule clean_river_network, which runs later in the DAG.
 river_gdf = normalize_channel_widths(
-    river_gdf, max_width_fill_m=float(snakemake.params.max_width_fill_m)
+    river_gdf,
+    max_width_fill_m=float(snakemake.params.max_width_fill_m),
+    width_source=snakemake.params.width_source,
 )
 
 domain_reach_ids = set(str(reach_id) for reach_id in river_gdf["reach_id"].dropna())

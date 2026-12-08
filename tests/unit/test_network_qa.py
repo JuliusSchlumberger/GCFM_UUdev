@@ -12,6 +12,7 @@ from src.river_network import (
     canal_excluded_arms,
     fix_width_max_width_order,
     kahn_order,
+    normalize_channel_widths,
     normalize_reach_id,
     outflow_crossing_mask,
     outward_seed_reaches,
@@ -49,6 +50,46 @@ def test_genuine_inverted_pair_is_still_swapped():
 def test_fill_check_can_be_disabled():
     out = fix_width_max_width_order(_widths(389.0, 30.0), max_width_fill_m=None)
     assert out["width"].iloc[0] == 30.0
+
+
+def _swot_widths():
+    net = gpd.GeoDataFrame(
+        {
+            "reach_id": ["1", "2", "3", "4"],
+            "width": [137.5, 150.0, 251.0, 200.0],
+            "max_width": [366.0, 417.0, 417.0, 417.0],
+            "width_obs_p50": [485.5, 193.5, np.nan, 300.0],
+            "width_source": ["sword_width", "sword_width", "sword_width", "manual"],
+        },
+        geometry=[LineString([(0, i), (1, i)]) for i in range(4)],
+    )
+    return net
+
+
+def test_swot_p50_replaces_width_where_observed_and_not_manual():
+    out = normalize_channel_widths(_swot_widths(), width_source="swot_p50")
+    assert out["width"].tolist() == [485.5, 193.5, 251.0, 200.0]
+    assert out["width_source"].tolist() == [
+        "swot_width_obs_p50",
+        "swot_width_obs_p50",
+        "sword_width",
+        "manual",
+    ]
+
+
+def test_swot_width_above_max_width_is_not_swapped_back():
+    out = normalize_channel_widths(_swot_widths(), width_source="swot_p50")
+    assert out["width"].iloc[0] > out["max_width"].iloc[0]
+
+
+def test_sword_width_source_leaves_width_unchanged():
+    out = normalize_channel_widths(_swot_widths(), width_source="sword")
+    assert out["width"].tolist() == [137.5, 150.0, 251.0, 200.0]
+
+
+def test_unknown_width_source_raises():
+    with pytest.raises(ValueError, match="width_source"):
+        normalize_channel_widths(_swot_widths(), width_source="swot")
 
 
 def test_canal_arm_gets_no_share_and_river_arm_takes_all(network):

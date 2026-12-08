@@ -147,7 +147,9 @@ rivers_clean = remove_reaches_with_missing_width(rivers_clean)
 # Some SWORD reaches have max_width < width. The resulting 'width' feeds
 # discharge propagation, hydraulic depth and SFINCS rivwth.
 rivers_clean = normalize_channel_widths(
-    rivers_clean, max_width_fill_m=float(snakemake.params.max_width_fill_m)
+    rivers_clean,
+    max_width_fill_m=float(snakemake.params.max_width_fill_m),
+    width_source=snakemake.params.width_source,
 )
 
 # Channels do not narrow just before the outlet; where SWORD says otherwise

@@ -266,3 +266,26 @@ def test_border_water_body_above_sea_max_elevation_is_not_sea():
     assert sea_all[8, 4] and not sea[8, 4]
     assert sea[1, 5] and sea[0:3].all()
     assert stats["bodies_above_sea_max_elevation"] == 1
+
+
+def test_swot_p50_barrier_is_wider_than_sword_barrier(tmp_path):
+    import geopandas as gpd
+    from shapely.geometry import LineString
+    from src.landuse import _river_barrier_mask
+
+    lat = LAT0 - N_PX * RES_DEG / 2
+    rivers = gpd.GeoDataFrame(
+        {"reach_id": ["1"], "width": [100.0], "width_obs_p50": [600.0]},
+        geometry=[LineString([(LON0, lat), (LON0 + N_PX * RES_DEG, lat)])],
+        crs="EPSG:4326",
+    )
+    path = tmp_path / "rivers.gpkg"
+    rivers.to_file(path)
+    transform = from_origin(LON0, LAT0, RES_DEG, RES_DEG)
+    no_sea = np.zeros((N_PX, N_PX), dtype=bool)
+    sword, swot = (
+        _river_barrier_mask(path, transform, (N_PX, N_PX), no_sea, 1.0, 30.0, src)
+        for src in ("sword", "swot_p50")
+    )
+    assert swot.sum() > sword.sum()
+    assert not (sword & ~swot).any()

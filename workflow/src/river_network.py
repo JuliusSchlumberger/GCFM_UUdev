@@ -939,18 +939,55 @@ def select_width_column(
     return rivers
 
 
+SWOT_MEDIAN_WIDTH_COLUMN = "width_obs_p50"
+WIDTH_SOURCES = ("sword", "swot_p50")
+
+
+def apply_swot_median_width(rivers: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Overwrite 'width' with SWOT's median observed width where SWORD has one.
+
+    Reaches without a positive SWOT median and manually corrected reaches
+    (width_source "manual") keep their width. Marks replaced rows
+    width_source = "swot_width_obs_p50".
+    """
+    if SWOT_MEDIAN_WIDTH_COLUMN not in rivers.columns:
+        raise ValueError(
+            f"width_source 'swot_p50' needs column {SWOT_MEDIAN_WIDTH_COLUMN!r} (SWORD v17c)"
+        )
+    rivers = rivers.copy()
+    if "width_source" not in rivers.columns:
+        rivers["width_source"] = "sword_width"
+    swot = pd.to_numeric(rivers[SWOT_MEDIAN_WIDTH_COLUMN], errors="coerce")
+    use = swot.gt(0) & rivers["width_source"].ne("manual")
+    rivers.loc[use, "width"] = swot[use]
+    rivers.loc[use, "width_source"] = "swot_width_obs_p50"
+    log.info(
+        f"SWOT median width on {int(use.sum())}/{len(rivers)} reach(es); "
+        f"{int((~use).sum())} keep their SWORD or manual width"
+    )
+    return rivers
+
+
 def normalize_channel_widths(
     rivers: gpd.GeoDataFrame,
     width_column: str = "width",
     max_width_fill_m: float | None = MAX_WIDTH_FILL_M,
+    width_source: str = "sword",
 ) -> gpd.GeoDataFrame:
-    """Apply fix_width_max_width_order, then select_width_column.
+    """Apply fix_width_max_width_order, select_width_column, then the width source.
 
-    Apply wherever river_network.gpkg is read raw (rule clean_river_network and
-    rule get_boundary_forcings); it is deterministic, so both agree.
+    Apply wherever river_network.gpkg is read raw (rules get_boundary_forcings,
+    clean_river_network, analysis_preprocess); it is deterministic, so all agree.
+    width_source "swot_p50" replaces the SWORD width with apply_swot_median_width.
     """
+    if width_source not in WIDTH_SOURCES:
+        raise ValueError(
+            f"width_source must be one of {WIDTH_SOURCES}, got {width_source!r}"
+        )
     rivers = fix_width_max_width_order(rivers, max_width_fill_m=max_width_fill_m)
     rivers = select_width_column(rivers, width_column=width_column)
+    if width_source == "swot_p50":
+        rivers = apply_swot_median_width(rivers)
     return rivers
 
 

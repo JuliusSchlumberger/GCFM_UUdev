@@ -56,6 +56,7 @@ rule analysis_preprocess:
     params:
         eva              = config["boundary_forcings"]["river"]["eva"],
         max_width_fill_m = config["river_processing"]["width_qa"]["max_width_fill_m"],
+        width_source     = config["river_processing"]["width_qa"]["width_source"],
     threads: rule_threads("analysis_preprocess")
     log:
         "logs/{basin_id}/19a_analysis_preprocess.log"

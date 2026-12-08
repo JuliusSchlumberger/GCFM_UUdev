@@ -321,7 +321,8 @@ ocean side, the initial condition and the water-level boundary all derive from
 it. ESA WorldCover has no sea class (sea, lagoons, rivers and lakes are all 80),
 so rule 05 derives 200 (`src/landuse.py`): WorldCover water that reaches the
 domain border, with the basin's own river network as a barrier (width
-`max(SWORD width / 2 × river_barrier_width_factor, river_barrier_min_width_m)`,
+`max(channel width / 2 × river_barrier_width_factor, river_barrier_min_width_m)`,
+channel width as in rule 08,
 minus LC100 sea) so the sea stops at the mouths; only water bodies holding an
 LC100 open-sea pixel qualify; WorldCover nodata where LC100 says sea is added.
 LC100 is therefore needed in both modes. The sea morphology runs on a coarsened
@@ -371,7 +372,10 @@ the domain; write the delta-outline outflow points (reaches crossing the delta
 outline that are no seed, mouth or bifurcation, later the SFINCS outflow
 boundary, mask 3); drop reaches without any width; swap `width`/`max_width`
 where `max_width < width` (the 30 m `max_width` fill value is never swapped in);
-raise mouth widths to their widest upstream neighbour; accumulate
+with `river_processing.width_qa.width_source: swot_p50`, replace `width` by
+SWOT's median observed width (`width_obs_p50`) wherever SWORD v17c has one and
+the width is not manual (`src.river_network.apply_swot_median_width`; rules 05,
+07d and 19a use the same width); raise mouth widths to their widest upstream neighbour; accumulate
 `bankfull_discharge_m3s` into `bankfull_discharge_acc_m3s`. At a bifurcation
 discharge splits in proportion to arm width only (equally if all widths are
 zero); canal arms (SWORD lakeflag 2 on the arm's chain to the next junction,

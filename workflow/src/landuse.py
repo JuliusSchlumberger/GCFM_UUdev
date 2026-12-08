@@ -12,7 +12,7 @@ ocean mask, zsini, the water-level boundary). Sources (config landuse.source):
                     'land_use_esa_worldcover'; no sea class (sea, lagoons,
                     rivers, lakes are all 80), so 200 is derived:
     1. barrier = the basin's clipped river network (rule 02) buffered to the
-       reaches' SWORD width, minus LC100 open sea (SWORD lines run past the
+       reaches' channel width (width_source, as rule 08), minus LC100 open sea (SWORD lines run past the
        shoreline at the mouths).
     2. sea = connected components of WorldCover water (80) minus the barrier
        that touch the window border AND contain an LC100 open-sea pixel (200);
@@ -165,12 +165,18 @@ def _river_barrier_mask(
     lc100_sea: np.ndarray,
     width_factor: float,
     min_width_m: float,
+    width_source: str,
 ) -> np.ndarray:
     # Buffered to the channel width: an unbuffered centreline leaves water on
     # either side and the sea fill walks around it.
     import geopandas as gpd
     from rasterio.features import rasterize
+    from src.river_network import WIDTH_SOURCES, apply_swot_median_width
 
+    if width_source not in WIDTH_SOURCES:
+        raise ValueError(
+            f"width_source must be one of {WIDTH_SOURCES}, got {width_source!r}"
+        )
     rivers = gpd.read_file(river_network_path)
     if rivers.empty:
         log.warning(
@@ -179,6 +185,8 @@ def _river_barrier_mask(
         )
         return np.zeros(shape, dtype=bool)
 
+    if width_source == "swot_p50":
+        rivers = apply_swot_median_width(rivers)
     rivers_m = rivers.to_crs(pick_utm_crs(rivers))
     widths = (
         rivers_m["width"].astype(float).fillna(0.0)
@@ -303,6 +311,7 @@ def _write_worldcover_source(
     river_network_path,
     river_barrier_width_factor,
     river_barrier_min_width_m,
+    river_width_source,
     fathomdem_tiles,
     sea_max_elevation_m,
 ) -> tuple[dict, dict]:
@@ -358,6 +367,7 @@ def _write_worldcover_source(
                 lc_sea_coarse,
                 river_barrier_width_factor,
                 river_barrier_min_width_m,
+                river_width_source,
             )
             if river_network_path is not None
             else np.zeros((ch, cw), dtype=bool)
@@ -446,6 +456,7 @@ def write_landuse_source(
     river_network_path: str | Path | None = None,
     river_barrier_width_factor: float = 1.0,
     river_barrier_min_width_m: float = 30.0,
+    river_width_source: str = "sword",
     fathomdem_tiles: list[str] | None = None,
     sea_max_elevation_m: float = np.inf,
 ) -> tuple[dict, dict]:
@@ -456,7 +467,8 @@ def write_landuse_source(
     (needed either way). river_network_path (esa_worldcover only, rule
     get_river_network): barrier stopping the sea fill at the river mouths;
     without it the sea runs up every channel. Barrier buffer radius per reach
-    = max(width/2 * river_barrier_width_factor, river_barrier_min_width_m).
+    = max(width/2 * river_barrier_width_factor, river_barrier_min_width_m),
+    width SWOT's median with river_width_source "swot_p50" (apply_swot_median_width).
     fathomdem_tiles (esa_worldcover only): a water body whose median FathomDEM
     elevation (EGM2008) exceeds sea_max_elevation_m is never sea.
     """
@@ -479,6 +491,7 @@ def write_landuse_source(
             river_network_path,
             river_barrier_width_factor,
             river_barrier_min_width_m,
+            river_width_source,
             fathomdem_tiles,
             sea_max_elevation_m,
         )

@@ -139,6 +139,7 @@ has_glofas = (
 river_gdf = normalize_channel_widths(
     gpd.read_file(inp.spec_river_network).to_crs("EPSG:4326"),
     max_width_fill_m=float(snakemake.params.max_width_fill_m),
+    width_source=snakemake.params.width_source,
 )
 plot_domain_map(
     bbox_poly=domain_poly,

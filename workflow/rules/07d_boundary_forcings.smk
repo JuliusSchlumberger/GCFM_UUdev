@@ -33,6 +33,7 @@ rule get_boundary_forcings:
         bias_correction = diagnostics_path("bias_correction.npz"),
     params:
         max_width_fill_m = config["river_processing"]["width_qa"]["max_width_fill_m"],
+        width_source     = config["river_processing"]["width_qa"]["width_source"],
         # shared surge + river timeseries axis
         # The basin's spin-up length: the event run starts at its restart.
         lead_days = config["boundary_forcings"]["lead_days"],

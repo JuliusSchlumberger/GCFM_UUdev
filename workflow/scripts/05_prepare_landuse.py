@@ -44,6 +44,7 @@ meta, stats = write_landuse_source(
     river_network_path=river_network_path,
     river_barrier_width_factor=float(snakemake.params.river_barrier_width_factor),
     river_barrier_min_width_m=float(snakemake.params.river_barrier_min_width_m),
+    river_width_source=snakemake.params.width_source,
     fathomdem_tiles=fathomdem_tiles,
     sea_max_elevation_m=float(snakemake.params.sea_max_elevation_m),
 )
