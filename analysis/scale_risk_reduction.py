@@ -5,9 +5,11 @@ Set BASIN_ID, EVENTS, SLR_LEVELS, STRATEGIES and METRIC below, then run:
 
 x = SLR level [m], y = METRIC (e.g. urban exposure [km²]). Black = the unadapted
 run at each SLR level; one coloured line per strategy scale suffix
-(_01 = 0.1 ... _1 = 1.0), light = small scale, dark = full scale. One panel per
+(_01 = 0.1 ... _1 = 1.0), blue = small scale, red = full scale. One panel per
 strategy (rows) and event (columns); solid = modelled (pre), dashed =
-post-processed (post). The .csv also holds the risk reduction,
+post-processed (post). A post line that loses its protection stays flat up to
+the first SLR level where it fails and rises straight to the black line there
+(the check is all-or-nothing, so no slanted line in between). The .csv also holds the risk reduction,
 100 x (baseline - adapted) / baseline, against the unadapted run at the SAME SLR
 level (0 % = no effect, 100 % = no risk left, below 0 = more risk).
 
@@ -24,6 +26,13 @@ with <scenario> = <event>_<tag>SLR (src.scenarios.slr_scenario_name). SLR levels
 without results are skipped with a note. Writes
 90_scale_risk_reduction_<strategies>_<metric>.png and .csv (strategies joined by
 "_") to <results_dir>/<basin>/figures/analysis/.
+
+Second figure, for the coastal-crest families in CREST_FAMILIES run with post
+(<name>_tipping.png/.csv): design crest (scale x the design scenario's max
+boundary water level) on x, the SLR level at which it fails on y, one line per
+strategy; a bar down to the last level it still holds at (no interpolation), and
+in grey the max boundary water level of each SLR run, the exact failure curve of
+the all-or-nothing check, whose slope is the SLR bought per metre of crest.
 """
 
 import re
@@ -46,9 +55,11 @@ from src.scenarios import design_scenario, load_scenarios, slr_scenario_name
 # ── settings ──
 BASIN_ID = "123"
 EVENTS = ["coast_100"]  # events without the SLR tag, one panel column each
-SLR_LEVELS = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.75, 1.0]  # m; one line each
+# m; as slr_series.slr_m in config/scenarios.yml (levels not defined there are skipped)
+SLR_LEVELS = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
 STRATEGIES = [
-    "retreat"
+    "protect_closed"
+    # "retreat"
 ]  # strategy families without the _01 ... _1 suffix, one row each
 METRIC = "urban_exposed_km2"  # a key of METRIC_LABELS
 
@@ -68,7 +79,12 @@ METHOD_STYLE = {
     "post": dict(ls="--", marker="s", label="Post-processed (not re-run)"),
 }
 STRATEGY_RE = re.compile(r"^(?P<family>.+)_(?P<scale>0\d|1)$")
-SCALE_CMAP = plt.get_cmap("viridis_r")  # small scale light, full scale dark
+# Families whose post result hinges on a coastal crest = scale x the design
+# scenario's max boundary water level (coastal_levee / offshore_barrier); only
+# these get the crest-vs-failure-SLR figure.
+CREST_FAMILIES = ("protect_closed", "grey_protect_open", "advance")
+# small scale blue -> full scale red; turbo keeps neighbouring scales apart
+SCALE_CMAP = plt.get_cmap("turbo")
 
 
 def scale_value(suffix):
@@ -82,9 +98,29 @@ def event_title(event):
     return f"{EVENT_TITLES.get(kind, kind.title())}{f', RP{rp}' if rp else ''}"
 
 
+def step_to_baseline(x, y, baseline):
+    """Return the line of a post result, with a vertical jump where protection fails.
+
+    The post levee/barrier check is all-or-nothing: a design either holds at an
+    SLR level or the result equals the unadapted run. Where a point that still
+    protects is followed by one back on the unadapted value, the line stays flat
+    up to that next SLR level and then rises straight to it, instead of a slanted
+    line suggesting gradual loss. Elsewhere the points are joined as usual.
+    """
+    on_base = np.isclose(y, baseline, rtol=1e-3)
+    xs, ys = [x[0]], [y[0]]
+    for i in range(1, len(x)):
+        if on_base[i] and not on_base[i - 1]:
+            xs.append(x[i])  # corner: flat to the first failing level ...
+            ys.append(y[i - 1])
+        xs.append(x[i])  # ... then straight up
+        ys.append(y[i])
+    return np.array(xs), np.array(ys)
+
+
 def scale_colours(scales):
     """Return a colour per implementation scale, spread over SCALE_CMAP."""
-    pos = np.linspace(0.15, 0.95, len(scales)) if len(scales) > 1 else [0.6]
+    pos = np.linspace(0.05, 0.95, len(scales)) if len(scales) > 1 else [0.6]
     return {s: SCALE_CMAP(p) for s, p in zip(scales, pos)}
 
 
@@ -168,13 +204,14 @@ def plot(d, out):
             )
             for (scale, method), gg in g.groupby(["scale", "method"]):
                 style = METHOD_STYLE[method]
+                x, y = gg.slr_m.to_numpy(), gg.adapted.to_numpy()
+                line_x, line_y = x, y
+                if method == "post":
+                    line_x, line_y = step_to_baseline(x, y, gg.baseline.to_numpy())
+                ax.plot(line_x, line_y, color=colours[scale], ls=style["ls"])
+                # markers only at the SLR levels that were run, not at step corners
                 ax.plot(
-                    gg.slr_m,
-                    gg.adapted,
-                    color=colours[scale],
-                    ls=style["ls"],
-                    marker=style["marker"],
-                    ms=4,
+                    x, y, color=colours[scale], ls="none", marker=style["marker"], ms=4
                 )
             # Design levels whose measures are kept at higher SLR (rule adapt_metrics_post).
             for design in set(g.design_scenario[g.scenario != g.design_scenario]):
@@ -225,6 +262,142 @@ def plot(d, out):
     plt.close(fig)
 
 
+def max_boundary_level(runs_dir, scenario):
+    """Return the max water level [m] over all boundary points and times of a run's sfincs.bzs.
+
+    The same value src.adaptation_scaling resolves `max_coastal_water_level` to.
+    """
+    bzs = np.atleast_2d(np.loadtxt(runs_dir / scenario / "sfincs" / "sfincs.bzs"))
+    return float(bzs[:, 1:].max())
+
+
+def tipping_table(d, runs_dir):
+    """Return per post strategy scale its crest and the SLR levels it holds to and fails at.
+
+    crest_m = round(scale x max boundary level of the design scenario, 4), as
+    src.adaptation_scaling sets the levee/barrier elevation. A scale holds at an
+    SLR level where its result differs from the unadapted run (the all-or-nothing
+    check passed). holds_to_slr_m: highest level it holds at (NaN: never holds);
+    fails_at_slr_m: lowest level above that where it is back on the unadapted
+    value (NaN: holds at every level run). No interpolation: the actual failure
+    SLR lies between the two.
+    """
+    p = d[(d.method == "post") & d.family.isin(CREST_FAMILIES)]
+    rows = []
+    for (event, fam, scale), g in p.groupby(["event", "family", "scale"]):
+        g = g.sort_values("slr_m")
+        designs = set(g.design_scenario)
+        if len(designs) != 1:
+            print(
+                f"  {event} {fam} {scale:g}: several design scenarios {designs} -- skipped"
+            )
+            continue
+        design = designs.pop()
+        crest = round(scale * max_boundary_level(runs_dir, design), 4)
+        holds = ~np.isclose(g.adapted, g.baseline, rtol=1e-3)
+        slr = g.slr_m.to_numpy()
+        holds_to = slr[holds].max() if holds.any() else np.nan
+        above = slr[~holds & (slr > (holds_to if holds.any() else -np.inf))]
+        rows.append(
+            dict(
+                event=event,
+                family=fam,
+                scale=scale,
+                design_scenario=design,
+                crest_m=crest,
+                holds_to_slr_m=holds_to,
+                fails_at_slr_m=above.min() if above.size else np.nan,
+            )
+        )
+    return pd.DataFrame(rows)
+
+
+def plot_tipping(t, reference, out):
+    """Plot design crest (x) against the SLR it fails at (y); one line per strategy.
+
+    Marker = first SLR level run at which the design is overtopped; the bar below
+    it reaches down to the last level it still holds at (failure lies in between).
+    Triangle = holds at every level run. Grey = the max boundary water level of
+    each SLR run: the crest a design needs to hold at that SLR, i.e. the exact
+    failure curve of the all-or-nothing check; its slope is the SLR bought per
+    metre of crest.
+    """
+    events = [e for e in EVENTS if e in set(t.event)]
+    fig, axes = plt.subplots(
+        1, len(events), figsize=(5.2 * len(events), 4.2), squeeze=False, sharey=True
+    )
+    colours = dict(zip(CREST_FAMILIES, plt.get_cmap("tab10").colors))
+    top = max(SLR_LEVELS)
+    for ax, event in zip(axes[0], events):
+        ref = reference[reference.event == event].sort_values("slr_m")
+        slope = np.polyfit(ref.max_level_m, ref.slr_m, 1)[0]
+        ax.plot(
+            ref.max_level_m,
+            ref.slr_m,
+            color="0.55",
+            lw=2,
+            marker="o",
+            ms=3,
+            zorder=1,
+            label=f"Max boundary water level\n(≈{slope:.2f} m SLR per m crest)",
+        )
+        for fam, g in t[t.event == event].groupby("family", sort=False):
+            g = g.sort_values("crest_m")
+            c = colours[fam]
+            fails = g.dropna(subset=["fails_at_slr_m"])
+            ax.plot(
+                fails.crest_m,
+                fails.fails_at_slr_m,
+                color=c,
+                marker="s",
+                ms=5,
+                label=f"{pretty(fam)} (post): fails at",
+                zorder=3,
+            )
+            # failure lies between the last level it holds at and the marker
+            spans = fails.dropna(subset=["holds_to_slr_m"])
+            ax.vlines(
+                spans.crest_m,
+                spans.holds_to_slr_m,
+                spans.fails_at_slr_m,
+                color=c,
+                lw=4,
+                alpha=0.3,
+                zorder=2,
+            )
+            never = g[g.fails_at_slr_m.isna()]
+            ax.plot(
+                never.crest_m,
+                [top] * len(never),
+                ls="none",
+                color=c,
+                marker="^",
+                ms=7,
+                zorder=3,
+                label=f"holds at all levels (≥ {top:g} m)" if len(never) else None,
+            )
+            for _, r in g.iterrows():
+                y = top if np.isnan(r.fails_at_slr_m) else r.fails_at_slr_m
+                ax.annotate(
+                    f"{r.scale:g}",
+                    (r.crest_m, y),
+                    xytext=(4, -9),
+                    textcoords="offset points",
+                    fontsize=7,
+                    color=c,
+                )
+        ax.set_title(event_title(event), fontsize=11)
+        ax.set_xlabel("Design crest [m]  (scale x design max water level)")
+        ax.set_yticks(SLR_LEVELS)
+        ax.yaxis.set_major_formatter(FormatStrFormatter("%g"))
+        ax.grid(alpha=0.3)
+        ax.legend(fontsize=7.5, loc="upper left", frameon=False)
+    axes[0, 0].set_ylabel("Sea-level rise at which it fails [m]")
+    fig.tight_layout()
+    fig.savefig(out, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+
 def main():
     """Tabulate risk reduction and plot METRIC against SLR for the settings above."""
     runs_dir = site_path("results_dir") / BASIN_ID / "runs"
@@ -239,6 +412,24 @@ def main():
     print(d.round(2).to_string(index=False))
     plot(d, png)
     print(f"\nWrote {png}\n  and {csv}")
+
+    # Crest vs failure SLR, for the coastal-crest strategies run with post.
+    t = tipping_table(d, runs_dir)
+    if t.empty:
+        print(f"No post results for {CREST_FAMILIES}: no crest-vs-SLR figure.")
+        return
+    reference = pd.DataFrame(
+        dict(event=e, slr_m=s, max_level_m=max_boundary_level(runs_dir, sc))
+        for e, s, sc in d[["event", "slr_m", "scenario"]]
+        .drop_duplicates()
+        .itertuples(index=False)
+    )
+    tip_csv = analysis_path(BASIN_ID, __file__, f"{name}_tipping.csv")
+    tip_png = analysis_path(BASIN_ID, __file__, f"{name}_tipping.png")
+    t.round(3).to_csv(tip_csv, index=False)
+    print(t.round(3).to_string(index=False))
+    plot_tipping(t, reference, tip_png)
+    print(f"\nWrote {tip_png}\n  and {tip_csv}")
 
 
 if __name__ == "__main__":

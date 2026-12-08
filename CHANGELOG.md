@@ -3,6 +3,66 @@
 Newest changes first. See `docs/methods.md` for the current description of how
 the pipeline works; this file only describes *what changed and why*.
 
+# 2026-12-07: attribution figure without titles, with row letters (-KL)
+
+- `analysis/flood_map_attribution.py`: titles removed (the per-scenario figures'
+  "Max flood depth -- ..." and the comparison's column titles; the flooded-pixel
+  count is printed instead), legends at 13 pt (were 10 pt, default in the
+  per-scenario figures), and rows (a), (b), (c) lettered top left of the depth
+  panel. The rotated event names left of the rows are removed (the letters and
+  caption carry them). Axis labels ("Latitude (°)", "Longitude (°)") and the
+  depth colour bar label at 14 pt, colour bar ticks at 12 pt (were default).
+- The script reads from and writes to `RESULTS_FOLDER` (`2433835_manuscript`);
+  `BASIN_ID` (`2433835`) names the input files again. It was
+  `2433835_manuscript` for both, which looked for
+  `2433835_manuscript_land_polygons.gpkg`.
+
+# 2026-12-03: urban areas classified by the SLR at which they first flood (-KL)
+
+- New `analysis/slr_exposure_classes.py`: for every urban cell on the model's
+  land (`land_bed_level.nc`, as the flood metrics), the lowest SLR level whose
+  unadapted `<EVENT>_<tag>SLR` flood map has it deeper than `metrics.hmin`. Writes
+  a map + bar chart (urban area per class, cumulative = urban exposure at that
+  SLR), a .csv and a first-flood-SLR .tif on the flood-map grid. Uses every SLR
+  run on disk. Basin 123 coast_100: 10.2 km² urban floods at 0 m, then 118.7,
+  147.2, 121.7, 60.3, 23.0 km² first at 0.1-0.5 m, 0.9 km² at 0.75 m and 0.1 km²
+  at 1 m (482.0 km² in all, equal to `urban_exposed_km2` of the 1 m run).
+
+# 2026-12-03: crest vs failure SLR figure (-KL)
+
+- `analysis/scale_risk_reduction.py` also writes `<name>_tipping.png/.csv` for the
+  coastal-crest families run with post (`CREST_FAMILIES`: protect_closed,
+  grey_protect_open, advance): design crest = scale x the design scenario's max
+  boundary water level on x, the first SLR level run at which it is overtopped
+  on y (bar down to the last level it holds at; no interpolation), and in grey
+  the max boundary water level per SLR run with its fitted slope (SLR bought per
+  metre of crest). Basin 123 coast_100, design 0.5 m: ≈0.29 m SLR per m crest;
+  scales 0.1-0.6 (crest ≤ 3.14 m) fail already at 0 m.
+- `SLR_LEVELS` follows the series in `config/scenarios.yml` (0-1.0 m in 0.1 m
+  steps; was 0-0.5, 0.75, 1.0).
+
+# 2026-12-03: scale-vs-SLR figure in turbo colours, post as markers only (-KL)
+
+- `analysis/scale_risk_reduction.py`: the scales use the `turbo` colour map
+  (blue = 0.1 to dark red = 1.0, spread 0.05-0.95) instead of `viridis_r`
+  (0.15-0.95), so neighbouring scales are easier to tell apart.
+- A post-processed line that loses its protection now stays flat up to the
+  first SLR level where it fails and rises straight to the unadapted value there
+  (new `step_to_baseline()`); it was a slanted line between the two levels, which
+  suggested a gradual loss of protection that the all-or-nothing levee/barrier
+  check does not give. Markers stay at the SLR levels that were run.
+
+# 2026-12-03: basin 123 protect_closed post at coast_100_0SLR (-KL)
+
+- Results only, no code change. Rule 12c built basin 123's protect-closed lines
+  (`<adaptation_data_root>/123/`), and `protect_closed_01` ... `_1` were run with
+  the `post` method on `coast_100_0SLR` (sized on that scenario itself).
+- Coastal levee crest = scale x 3.56 m (max boundary water level); pumps =
+  scale x 1546 m³/s. Only scale 1.0 tops the water level: flooded area 67.3 ->
+  35.2 km², urban exposure 10.2 -> 3.8 km². Scales 0.1-0.9 leave the baseline
+  unchanged (binary levee check). The 35.2 km² left is all attribution class 4
+  (flooding at today's protection standard), which no measure acts on.
+
 # 2026-11-19: post adaptation with a fixed design under rising SLR; SLR series of scenarios (-KL)
 
 - Why: every strategy was sized on the scenario it was evaluated on (levee crest =

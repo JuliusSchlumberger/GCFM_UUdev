@@ -5,9 +5,11 @@ compound_100_03SLR). Panels use the EPSG:4326 style of rule 15's
 plot_inundation_check (land polygons + river network), so depth and
 attribution columns share identical panel geometry.
 
-Outputs (all in <results_dir>/2433835/figures/analysis/):
+Reads <results_dir>/<RESULTS_FOLDER>/ (files named by BASIN_ID). Outputs (all
+in <results_dir>/<RESULTS_FOLDER>/figures/analysis/), without titles:
   90_flood_maps_flood_map_<scenario>.png    one per scenario, depth map alone
-  90_flood_maps_attribution_comparison.png  3 rows (event) x 2 cols (depth | attribution)
+  90_flood_maps_attribution_comparison.png  3 rows (event) x 2 cols (depth | attribution),
+                                            rows lettered (a), (b), (c)
 """
 
 from __future__ import (
@@ -34,6 +36,11 @@ sys.path.insert(0, str(REPO_ROOT / "workflow"))
 from src.plots import draw_depth_map, read_raster_reprojected_for_plot  # noqa: E402
 
 BASIN_ID = "2433835"
+# Folder under results_dir to read from and write to; BASIN_ID still names the files.
+RESULTS_FOLDER = "2433835_manuscript"
+LEGEND_FONTSIZE = 13
+AXIS_LABEL_FONTSIZE = 14  # "Latitude (°)" / "Longitude (°)" / colour bar label
+CBAR_TICK_FONTSIZE = 12
 
 SCENARIOS = ["coast_100_03SLR", "river_100_03SLR", "compound_100_03SLR"]
 
@@ -126,19 +133,18 @@ def main() -> None:
     script_parser(__doc__).parse_args()
 
     # results_dir is a site setting; see config/site.example.yml.
-    basin_root = site_path("results_dir") / BASIN_ID
+    basin_root = site_path("results_dir") / RESULTS_FOLDER
 
     # per-scenario figures
     for scen in SCENARIOS:
         fig, ax = plt.subplots(figsize=(8, 7))
         im, n_flooded, _ = draw_depth_panel(ax, scen, basin_root)
+        print(f"{label(scen)}: {n_flooded:,} flooded pixels")
         cbar = fig.colorbar(im, ax=ax, extend="max", fraction=0.03, pad=0.04)
-        cbar.set_label("Max flood depth (m)")
-        ax.set_xlabel("Longitude (°)")
-        ax.set_ylabel("Latitude (°)")
-        ax.set_title(
-            f"Max flood depth -- {label(scen)}  ({n_flooded:,} flooded pixels)"
-        )
+        cbar.set_label("Max flood depth (m)", fontsize=AXIS_LABEL_FONTSIZE)
+        cbar.ax.tick_params(labelsize=CBAR_TICK_FONTSIZE)
+        ax.set_xlabel("Longitude (°)", fontsize=AXIS_LABEL_FONTSIZE)
+        ax.set_ylabel("Latitude (°)", fontsize=AXIS_LABEL_FONTSIZE)
         ax.legend(
             handles=[
                 Patch(color="#6baed6", label="Flooded"),
@@ -149,9 +155,10 @@ def main() -> None:
             ],
             loc="lower right",
             framealpha=0.9,
+            fontsize=LEGEND_FONTSIZE,
         )
         fig.tight_layout()
-        out_path = analysis_path(BASIN_ID, __file__, f"flood_map_{scen}.png")
+        out_path = analysis_path(RESULTS_FOLDER, __file__, f"flood_map_{scen}.png")
         fig.savefig(out_path, dpi=150, bbox_inches="tight")
         plt.close(fig)
         print(f"Wrote {out_path}")
@@ -169,21 +176,24 @@ def main() -> None:
 
         im, n_flooded, bounds = draw_depth_panel(ax_depth, scen, basin_root)
         cbar = fig.colorbar(im, ax=ax_depth, extend="max", fraction=0.03, pad=0.04)
-        cbar.set_label("Max flood depth (m)")
+        cbar.set_label("Max flood depth (m)", fontsize=AXIS_LABEL_FONTSIZE)
+        cbar.ax.tick_params(labelsize=CBAR_TICK_FONTSIZE)
         if i == len(SCENARIOS) - 1:
-            ax_depth.set_xlabel("Longitude (°)")
-        ax_depth.set_ylabel("Latitude (°)")
-        ax_depth.annotate(
-            label(scen),
-            xy=(-0.16, 0.5),
-            xycoords="axes fraction",
-            fontsize=15,
-            rotation=90,
-            ha="center",
-            va="center",
+            ax_depth.set_xlabel("Longitude (°)", fontsize=AXIS_LABEL_FONTSIZE)
+        ax_depth.set_ylabel("Latitude (°)", fontsize=AXIS_LABEL_FONTSIZE)
+        # row letter, top left of the depth panel
+        ax_depth.text(
+            0.02,
+            0.97,
+            f"({chr(ord('a') + i)})",
+            transform=ax_depth.transAxes,
+            ha="left",
+            va="top",
+            fontsize=16,
+            fontweight="bold",
+            bbox=dict(facecolor="white", edgecolor="none", alpha=0.8, pad=2),
+            zorder=5,
         )
-        if i == 0:
-            ax_depth.set_title("Maximum flood depth (m)", size=14)
         ax_depth.legend(
             handles=[
                 Patch(color="#6baed6", label="Flooded"),
@@ -194,7 +204,7 @@ def main() -> None:
             ],
             loc="lower right",
             framealpha=0.9,
-            fontsize=10,
+            fontsize=LEGEND_FONTSIZE,
         )
 
         left, right, bottom, top = bounds
@@ -203,20 +213,18 @@ def main() -> None:
         )
         ax_attr.set_xticks([])
         ax_attr.set_ylabel("")
-        if i == 0:
-            ax_attr.set_title("Flood source attribution", size=14)
         ax_attr.legend(
             handles=[
                 Patch(color=c, label=lab) for c, lab in zip(ATTR_COLORS, ATTR_LABELS)
             ],
             loc="lower right",
             framealpha=0.9,
-            fontsize=10,
+            fontsize=LEGEND_FONTSIZE,
         )
 
     # fig.suptitle(f"Flood depth and source attribution by event -- basin {BASIN_ID}", fontsize=14)
     fig.tight_layout()
-    out_path = analysis_path(BASIN_ID, __file__, "attribution_comparison.png")
+    out_path = analysis_path(RESULTS_FOLDER, __file__, "attribution_comparison.png")
     fig.savefig(out_path, dpi=150, bbox_inches="tight")
     plt.close(fig)
     print(f"Wrote {out_path}")

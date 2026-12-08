@@ -543,8 +543,8 @@ def apply_pumps(
         attr = attr_src.read(1)
 
     target_mask = (
-        np.isin(attr, [1, 3]) & (flood > 0) & (flood != prof["nodata"])
-    )  # river and compound
+        np.isin(attr, [1]) & (flood > 0) & (flood != prof["nodata"])
+    )  # river only. Was compound before
     depths = flood[target_mask].astype(np.float64)
     target_area = depths.size * cell_area
     current_volume = float(depths.sum() * cell_area)

@@ -52,11 +52,11 @@ river_only:
 
 # ------------------------------------------------------------------------------------------
 # Coastal flood
-coast_100_0SLR:
-  surge_rp_yr: 100
-  river_rp_yr: Mean
-  slr_m: 0
-  event: coastal
+# coast_100_0SLR:
+#   surge_rp_yr: 100
+#   river_rp_yr: Mean
+#   slr_m: 0
+#   event: coastal
 
 coast_500_03SLR:
   surge_rp_yr: 500
@@ -92,6 +92,13 @@ coast_500_03SLR:
 #   slr_m: 0.3
 #   event: compound
 
+# Storm Gloria (Jan 2020) validation, 0.7 m surge
+storm_gloria_04:
+  surge_rp_yr: 10 # (0.4 m)
+  river_rp_yr: Mean
+  slr_m: 0
+  event: coastal
+
 # ----------------------------------------------------------------------------------------
 # SLR series (src/scenarios.py): generates <event>_<tag>SLR for every slr_m below, with the
 # tag the SLR without its decimal point (0.5 -> 05SLR, 0.75 -> 075SLR, 1.0 -> 1SLR).
@@ -102,17 +109,10 @@ coast_500_03SLR:
 #   snakemake adapt --config target_scenarios="['coast_100_*SLR']" target_method="['post']" ...
 # `mean` is the attribution counterpart every SLR level needs.
 slr_series:
-  design_slr_m: 0.3
-  slr_m: [0.1, 0.2, 0.3, 0.4, 0.5, 0.75, 1.0]
+  design_slr_m: 0.5
+  slr_m: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
   events:
     coast_100:    {surge_rp_yr: 100,  river_rp_yr: Mean, event: coastal}
     river_100:    {surge_rp_yr: Tide, river_rp_yr: 100,  event: river}
     compound_100: {surge_rp_yr: 100,  river_rp_yr: 100,  event: compound}
     mean:         {surge_rp_yr: Tide, river_rp_yr: Mean, event: compound}
-
-# Storm Gloria (Jan 2020) validation, 0.7 m surge
-storm_gloria_04:
-  surge_rp_yr: 10 # (0.4 m)
-  river_rp_yr: Mean
-  slr_m: 0
-  event: coastal
