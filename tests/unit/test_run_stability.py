@@ -18,6 +18,16 @@ from src.sfincs_run import (  # noqa: E402
 )
 
 
+def _write_inp(run_dir, alpha):
+    """sfincs.inp, sfincs.ind and sfincs.msk of the 5 x 10 grid of 100 m cells, all active."""
+    (run_dir / "sfincs.inp").write_text(
+        f"epsg = 32631\nalpha = {alpha}\nx0 = 0\ny0 = 0\ndx = 100\ndy = 100\nnmax = 5\nmmax = 10\n"
+        "mskfile = sfincs.msk\nindexfile = sfincs.ind\n"
+    )
+    np.r_[50, np.arange(1, 51)].astype("<i4").tofile(run_dir / "sfincs.ind")
+    np.ones(50, dtype="u1").tofile(run_dir / "sfincs.msk")
+
+
 def _run_dir(tmp_path, swing_m):
     """Write a 5 x 10 hourly sfincs_map.nc whose river row (n = 2) swings by swing_m."""
     x, y = np.meshgrid(np.arange(10) * 100.0 + 50.0, np.arange(5) * 100.0 + 50.0)
@@ -28,7 +38,7 @@ def _run_dir(tmp_path, swing_m):
         coords={"time": pd.date_range("2000-01-01", periods=24, freq="h")},
     )
     ds.to_netcdf(tmp_path / "sfincs_map.nc")
-    (tmp_path / "sfincs.inp").write_text("epsg = 32631\nalpha = 0.5\n")
+    _write_inp(tmp_path, 0.5)
     rivers = gpd.GeoDataFrame(
         geometry=[LineString([(0.0, 250.0), (1000.0, 250.0)])], crs="EPSG:32631"
     )
@@ -92,7 +102,7 @@ def _settling_run(tmp_path, end_step_m):
         coords={"time": pd.date_range("2000-01-01", periods=48, freq="h")},
     )
     ds.to_netcdf(tmp_path / "sfincs_map.nc")
-    (tmp_path / "sfincs.inp").write_text("epsg = 32631\nalpha = 0.25\n")
+    _write_inp(tmp_path, 0.25)
     rivers = gpd.GeoDataFrame(
         geometry=[LineString([(0.0, 250.0), (1000.0, 250.0)])], crs="EPSG:32631"
     )

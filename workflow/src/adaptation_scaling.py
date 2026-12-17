@@ -4,7 +4,7 @@ Entry point: resolve_forcing_params. Markers are left by strategy_def_for()
 (00_common.smk) and resolved from the baseline run and the skeleton weir:
 
   max_coastal_water_level  scale x max of the baseline sfincs.bzs (all points, all times)
-  max_discharge           scale x max of the baseline sfincs.dis (all sources, all times)
+  max_discharge           scale x max of the baseline discharge per river crossing (all times)
   max_river_water_level    scale x max baseline zsmax in the grid cells along the
                           measure's own `locations` polyline (first zsmax output
                           step dropped: it holds the restart start-up shock,
@@ -37,7 +37,8 @@ import geopandas as gpd
 import numpy as np
 import shapely
 import xarray as xr
-from src.sfincs_run import parse_sfincs_inp, read_weir_file
+from src.sfincs_map import MapCells, model_mesh
+from src.sfincs_run import parse_sfincs_inp, read_discharge_by_crossing, read_weir_file
 
 # Same tolerance as merge_weir_preserve_unmatched (src/protection_weir.py):
 # baseline weir segments within this distance of the new polyline are the
@@ -55,6 +56,15 @@ def _max_of_timeseries_file(path: Path, what: str) -> float:
         )
     data = np.loadtxt(path, ndmin=2)
     return float(data[:, 1:].max())
+
+
+def _max_crossing_discharge(sfincs_root: Path, what: str) -> float:
+    """Max over time and river crossings of a run's discharge, summed per crossing."""
+    if not (Path(sfincs_root) / "sfincs.dis").exists():
+        raise FileNotFoundError(
+            f"{what} needs {Path(sfincs_root) / 'sfincs.dis'}, which this scenario's baseline run does not have"
+        )
+    return float(read_discharge_by_crossing(sfincs_root)[1].max())
 
 
 def read_polyline(locations: Path | gpd.GeoDataFrame, crs) -> gpd.GeoDataFrame:
@@ -149,15 +159,15 @@ def _max_river_water_level(
 
 # max water level per cell over all output steps, except the first.
 def _read_zsmax(map_nc: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return the run's max water level per cell (NaN = never wet) and cell centres, flattened."""
+    """Return the run's max water level per mesh cell (NaN = never wet) and the cell centres."""
+    mesh = model_mesh(map_nc.parent)
     with xr.open_dataset(map_nc) as ds:
-        zsmax = ds["zsmax"]
+        zsmax = MapCells(ds, mesh).read(ds, "zsmax")
         tdim = next(d for d in zsmax.dims if "time" in d)
         if zsmax.sizes[tdim] > 1:
             zsmax = zsmax.isel({tdim: slice(1, None)})  # drop restart start-up shock
         zsmax = zsmax.max(tdim).values
-        x, y = ds["x"].values, ds["y"].values  # cell centres
-    return zsmax.ravel(), x.ravel(), y.ravel()
+    return zsmax, mesh.x, mesh.y
 
 
 # computes target minus crest for each matches segment and returns largest
@@ -252,9 +262,7 @@ def resolve_forcing_params(
                         baseline_sfincs_root / "sfincs.bzs", where
                     )
                 elif kind == "max_discharge":
-                    cache[key] = _max_of_timeseries_file(
-                        baseline_sfincs_root / "sfincs.dis", where
-                    )
+                    cache[key] = _max_crossing_discharge(baseline_sfincs_root, where)
                 elif kind == "max_river_water_level":
                     cache[key] = _max_river_water_level(
                         locations, Path(baseline_map_nc), dx_m, crs, where, log

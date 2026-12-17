@@ -532,13 +532,15 @@ def snap_points_to_centerline_cells(
 
     Returns:
         Copy of `points` with geometry at the cell centre used by
-        build_centerline_cells_regular, plus 'row', 'col', 'snap_distance_m'.
+        build_centerline_cells_regular, plus 'row', 'col', 'snapped_reach_id'
+        (the reach of that cell), 'snap_distance_m'.
     """
     if centerline_cells.empty:
         raise ValueError("centerline_cells is empty -- cannot snap any points to it")
 
     all_xy = centerline_cells[["x", "y"]].to_numpy()
     all_rowcol = centerline_cells[["row", "col"]].to_numpy()
+    all_reach = centerline_cells["reach_id"].to_numpy()
     by_reach: dict[str, np.ndarray] = {
         reach_id: idx.to_numpy()
         for reach_id, idx in centerline_cells.groupby("reach_id").groups.items()
@@ -548,6 +550,7 @@ def snap_points_to_centerline_cells(
 
     snapped_geoms = []
     snapped_rowcol = np.empty((len(points), 2), dtype=int)
+    snapped_reach = np.empty(len(points), dtype=object)
     snap_dist_m = np.empty(len(points), dtype=float)
 
     for i, (pt, reach_id) in enumerate(zip(points.geometry, reach_ids)):
@@ -564,12 +567,14 @@ def snap_points_to_centerline_cells(
 
         snapped_geoms.append(shapely.Point(all_xy[best]))
         snapped_rowcol[i] = all_rowcol[best]
+        snapped_reach[i] = all_reach[best]
         snap_dist_m[i] = float(np.sqrt(d2.min()))
 
     out = points.copy()
     out["geometry"] = snapped_geoms
     out["row"] = snapped_rowcol[:, 0]
     out["col"] = snapped_rowcol[:, 1]
+    out["snapped_reach_id"] = snapped_reach
     out["snap_distance_m"] = snap_dist_m
 
     # A large snap distance usually means a wrong or unresolved reach_id.

@@ -6,7 +6,7 @@ Four things are needed: the conda environment, the input data
 ## Conda environment
 
 `environment.yml` lists the direct dependencies with major.minor pins
-(conda-forge, Python 3.11, Snakemake 9.21, HydroMT 1.3). It creates the
+(conda-forge, Python 3.11, Snakemake 9.21, HydroMT 1.4). It creates the
 environment `<env>`, named in its `name:` line, for example:
 
 ```
@@ -138,6 +138,47 @@ Remove-Item env:GCFM_RESULTS_DIR                                           # thi
 [Environment]::SetEnvironmentVariable("GCFM_RESULTS_DIR", $null, "User")   # for good
 ```
 
+## Updating an existing install
+
+An environment or binary from an earlier setup keeps running the old versions
+without warning. When the pins in `environment.yml` or the SFINCS release above
+change, bring each machine up to date:
+
+1. Compare the installed versions with the pins:
+
+   ```bash
+   conda list -n gcfm "^hydromt"
+   ```
+
+   The reference is `hydromt` 1.4.1 and `hydromt-sfincs` 2.0.0.
+
+2. If they differ, rebuild the environment next to the old one, check it, then
+   swap it in. This keeps the old environment until the new one passes:
+
+   ```bash
+   conda env create -n gcfm_new -f environment.win-64.lock.yml   # Windows; elsewhere environment.yml
+   conda run -n gcfm_new pytest -q
+   conda env remove -n gcfm
+   conda rename -n gcfm_new gcfm
+   ```
+
+3. Point `sfincs_exe` in `config/site.yml` at the SFINCS release named above.
+   Then check that no `GCFM_SFINCS_EXE` variable still names an older binary,
+   since it overrides the file (see [Site settings](#site-settings)):
+
+   ```powershell
+   [Environment]::GetEnvironmentVariable("GCFM_SFINCS_EXE", "User")
+   [Environment]::SetEnvironmentVariable("GCFM_SFINCS_EXE", $null, "User")   # remove it
+   ```
+
+   Open shells and editors keep the old value until they are restarted.
+
+4. Run the checks under [Verifying the install](#verifying-the-install).
+
+A new SFINCS binary reruns the solver rules by itself (see the `reruns` row
+above). A new hydromt-sfincs version needs a manual check of
+`workflow/src/hydromt_sfincs_patch.py`, which patches release `2.0.0` only.
+
 ## Verifying the install
 
 From the repository root, inside `<env>`:
@@ -149,7 +190,7 @@ pre-commit run --all-files           # ruff, pyright, pydocstyle, lock-file sync
 snakemake -n preprocess --cores 1 --config target_basins="[2433835]" target_scenarios="['compound_100_0SLR']"
 ```
 
-`pytest -q` reports 274 passed in about 2 minutes. `pre-commit` needs a git
+`pytest -q` reports 524 passed in about 3 minutes. `pre-commit` needs a git
 clone and the one-time `pre-commit install` under [Pre-commit](#pre-commit).
 The tests and the health check need no input data. Quick-look figure titles carry the git
 commit hash; outside a git clone (for example an unpacked ZIP) they show `nogit`

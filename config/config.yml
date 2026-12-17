@@ -7,7 +7,7 @@ adaptation:
     direction_length_m: 300.0  # reach length (m) from the outlet used for the flow direction
     max_tilt_deg: 60.0         # max angle (deg) between closure and the across-flow direction
     max_half_length_m: 5000.0  # max closure length (m) on each side of the river centreline
-    ext_cells: 2               # cells the closure extends past the bank into land
+    ext_m: 200.0               # distance (m) the closure extends past the bank into land
     max_width_factor: 1.5      # no crossing at the outlet: walk upstream to one <= this x reach width
     max_walk_m: 10000.0        # how far (m) the closure may walk upstream from the SWORD outlet
     refine_m: 1000.0           # then take the narrowest crossing within this far (m) beyond it
@@ -162,7 +162,7 @@ river_processing:
     ramp_hr: 6.0                    # half-cosine ramp, then held to the run end: every crossing from its mean discharge (the flow that holds zsini's river level, src.river_bed mean_level_m) to the calibration discharge, and every sea station from the calm level (where the sea starts) to its storm tide at the coastal protection RP. A step to the full (often many-times-bankfull) discharge sends a front that can oscillate for the whole run.
     weir_crest_m: 1000.0            # confinement weir crest (m) for round 1 -- effectively never overtopped
     # ── weir-building params (used by modelled_depth_estimation every round)
-    min_component_cells: 30           # discard small isolated land islands or water patches below this cell count on either side -- neither gets a weir ring around it
+    min_component_area_m2: 300000     # discard small isolated land islands or water patches below this area (m2) on either side -- neither gets a weir ring around it
     unprotected_ocean_wetlands: false # true: wetland/lagoon patches (80 = permanent water/tidal flats, 90 = herbaceous wetland, and 95 = mangroves under ESA WorldCover; src.landuse.OCEAN_WETLAND_CLASSES) sharing a cell edge with the open sea are left on the SEAWARD side of the coastal dike -- the dike runs along their landward edge and they flood freely (still counted as land in flood metrics). false: the dike follows the open-sea (200) boundary.
     weir_par1: 0.6                    # SFINCS weir discharge coefficient Cd (0.6 = SFINCS's own recommended value). Per metre of weir, with h1/h2 = water level above crest on the high/low side: free flow q = Cd * 1.7049 * h1^1.5 (1.7049 = (2/3)^1.5 * sqrt(g)); submerged (h2 > 2/3 h1) q = Cd * h2 * sqrt(2g (h1 - h2)). No flow while both sides are below the crest. Scales overtopping discharge directly; lower = more throttled flow for the same exceedance
     pocket_cap:                       # cells beside the weir with little wet area just above the crest: SFINCS's explicit weir flux makes their level overshoot every time step once overtopped, at any alpha; their subgrid pixels above crest - below_crest_m are lowered to that level (src.protection_weir.cap_pocket_cells)
@@ -341,10 +341,11 @@ sfincs:
       elevation_buffer_m: 20.0  # active-cell elevation ceiling = river_elevation_max.json's own
                                  # river_elevation_max_m (rule river_surface, 10, max conditioned centerline
                                  # elevation, always attained at a seed reach) + this buffer
-  advection: 1                   # SFINCS momentum advection (0 off, 1 on); rules 11 and 12a, so calibration
+  advection: 0                   # SFINCS momentum advection (0 off, 1 on); rules 11 and 12a, so calibration
                                  # and events match. On, steady channel levels stand up to 7 m above a 1D GVF
                                  # profile along deep sub-cell trenches (Chao Phraya); off, the gap median is
-                                 # 0.19 m (Ebro) and 0.25 m (Chao Phraya)
+                                 # 0.19 m (Ebro) and 0.25 m (Chao Phraya). Off is also what the rule-11 GVF
+                                 # reproduces (no velocity head); see docs/river_depth_gvf.md
   alpha: 0.5                     # SFINCS time-step factor (fraction of the CFL limit) of every run of a basin (rules 11
                                  # and 12a; spin-up, events and adaptation inherit it from the skeleton)
   alpha_overrides: {}            # per basin id, only where the cause of an instability cannot be fixed

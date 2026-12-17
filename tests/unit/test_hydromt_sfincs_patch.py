@@ -77,12 +77,12 @@ def test_other_versions_are_left_unpatched(monkeypatch):
 class _StubSubgrid:
     def __init__(self, model):
         self.model = model
-        self.data = None
+        self.table = None
         self.n_builds = 0
 
-    def create(self, **kwargs):
+    def create_subgrid(self, **kwargs):
         self.n_builds += 1
-        self.data = object()
+        self.table = object()
         out = Path(self.model.root.path) / "subgrid"
         out.mkdir(parents=True, exist_ok=True)
         (out / "dep_subgrid.tif").write_bytes(b"dep%d" % self.n_builds)
@@ -115,17 +115,17 @@ def _setup(tmp_path):
     source = tmp_path / "dem.tif"
     source.write_bytes(b"elevation")
     sf = _StubModel(tmp_path / "round0")
-    return sf, ReusableSubgrid(sf), source
+    return sf, ReusableSubgrid(sf, sf.subgrid), source
 
 
 def test_unchanged_inputs_reuse_table_and_copy_tifs_to_new_root(tmp_path):
     sf, builder, source = _setup(tmp_path)
     assert builder.create([source], **_KWARGS)
-    table = sf.subgrid.data
+    table = sf.subgrid.table
     sf.root.path = str(tmp_path / "round1")
     assert not builder.create([source], **_KWARGS)
     assert sf.subgrid.n_builds == 1
-    assert sf.subgrid.data is table
+    assert sf.subgrid.table is table
     for name in ("dep_subgrid.tif", "manning_subgrid.tif"):
         assert (tmp_path / "round1" / "subgrid" / name).read_bytes() == (
             tmp_path / "round0" / "subgrid" / name
@@ -146,7 +146,7 @@ def test_changed_input_file_kwargs_or_mask_rebuild(tmp_path):
 def test_table_replaced_outside_the_builder_is_rebuilt(tmp_path):
     sf, builder, source = _setup(tmp_path)
     builder.create([source], **_KWARGS)
-    sf.subgrid.data = object()
+    sf.subgrid.table = object()
     assert builder.create([source], **_KWARGS)
 
 

@@ -85,7 +85,6 @@ import xarray as xr
 import yaml
 from affine import Affine
 from hydromt_sfincs import SfincsModel
-from scipy.spatial import cKDTree
 
 from src.protection_weir import (
     GridArrays,
@@ -96,8 +95,10 @@ from src.protection_weir import (
 )
 from src.domain import load_domain
 from src.grid import create_model_grid, load_grid_def
+from src.mesh_model import SUBGRID_FILE, QuadtreeTwin
+from src.mesh_paint import PaintGrid
+from src.sfincs_map import MapCells, max_over_time, model_mesh
 from src.hydromt_sfincs_patch import (
-    MASK_FILES,
     ReusableSubgrid,
     patch_nearest_extrapolation,
     patch_subgrid_write,
@@ -219,7 +220,7 @@ weir_freeboard_m = float(snakemake.params.weir_freeboard_m)
 # True: wetland/lagoon patches linked to the open sea stay seaward of the
 # coastal dike in all three rounds.
 unprotected_ocean_wetlands = bool(snakemake.params.unprotected_ocean_wetlands)
-min_component_cells = int(snakemake.params.min_component_cells)
+min_component_area_m2 = float(snakemake.params.min_component_area_m2)
 pocket_cap = dict(snakemake.params.pocket_cap)
 nr_subgrid_pixels = int(snakemake.params.nr_subgrid_pixels)
 nr_levels = int(snakemake.params.nr_levels)
@@ -354,8 +355,11 @@ sf = SfincsModel(
     mode="w+",
     write_gis=False,
 )
-create_model_grid(sf, load_grid_def(snakemake.input.sfincs_grid))
-subgrid_builder = ReusableSubgrid(sf)
+grid_def = load_grid_def(snakemake.input.sfincs_grid)
+create_model_grid(sf, grid_def)
+twin = QuadtreeTwin(sf)  # the model is written as a one-level quadtree mesh
+subgrid_builder = ReusableSubgrid(sf, twin)
+sf.config.set("sbgfile", SUBGRID_FILE)
 log.info(f"Calibration grid created from the shared grid definition: {resolution_m} m")
 
 # tstop, dtmaxout and trstout follow from round 0's bed (calibration forcing,
@@ -436,6 +440,24 @@ channel_mask = build_channel_mask_regular(
 )
 landuse_on_grid = read_on_grid(landuse_on_grid_path, grid.shape)
 ocean_mask_grid = landuse_on_grid == LANDUSE_SEA_CODE
+
+# The weirs are traced on the mesh painted at its finest cell size (src.mesh_paint),
+# so every class boundary lies on a mesh face; per cell, channel = any of its
+# pixels in channel_mask, land use = its most frequent class. On a one-level mesh
+# the paint grid is the grid itself.
+paint = PaintGrid(twin.mesh())
+weir_grid = paint.grid_arrays(sf.crs, twin.cell_elevation())
+weir_channel_mask = paint.paint(
+    paint.per_cell(
+        build_channel_mask_regular(rivers_utm, "width", paint.shape, paint.transform), "any"
+    ),
+    False,
+)
+weir_landuse = paint.paint(paint.sample_raster(landuse_on_grid_path, "mode"), 0).astype(
+    landuse_on_grid.dtype
+)
+# The tracer counts the smallest kept component in paint pixels.
+min_component_px = int(round(min_component_area_m2 / paint.dx**2))
 
 # Written to file: compute_max_inundation/compute_flood_progression take a path.
 # Not weir-aware (no protected_pocket_mask before round 1).
@@ -533,10 +555,13 @@ log.info(
     f"(median cross-section width: {int(np.median(_group_sizes))} cell(s))"
 )
 
-# sfincs_map.nc (n, m) indices, resolved lazily once; the grid is round-invariant.
-map_cell_idx = None
-cross_section_map_cell_idx = None
-field_map_cell_idx = None
+# Mesh cells of the sampled points and the map's cell layout, resolved once from
+# the first round; the mesh is round-invariant.
+map_mesh = None
+map_cells = None
+centerline_cells = None
+cross_section_cells = None
+field_cells = None
 
 # One cell per reach (nearest its along_m midpoint) for the timeseries plot.
 # Positional (cell_gdf has a RangeIndex), so also column indices into final_zs.
@@ -548,67 +573,49 @@ representative_cell_pos = _dist_to_mid.groupby(cell_gdf["reach_id"]).idxmin().to
 representative_reach_ids = cell_gdf.loc[representative_cell_pos, "reach_id"].to_numpy()
 
 
-def _resolve_map_cell_idx(
-    map_nc_path: Path, x: np.ndarray, y: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    # Matched on x/y coordinates: SFINCS's (n, m) order relative to
-    # grid.transform is not guaranteed.
-    with xr.open_dataset(map_nc_path) as ds:
-        grid_x = ds["x"].values.ravel()
-        grid_y = ds["y"].values.ravel()
-        n_dim, m_dim = ds["x"].shape
-    valid = np.isfinite(grid_x) & np.isfinite(grid_y)
-    tree = cKDTree(np.column_stack([grid_x[valid], grid_y[valid]]))
-    _dist, flat_idx = tree.query(np.column_stack([x, y]))
-    orig_flat_idx = np.where(valid)[0][flat_idx]
-    n_idx, m_idx = np.unravel_index(orig_flat_idx, (n_dim, m_dim))
-    return n_idx, m_idx
+def _resolve_map(round_root: Path) -> None:
+    global map_mesh, map_cells
+    if map_cells is None:
+        map_mesh = model_mesh(round_root)
+        with xr.open_dataset(round_root / "sfincs_map.nc") as ds:
+            map_cells = MapCells(ds, map_mesh)
 
 
-def _read_map_zs_at_cells(run_dir: Path, n_idx: np.ndarray, m_idx: np.ndarray):
+def _locate_cells(x: np.ndarray, y: np.ndarray, what: str) -> np.ndarray:
+    cells = map_mesh.locate(x, y)
+    if (cells < 0).any():
+        raise ValueError(f"{int((cells < 0).sum())} {what} point(s) lie outside the SFINCS mesh")
+    log.info(f"Resolved {len(cells):,} {what} point(s) to SFINCS mesh cells")
+    return cells
+
+
+def _read_map_zs_at_cells(run_dir: Path, cells: np.ndarray):
     # `with` releases the handle; otherwise the next round's write fails on
-    # Windows ("Permission denied"). dims="cell" pairs indices instead of the
-    # outer product, so the full field is never loaded.
+    # Windows ("Permission denied").
     with xr.open_dataset(run_dir / "sfincs_map.nc") as ds:
-        zs = (
-            ds["zs"]
-            .isel(
-                n=xr.DataArray(n_idx, dims="cell"),
-                m=xr.DataArray(m_idx, dims="cell"),
-            )
-            .values
-        )
+        zs = map_cells.read(ds, "zs", cells).values
         times_s = (ds["time"].values - ds["time"].values[0]) / np.timedelta64(1, "s")
     return zs, times_s
 
 
 def _read_zs_and_resolve(round_root: Path):
-    global map_cell_idx
-    if map_cell_idx is None:
-        map_cell_idx = _resolve_map_cell_idx(
-            round_root / "sfincs_map.nc",
-            cell_gdf["x"].to_numpy(),
-            cell_gdf["y"].to_numpy(),
+    global centerline_cells
+    _resolve_map(round_root)
+    if centerline_cells is None:
+        centerline_cells = _locate_cells(
+            cell_gdf["x"].to_numpy(), cell_gdf["y"].to_numpy(), "centerline"
         )
-        log.info(
-            f"Resolved {len(map_cell_idx[0])} centerline cell(s) against sfincs_map.nc's own grid indices"
-        )
-    return _read_map_zs_at_cells(round_root, *map_cell_idx)
+    return _read_map_zs_at_cells(round_root, centerline_cells)
 
 
 def _read_cross_section_period_max_zs(round_root: Path) -> np.ndarray:
-    global cross_section_map_cell_idx
-    if cross_section_map_cell_idx is None:
-        cross_section_map_cell_idx = _resolve_map_cell_idx(
-            round_root / "sfincs_map.nc",
-            cross_section_unique_x,
-            cross_section_unique_y,
+    global cross_section_cells
+    _resolve_map(round_root)
+    if cross_section_cells is None:
+        cross_section_cells = _locate_cells(
+            cross_section_unique_x, cross_section_unique_y, "unique cross-section"
         )
-        log.info(
-            f"Resolved {len(cross_section_map_cell_idx[0])} unique cross-section grid cell(s) "
-            f"against sfincs_map.nc's own grid indices"
-        )
-    zs, _times_s = _read_map_zs_at_cells(round_root, *cross_section_map_cell_idx)
+    zs, _times_s = _read_map_zs_at_cells(round_root, cross_section_cells)
     per_unique_cell_period_max = compute_period_max_zs(zs)
     return np.array(
         [np.nanmax(per_unique_cell_period_max[idx]) for idx in cross_section_group_idx],
@@ -617,26 +624,19 @@ def _read_cross_section_period_max_zs(round_root: Path) -> np.ndarray:
 
 
 def _read_period_max_zs_field(round_root: Path) -> np.ndarray:
-    # zsmax on grid.shape (NaN never wetted/inactive): the maximum over every
+    # zsmax on the weir grid (NaN never wetted/inactive): the maximum over every
     # computational timestep (dtmaxout = whole run), not the hourly output, since
     # a weir overtops between outputs (basin 2433835: hourly max up to ~0.1 m
     # below zsmax at 1% of wet cells).
-    global field_map_cell_idx
-    map_nc_path = round_root / "sfincs_map.nc"
-    if field_map_cell_idx is None:
-        _rows, _cols = np.indices(grid.shape)
-        _xs, _ys = grid.transform * (_cols.ravel() + 0.5, _rows.ravel() + 0.5)
-        field_map_cell_idx = _resolve_map_cell_idx(
-            map_nc_path, np.asarray(_xs), np.asarray(_ys)
-        )
-        log.info(
-            f"Resolved {grid.shape[0] * grid.shape[1]:,} grid cell(s) against sfincs_map.nc's own grid indices"
-        )
-    with xr.open_dataset(map_nc_path) as ds:
-        zsmax = ds["zsmax"]
-        zsmax = zsmax.max(dim=[d for d in zsmax.dims if d not in ("n", "m")]).values
-    n_idx, m_idx = field_map_cell_idx
-    return zsmax[n_idx, m_idx].reshape(grid.shape).astype(np.float32)
+    global field_cells
+    _resolve_map(round_root)
+    if field_cells is None:
+        _rows, _cols = np.indices(weir_grid.shape)
+        _xs, _ys = weir_grid.transform * (_cols.ravel() + 0.5, _rows.ravel() + 0.5)
+        field_cells = _locate_cells(np.asarray(_xs), np.asarray(_ys), "grid")
+    with xr.open_dataset(round_root / "sfincs_map.nc") as ds:
+        zsmax = max_over_time(map_cells.read(ds, "zsmax", field_cells))
+    return zsmax.reshape(weir_grid.shape).astype(np.float32)
 
 
 def _run_calibration_round(round_label: str, round_root: Path):
@@ -666,6 +666,7 @@ def _run_calibration_round(round_label: str, round_root: Path):
     )
     sf.write()
     write_weir_file(sf)  # crests at 1 cm, not hydromt_sfincs' 0.1 m
+    twin.write(round_root)
     check_forcing_smoothness(round_root, snakemake.config["sfincs"]["forcing_checks"])
     log.info(f"Running SFINCS calibration ({round_label}, {run_hr:.0f} h)")
     run_sfincs_subprocess(
@@ -826,11 +827,11 @@ def _round_diagnostics(
         # Production crest on each edge's water-side cell; all-NaN when the weir
         # is not applicable (no ocean cells) or has no seaward edge.
         crest = (
-            np.full(grid.shape, np.nan, dtype=np.float32)
+            np.full(weir_grid.shape, np.nan, dtype=np.float32)
             if crest_gap_crest_on_grid is None
             else crest_gap_crest_on_grid
         )
-        write_float_raster(out.crest_on_grid, crest, grid.transform, grid.crs)
+        write_float_raster(out.crest_on_grid, crest, weir_grid.transform, weir_grid.crs)
     log.info(f"[{round_label}] Diagnostics written")
 
 
@@ -850,16 +851,17 @@ def _edge_crest_on_grid(weir_diagnostics: dict) -> np.ndarray | None:
 # all_touched, so close_gaps() is skipped and the weir hugs the corridor; the
 # production weir uses the same flag, so all rounds share one geometry.
 confinement_weir_gdf, confinement_weir_diagnostics = build_coastal_protection_weir(
-    grid,
-    landuse_on_grid,
-    channel_mask,
+    weir_grid,
+    weir_landuse,
+    weir_channel_mask,
     weir_crest_m,
-    min_component_cells,
+    min_component_px,
     weir_par1,
-    water_side_crest_on_grid=np.full(grid.shape, np.nan, dtype=np.float32),
+    water_side_crest_on_grid=np.full(weir_grid.shape, np.nan, dtype=np.float32),
     channel_mask_gap_free=True,
     unprotected_ocean_wetlands=unprotected_ocean_wetlands,
 )
+confinement_weir_gdf = paint.to_faces(confinement_weir_gdf, uniform=("elevation",))
 
 # Dike position with unprotected_ocean_wetlands off vs on, for the analysis
 # figure. The other setting is traced only for that, never simulated or exported.
@@ -868,16 +870,17 @@ log.info(
     f"(diagnostic only, not simulated)"
 )
 _alt_weir_gdf, _ = build_coastal_protection_weir(
-    grid,
-    landuse_on_grid,
-    channel_mask,
+    weir_grid,
+    weir_landuse,
+    weir_channel_mask,
     weir_crest_m,
-    min_component_cells,
+    min_component_px,
     weir_par1,
-    water_side_crest_on_grid=np.full(grid.shape, np.nan, dtype=np.float32),
+    water_side_crest_on_grid=np.full(weir_grid.shape, np.nan, dtype=np.float32),
     channel_mask_gap_free=True,
     unprotected_ocean_wetlands=not unprotected_ocean_wetlands,
 )
+_alt_weir_gdf = paint.to_faces(_alt_weir_gdf, uniform=("elevation",))
 _weir_off, _weir_on = (
     (_alt_weir_gdf, confinement_weir_gdf)
     if unprotected_ocean_wetlands
@@ -887,11 +890,11 @@ _weir_off.to_file(snakemake.output.dike_wetlands_off, driver="GPKG")
 _weir_on.to_file(snakemake.output.dike_wetlands_on, driver="GPKG")
 write_float_raster(
     snakemake.output.ocean_wetland_mask,
-    ocean_linked_wetland_mask(landuse_on_grid, ocean_mask_grid, grid).astype(
-        np.float32
-    ),
-    grid.transform,
-    grid.crs,
+    ocean_linked_wetland_mask(
+        weir_landuse, weir_landuse == LANDUSE_SEA_CODE, weir_grid
+    ).astype(np.float32),
+    weir_grid.transform,
+    weir_grid.crs,
 )
 
 # round 0: river bed from the water-surface slope (no SFINCS run)
@@ -921,6 +924,7 @@ river_bed, q_design, _seed_q, q_mean = estimate_river_bed_from_files(
     surface_cfg=water_surface_cfg,
     cfg=bed_cfg,
     share_override=split_override,
+    grid_def=grid_def,
 )
 rivers["q_design_m3s"] = q_design
 rivers["q_mean_m3s"] = q_mean
@@ -1262,7 +1266,7 @@ dis_df = pd.DataFrame(
 # a floodplain cell without conveyance (basin 4267691: 369 m water level in
 # round 0). Own reach first, else nearest cell of any reach.
 crossings_filt = place_discharge_points(
-    sf, crossings_gdf, dis_df, cell_gdf, inside_ids_valid, resolution_m
+    sf, crossings_gdf, dis_df, cell_gdf, inside_ids_valid, resolution_m, rivers_utm
 )
 dis_df = dis_df[crossings_filt["index"].to_numpy()]
 log.info(
@@ -1459,31 +1463,32 @@ zs_field_1 = _read_period_max_zs_field(round_root)
 
 # Production weir, exported as-is; round 2 verifies exactly this weir.
 weir_gdf, final_weir_diagnostics = build_coastal_protection_weir(
-    grid,
-    landuse_on_grid,
-    channel_mask,
+    weir_grid,
+    weir_landuse,
+    weir_channel_mask,
     coastal_protection_crest_m,
-    min_component_cells,
+    min_component_px,
     weir_par1,
     water_side_crest_on_grid=zs_field_1,
     freeboard_m=weir_freeboard_m,
     channel_mask_gap_free=True,
     unprotected_ocean_wetlands=unprotected_ocean_wetlands,
 )
+weir_gdf = paint.to_faces(weir_gdf, uniform=("elevation",))
 # SFINCS drops a weir face whose crest is not above the face's subgrid
 # minimum (uv_zmin); floor every crest there so all runs keep round 1's dike.
 # The production table below only lowers pixels, so every face stays below
 # its floored crest in round 2 and rule 12a too.
 if final_weir_diagnostics.get("applicable", True) and not weir_gdf.empty:
-    _u_zmin, _v_zmin = read_face_zmin(
-        round_root / "sfincs_subgrid.nc", sf.grid.data["mask"]
+    _u_zmin, _v_zmin = paint.paint_faces(
+        read_face_zmin(round_root / "sfincs_subgrid.nc", paint.mesh)
     )
     weir_gdf, _floored_surface, _n_raised = floor_crests_above_face_zmin(
         weir_gdf,
         _u_zmin,
         _v_zmin,
         final_weir_diagnostics["edge_water_side_mask"],
-        grid.transform,
+        weir_grid.transform,
     )
     final_weir_diagnostics["crest_surface"] = np.where(
         np.isfinite(_floored_surface),
@@ -1506,16 +1511,18 @@ with rasterio.open(round_root / "subgrid" / "dep_subgrid.tif") as _src:
             f"{_src.name} is not on the subgrid pixel grid: shape {_src.shape} vs {subgrid_shape}"
         )
     _merged_subgrid = _src.read(1, masked=True).filled(np.nan).astype(np.float32)
-pocket_overlay, pocket_cells = cap_pocket_cells(
+# The table is built on the one-level twin: level 1 holds every cell.
+pocket_overlays, pocket_cells = cap_pocket_cells(
     weir_gdf,
-    _merged_subgrid,
-    grid.transform,
+    {1: _merged_subgrid},
+    paint,
     nr_subgrid_pixels,
     float(pocket_cap["max_wet_area_m2"]),
     tuple(float(d) for d in pocket_cap["overtopping_m"]),
     float(pocket_cap["below_crest_m"]),
 )
 del _merged_subgrid
+pocket_overlay = pocket_overlays[1]
 _write_subgrid_raster(pocket_cap_subgrid_path, pocket_overlay)
 log.info(
     f"Pocket cells lowered to crest - {pocket_cap['below_crest_m']:g} m: {int(pocket_cells.sum()):,} cell(s), "
@@ -1530,9 +1537,8 @@ production_root = calib_root / "production"
 production_root.mkdir(parents=True, exist_ok=True)
 sf.root.set(production_root)
 _create_subgrid(production_subgrid_elevation_list, "production table")
-sf.subgrid.write()
-for _name in MASK_FILES:
-    shutil.copy2(round_root / _name, production_root / _name)
+twin.write_table(production_root)
+twin.write_grid(production_root)  # identifies the mesh the table belongs to (rule 12a)
 sf.root.set(round_root)
 
 # Per-centerline-cell summary of the same rule; reporting only.
@@ -1662,9 +1668,9 @@ log.info(
 # (src.postprocessing sea_mask_path), which reproject it onto subgrid- or
 # cell-resolution grids; that is alignment-safe only from a grid-aligned source.
 _protected_pocket_mask = final_weir_diagnostics.get(
-    "protected_pocket_mask", np.zeros(landuse_on_grid.shape, dtype=bool)
+    "protected_pocket_mask", np.zeros(weir_landuse.shape, dtype=bool)
 )
-_sea_cells_on_grid = (landuse_on_grid == LANDUSE_SEA_CODE) & ~_protected_pocket_mask
+_sea_cells_on_grid = (weir_landuse == LANDUSE_SEA_CODE) & ~_protected_pocket_mask
 _sea_cells_arr = np.where(_sea_cells_on_grid, np.float32(1.0), np.float32(FLOAT_NODATA))
 _sea_cells_profile = {
     "driver": "GTiff",
@@ -1672,8 +1678,8 @@ _sea_cells_profile = {
     "width": _sea_cells_arr.shape[1],
     "count": 1,
     "dtype": "float32",
-    "crs": grid.crs,
-    "transform": grid.transform,
+    "crs": weir_grid.crs,
+    "transform": weir_grid.transform,
     "nodata": FLOAT_NODATA,
 }
 Path(snakemake.output.zsini_sea_cells).parent.mkdir(parents=True, exist_ok=True)

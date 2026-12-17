@@ -1,5 +1,7 @@
 """Read and patch the water level in a SFINCS binary restart (.rst) file.
 
+Per mesh cell: read_restart_zs, write_restart_zs and patch_restart_zs.
+
 The format is undocumented; this layout was reverse-engineered and validated on
 basin 2433835 (byte-exact round-trip; zs matches mod.grid.mask in sfincs.ind
 order on all 263,907 cells, zs-zb >= 0 everywhere, ~46% of cells dry).
@@ -23,8 +25,12 @@ from __future__ import annotations
 
 import struct
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from src.grid import Mesh
 
 
 def _read_records(path: Path) -> list[bytes]:
@@ -84,51 +90,65 @@ def read_ind(ind_path: Path) -> np.ndarray:
 def patch_restart_zs(
     src_rst_path: Path,
     dst_rst_path: Path,
-    ind_path: Path,
-    grid_shape: tuple[int, int],
+    mesh: Mesh,
     active_cell_mask: np.ndarray,
     dz: np.ndarray | float,
 ) -> int:
     """Write a copy of `src_rst_path` with zs shifted by `dz` where the mask is True.
 
-    Everything else is byte-identical; `src_rst_path` is never modified in place.
-    `ind_path` must belong to the same basin/skeleton grid as `src_rst_path`;
-    `grid_shape` is (nmax, mmax) of the coarse SFINCS grid (= mod.grid.mask.shape).
-    `active_cell_mask` is an (nmax, mmax) bool array, True where zs is shifted.
-    `dz` is a scalar or (nmax, mmax) array in metres added to zs (negative to
-    follow a DEM lowering). Returns the number of active cells patched.
+    Everything but zs is byte-identical; `src_rst_path` is never modified in place.
+    `mesh` is the one-level mesh of the model the restart belongs to.
+    `active_cell_mask` is an (nmax, mmax) bool array (rows as mod.grid.mask), True
+    where zs is shifted. `dz` is a scalar or (nmax, mmax) array in metres added to
+    zs (negative to follow a DEM lowering). Returns the number of active cells patched.
     """
-    ind0 = read_ind(ind_path)  # 0-based flat index, Fortran order, per active cell
-    nmax, mmax = grid_shape
+    grid_shape = (mesh.nmax, mesh.mmax)
     if active_cell_mask.shape != grid_shape:
         raise ValueError(
-            f"active_cell_mask shape {active_cell_mask.shape} != grid_shape {grid_shape}"
+            f"active_cell_mask shape {active_cell_mask.shape} != mesh (nmax, mmax) {grid_shape}"
         )
-    rows, cols = np.unravel_index(ind0, (nmax, mmax), order="F")
+    rows, cols = mesh.n - 1, mesh.m - 1
+    zs = read_restart_zs(src_rst_path, mesh).astype(np.float64)
+    select = active_cell_mask[rows, cols] & mesh.active
+    zs[select] += dz if np.isscalar(dz) else np.asarray(dz)[rows, cols][select]
+    write_restart_zs(src_rst_path, dst_rst_path, mesh, zs)
+    return int(select.sum())
 
-    records = _read_records(src_rst_path)
-    if len(records) < 2:
-        raise ValueError(f"{src_rst_path}: expected >=2 records, found {len(records)}")
 
-    n_active = ind0.size
-    zs = np.frombuffer(records[1], dtype="<f4", count=n_active).copy()
-    if zs.size * 4 != len(records[1]):
+def _zs_record(records: list[bytes], rst_path: Path, n_active: int) -> np.ndarray:
+    if len(records) < 2 or len(records[1]) != 4 * n_active:
+        size = len(records[1]) // 4 if len(records) > 1 else 0
         raise ValueError(
-            f"{src_rst_path}: record[1] size ({len(records[1])} bytes) does not match "
-            f"{n_active} active cells (sfincs.ind) at float32 -- refusing to patch a "
-            f"file that doesn't match this basin's own grid"
+            f"{rst_path}: zs record holds {size} cells, the mesh {n_active} active cells: "
+            f"restart of another mesh"
         )
+    return np.frombuffer(records[1], dtype="<f4")
 
-    select = active_cell_mask[rows, cols]  # (n_active,) bool, per zs entry
-    n_patched = int(select.sum())
-    if n_patched > 0:
-        dz_per_cell = dz if np.isscalar(dz) else np.asarray(dz)[rows, cols]
-        zs = zs.astype(np.float64)
-        zs[select] = zs[select] + (dz_per_cell[select] if not np.isscalar(dz) else dz)
-        zs = zs.astype(np.float32)
 
-    records[1] = zs.tobytes()
+def read_restart_zs(rst_path: str | Path, mesh: Mesh) -> np.ndarray:
+    """Water level per mesh cell from a restart, NaN at inactive cells.
+
+    zs is stored per active cell in Mesh order: sfincs.ind's ascending order
+    on a regular grid, the quadtree file's order on a quadtree.
+    """
+    rst_path = Path(rst_path)
+    zs_active = _zs_record(_read_records(rst_path), rst_path, int(mesh.active.sum()))
+    out = np.full(mesh.n_cells, np.nan, dtype=np.float32)
+    out[mesh.active] = zs_active
+    return out
+
+
+def write_restart_zs(
+    src_rst_path: str | Path, dst_rst_path: str | Path, mesh: Mesh, zs: np.ndarray
+) -> None:
+    """Write a copy of ``src_rst_path`` with water level ``zs`` (per mesh cell) at the active cells."""
+    src_rst_path = Path(src_rst_path)
+    records = _read_records(src_rst_path)
+    _zs_record(records, src_rst_path, int(mesh.active.sum()))
+    zs_active = np.asarray(zs)[mesh.active]
+    if not np.isfinite(zs_active).all():
+        raise ValueError("write_restart_zs: zs is not finite at every active cell")
+    records[1] = zs_active.astype("<f4").tobytes()
     dst_rst_path = Path(dst_rst_path)
     dst_rst_path.parent.mkdir(parents=True, exist_ok=True)
     _write_records(dst_rst_path, records)
-    return n_patched

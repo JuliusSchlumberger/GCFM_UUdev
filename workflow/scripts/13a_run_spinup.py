@@ -46,7 +46,9 @@ from src.plots import (
 )
 from src.river_network import outflow_crossing_mask
 from src.postprocessing import compute_max_inundation, read_land_bed_level
+from src.mesh_model import set_regular_grid
 from src.river_burn import build_centerline_cells_regular
+from src.sfincs_map import model_mesh
 from src.sfincs_run import (
     FORCING_FILE_KEYS,
     alpha_remedy,
@@ -102,6 +104,8 @@ domain_poly = cast(
 sf = SfincsModel(root=str(skeleton_root), mode="r")
 sf.read()
 sf.root.set(spin_up_root, mode="w+")
+set_regular_grid(sf, model_mesh(skeleton_root))  # regular raster template of the one-level mesh
+skeleton_mask = sf.grid.mask
 log.info(f"Skeleton loaded from {skeleton_root}, writes redirected to {spin_up_root}")
 
 skeleton_cfg = parse_sfincs_inp(skeleton_root / "sfincs.inp")
@@ -197,10 +201,16 @@ else:
 
     rivers_utm = gpd.read_file(river_network_path).to_crs(sf.crs)
     centerline_cells = build_centerline_cells_regular(
-        rivers_utm, sf.grid.data["dep"].shape, sf.grid.data["dep"].raster.transform
+        rivers_utm, skeleton_mask.shape, skeleton_mask.raster.transform
     )
     crossings_filt = place_discharge_points(
-        sf, crossings_gdf, dis_df, centerline_cells, inside_reach_ids, resolution_m
+        sf,
+        crossings_gdf,
+        dis_df,
+        centerline_cells,
+        inside_reach_ids,
+        resolution_m,
+        rivers_utm,
     )
     log.info(
         f"Discharge forcing: {len(crossings_filt)}/{n_active} source point(s) at mean discharge, held constant"

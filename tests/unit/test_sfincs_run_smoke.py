@@ -9,13 +9,17 @@ import numpy as np
 import pandas as pd
 import pytest
 from pyproj import CRS
+from rasterio.transform import from_origin
 from shapely.geometry import LineString, box
 from src.sfincs_run import (
+    crossing_of_source,
     event_timeline,
     forward_geometry_files,
+    full_width_source_cells,
     observation_levels,
     parse_sfincs_inp,
     place_discharge_points,
+    read_discharge_by_crossing,
     write_sfincs_inp,
     write_weir_file,
 )
@@ -170,21 +174,46 @@ def test_observation_levels_put_completely_dry_points_at_their_bed_level():
     np.testing.assert_allclose(levels.values, [[-0.2, 1.5], [0.4, 0.3]])
 
 
-def _discharge_model(created):
+GRID_TRANSFORM = from_origin(0.0, 1000.0, 100.0, 100.0)  # 10 x 10 cells of 100 m
+
+
+def _discharge_model(created, active=None):
     region = gpd.GeoDataFrame(geometry=[box(0, 0, 1000, 1000)], crs="EPSG:32631")
+    mask = (
+        np.ones((10, 10), dtype=np.uint8) if active is None else active.astype(np.uint8)
+    )
     return SimpleNamespace(
         crs=CRS.from_epsg(32631),
-        region=region,
+        grid=SimpleNamespace(
+            region=region,
+            data={
+                "mask": SimpleNamespace(
+                    values=mask, raster=SimpleNamespace(transform=GRID_TRANSFORM)
+                )
+            },
+        ),
         discharge_points=SimpleNamespace(create=lambda **kw: created.update(kw)),
     )
 
 
+def _rivers():
+    # Reach 1 runs along y = 550 (row 4); 250 m wide, so a cross-section covers rows 3-5.
+    return gpd.GeoDataFrame(
+        {"reach_id": ["1", "2"], "width": [250.0, 100.0]},
+        geometry=[
+            LineString([(0, 550), (1000, 550)]),
+            LineString([(4900, 550), (5100, 550)]),
+        ],
+        crs="EPSG:32631",
+    )
+
+
 def _centerline_cells():
-    xy = [(150.0, 500.0), (250.0, 500.0), (5000.0, 500.0)]
+    xy = [(150.0, 550.0), (250.0, 550.0), (5000.0, 550.0)]
     return gpd.GeoDataFrame(
         {
             "reach_id": ["1", "1", "2"],
-            "row": [5, 5, 5],
+            "row": [4, 4, 4],
             "col": [1, 2, 50],
             "x": [x for x, _ in xy],
             "y": [y for _, y in xy],
@@ -202,32 +231,35 @@ def _crossings(xy):
     ).to_crs("EPSG:4326")
 
 
-def test_place_discharge_points_drops_outside_crossing_and_its_column():
+def test_place_discharge_points_drops_outside_crossing_and_spreads_the_rest():
     created = {}
     times = pd.date_range("2000-01-01", periods=3, freq="h")
     discharge = pd.DataFrame({0: [10.0] * 3, 1: [20.0] * 3, 2: [30.0] * 3}, index=times)
     kept = place_discharge_points(
         _discharge_model(created),
-        _crossings([(5010.0, 510.0), (160.0, 520.0), (240.0, 480.0)]),
+        _crossings([(5010.0, 560.0), (160.0, 570.0), (240.0, 530.0)]),
         discharge,
         _centerline_cells(),
         ["2", "1", "1"],
         100.0,
+        _rivers(),
     )
     assert kept["index"].tolist() == [1, 2]
-    assert created["timeseries"].columns.tolist() == [1, 2]
-    np.testing.assert_array_equal(
-        created["timeseries"].to_numpy(), discharge[[1, 2]].to_numpy()
+    assert kept["n_source_cells"].tolist() == [3, 3]
+    ts = created["timeseries"].to_numpy()
+    np.testing.assert_allclose(ts[:, :3].sum(axis=1), discharge[1])
+    np.testing.assert_allclose(ts[:, 3:].sum(axis=1), discharge[2])
+    np.testing.assert_allclose(ts[:, :3], 20.0 / 3)
+    np.testing.assert_allclose(
+        kept.to_crs("EPSG:32631").geometry.x, [150.0, 250.0], atol=1e-3
     )
-    snapped = kept.to_crs("EPSG:32631").geometry
-    np.testing.assert_allclose(snapped.x, [150.0, 250.0], atol=1e-3)
 
 
-def test_discharge_point_names_are_src_plus_crossing_index():
+def test_discharge_point_names_are_src_crossing_index_and_cell_number():
     created = {}
     times = pd.date_range("2000-01-01", periods=2, freq="h")
     discharge = pd.DataFrame({0: [10.0] * 2, 1: [20.0] * 2}, index=times)
-    crossings = _crossings([(160.0, 520.0), (240.0, 480.0)]).assign(index=[4, 7])
+    crossings = _crossings([(160.0, 570.0), (240.0, 530.0)]).assign(index=[4, 7])
     place_discharge_points(
         _discharge_model(created),
         crossings,
@@ -235,8 +267,57 @@ def test_discharge_point_names_are_src_plus_crossing_index():
         _centerline_cells(),
         ["1", "1"],
         100.0,
+        _rivers(),
     )
-    assert created["locations"]["name"].tolist() == ["src4", "src7"]
+    assert created["locations"]["name"].tolist() == [
+        "src4_0",
+        "src4_1",
+        "src4_2",
+        "src7_0",
+        "src7_1",
+        "src7_2",
+    ]
+    assert [crossing_of_source(n) for n in created["locations"]["name"]] == [
+        "src4"
+    ] * 3 + ["src7"] * 3
+
+
+def test_source_moves_along_the_reach_to_the_first_full_width_cross_section():
+    active = np.ones((10, 10), dtype=bool)
+    active[3, :2] = (
+        False  # the channel's northern cells near the inflow are outside the domain
+    )
+    line = LineString([(0, 550), (1000, 550)])
+    centre, cells, shift_m, full = full_width_source_cells(
+        line, 150.0, 250.0, active, GRID_TRANSFORM, 100.0
+    )
+    assert full
+    assert shift_m == pytest.approx(100.0)
+    assert centre.x == pytest.approx(250.0)
+    assert sorted(map(tuple, cells)) == [(3, 2), (4, 2), (5, 2)]
+
+
+def test_source_keeps_the_most_active_cells_when_no_full_cross_section_exists():
+    active = np.ones((10, 10), dtype=bool)
+    active[3, :] = False
+    line = LineString([(0, 550), (1000, 550)])
+    _, cells, shift_m, full = full_width_source_cells(
+        line, 150.0, 250.0, active, GRID_TRANSFORM, 100.0, max_shift_m=300.0
+    )
+    assert not full
+    assert shift_m == 0.0
+    assert sorted(map(tuple, cells)) == [(4, 1), (5, 1)]
+
+
+def test_discharge_by_crossing_sums_the_spread_sources(tmp_path):
+    (tmp_path / "sfincs.inp").write_text("disfile = sfincs.dis\nsrcfile = sfincs.src\n")
+    (tmp_path / "sfincs.src").write_text(
+        '1 1 "src0_0"\n2 1 "src0_1"\n5 5 "src3_0"\n9 9\n'
+    )
+    np.savetxt(tmp_path / "sfincs.dis", [[0, 1, 2, 10, 7], [3600, 3, 4, 20, 8]])
+    t, q = read_discharge_by_crossing(tmp_path)
+    np.testing.assert_array_equal(t, [0, 3600])
+    np.testing.assert_array_equal(q, [[3, 7], [10, 20], [7, 8]])
 
 
 def test_place_discharge_points_raises_when_no_crossing_is_inside():
@@ -245,11 +326,12 @@ def test_place_discharge_points_raises_when_no_crossing_is_inside():
     with pytest.raises(RuntimeError, match="outside the active SFINCS region"):
         place_discharge_points(
             _discharge_model(created),
-            _crossings([(5010.0, 510.0)]),
+            _crossings([(5010.0, 560.0)]),
             discharge,
             _centerline_cells(),
             ["2"],
             100.0,
+            _rivers(),
         )
     assert not created
 

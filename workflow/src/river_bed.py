@@ -31,7 +31,9 @@ Manning at that slope; the surface places the bed.
    meets the surface at the resolved nodes next to the set (2 cm).
 4. Check: a steady GVF solve on the bed from the surface at the network ends
    (src.gvf_solver.forward_network), at the design discharge, minus the
-   surface. The depth uses the long-smoothed slope and the floor while the
+   surface. With the model grid given, the friction distance is the grid's
+   cell path (src.gvf_target.grid_path_chainage), the path the burned channel
+   takes in SFINCS, not the reach line. The depth uses the long-smoothed slope and the floor while the
    surface keeps the short smoothing, so the two differ by design: the
    deviation shows where the bed would carry the design discharge above or
    below the smoothed FathomDEM level. Logged for all river nodes and the
@@ -57,6 +59,7 @@ from src.gvf_target import (
     GvfNetwork,
     branch_nodes,
     build_node_network,
+    grid_path_chainage,
     main_path_edges,
     main_path_neighbours,
     main_path_slope,
@@ -421,6 +424,7 @@ def estimate_river_bed(
     surface_cfg: dict,
     cfg: dict,
     reach_q_mean: dict[str, float] | None = None,
+    grid_def: dict | None = None,
 ) -> RiverBed:
     """Estimate the river bed on the node network.
 
@@ -429,7 +433,9 @@ def estimate_river_bed(
     SWORD nodes in the model CRS. gebco_shallow_m: shallowest clamp of the
     GEBCO bathymetry (rule 06). reach_q_mean: the routed mean discharge; its
     steady level on the bed (``mean_level_m``, NaN without it) is the initial
-    river level of rules 11 and 12a.
+    river level of rules 11 and 12a. grid_def: the model grid (src.grid,
+    ``x0``, ``y0``, ``dx``); the GVF then integrates along its cell path,
+    otherwise along the reach lines.
     """
     require_keys(cfg, CFG_KEYS, "river_processing.river_depth_modelling.bed")
     downstream = build_downstream_adjacency(rivers_m)
@@ -545,7 +551,19 @@ def estimate_river_bed(
     gvf = {
         "froude_cap": float(cfg["froude_cap"]),
         "max_step_m": float(cfg["gvf_max_step_m"]),
+        "chainage": None
+        if grid_def is None
+        else grid_path_chainage(
+            net, float(grid_def["x0"]), float(grid_def["y0"]), float(grid_def["dx"])
+        ),
     }
+    if grid_def is not None:
+        line_m = sum(net.reach_length.values())
+        path_m = sum(float(c[-1]) for c in gvf["chainage"].values())
+        log.info(
+            f"River bed GVF: grid cell path {path_m / 1e3:.1f} km against {line_m / 1e3:.1f} km "
+            f"of reach line (x{path_m / line_m:.2f})"
+        )
 
     method = str(cfg["bed_method"])
     if method not in BED_METHODS:
@@ -661,6 +679,7 @@ def estimate_river_bed_from_files(
     surface_cfg: dict,
     cfg: dict,
     share_override: dict[str, dict[str, float]] | None = None,
+    grid_def: dict | None = None,
 ) -> tuple[RiverBed, np.ndarray, dict[str, float], np.ndarray]:
     """Run :func:`estimate_river_bed` on a basin's rule 08-10 outputs (rule 11 round 0).
 
@@ -746,6 +765,7 @@ def estimate_river_bed_from_files(
         surface_cfg=surface_cfg,
         cfg=cfg,
         reach_q_mean=dict(zip(reach_ids, q_mean)),
+        grid_def=grid_def,
     )
     return (
         bed,

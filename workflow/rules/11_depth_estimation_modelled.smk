@@ -111,7 +111,7 @@ rule modelled_depth_estimation:
         weir_par1                     = config["river_processing"]["river_depth_modelling"]["weir_par1"],
         weir_freeboard_m              = config["river_processing"]["river_depth_modelling"]["freeboard_m"],
         unprotected_ocean_wetlands    = config["river_processing"]["river_depth_modelling"]["unprotected_ocean_wetlands"],
-        min_component_cells           = config["river_processing"]["river_depth_modelling"]["min_component_cells"],
+        min_component_area_m2         = config["river_processing"]["river_depth_modelling"]["min_component_area_m2"],
         pocket_cap                    = config["river_processing"]["river_depth_modelling"]["pocket_cap"],
         # Same subgrid setup as rules 12a/13a, so calibration sees the production bathymetry.
         nr_subgrid_pixels  = config["sfincs"]["subgrid"]["nr_subgrid_pixels"],

@@ -21,13 +21,16 @@ from typing import TYPE_CHECKING, NoReturn
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import shapely
 from shapely.geometry import LineString
 from src.geometry import snap_points_into_region
 from src.raster import restrict_water_level_boundary_to_sea
 from src.river_burn import snap_points_to_centerline_cells
+from src.river_network import _as_linestring, normalize_reach_id
 
 if TYPE_CHECKING:
     import xarray as xr
+    from src.grid import Mesh
 
 logger = logging.getLogger(__name__)
 
@@ -92,9 +95,9 @@ def parse_sfincs_inp(path: str | Path) -> dict[str, str]:
 def read_boundary_forcing(sfincs_root: str | Path) -> dict:
     """Return the water-level and discharge boundary timeseries a SFINCS run reads.
 
-    Keys: wl_times, wl_m (point, time), q_times, q_m3s (point, time), tstart,
-    tstop. Times are datetimes counted from tref; a run without a bzsfile or
-    disfile gets empty arrays for it. The files may run past tstop (the
+    Keys: wl_times, wl_m (point, time), q_times, q_m3s (crossing, time;
+    read_discharge_by_crossing), tstart, tstop. Times are datetimes counted
+    from tref; a run without a bzsfile or disfile gets empty arrays for it. The files may run past tstop (the
     spin-up writes its whole series once and runs it in chunks).
     """
     root = Path(sfincs_root)
@@ -108,7 +111,11 @@ def read_boundary_forcing(sfincs_root: str | Path) -> dict:
         return tref + pd.to_timedelta(table[:, 0], unit="s"), table[:, 1:].T
 
     wl_times, wl_m = _series("bzsfile")
-    q_times, q_m3s = _series("disfile")
+    if cfg.get("disfile"):
+        q_s, q_m3s = read_discharge_by_crossing(root)
+        q_times = tref + pd.to_timedelta(q_s, unit="s")
+    else:
+        q_times, q_m3s = pd.DatetimeIndex([]), np.empty((0, 0))
     return {
         "wl_times": wl_times,
         "wl_m": wl_m,
@@ -218,6 +225,90 @@ def write_sfincs_inp(
     return path
 
 
+# Farthest a crossing's sources move along its reach to find a cross-section
+# whose full channel width lies in active cells.
+MAX_SOURCE_SHIFT_M = 2000.0
+
+
+def _cross_section_cells(
+    line: LineString,
+    along_m: float,
+    width_m: float,
+    transform,
+    shape: tuple[int, int],
+    resolution_m: float,
+) -> tuple[shapely.Point, np.ndarray]:
+    # Grid cells (row, col) under the channel-normal segment of length width_m
+    # centred on the reach at along_m; at least the centre cell.
+    half_step = min(resolution_m / 2.0, line.length / 2.0)
+    a = line.interpolate(max(along_m - half_step, 0.0))
+    b = line.interpolate(min(along_m + half_step, line.length))
+    centre = line.interpolate(along_m)
+    tangent = np.array([b.x - a.x, b.y - a.y])
+    norm = np.hypot(*tangent)
+    normal = np.array([-tangent[1], tangent[0]]) / norm if norm > 0 else np.zeros(2)
+    half = width_m / 2.0
+    n_samples = max(2, int(np.ceil(2.0 * half / (resolution_m / 4.0))) + 1)
+    offsets = np.linspace(-half, half, n_samples)
+    xs = centre.x + offsets * normal[0]
+    ys = centre.y + offsets * normal[1]
+    cols, rows = ~transform * (xs, ys)
+    rc = np.column_stack([np.floor(rows), np.floor(cols)]).astype(int)
+    inside = (
+        (rc[:, 0] >= 0)
+        & (rc[:, 0] < shape[0])
+        & (rc[:, 1] >= 0)
+        & (rc[:, 1] < shape[1])
+    )
+    if not inside.all():
+        # A cell outside the grid is never active: keep it as (-1, -1).
+        rc[~inside] = -1
+    return centre, np.unique(rc, axis=0)
+
+
+def full_width_source_cells(
+    line: LineString,
+    start_m: float,
+    width_m: float,
+    active: np.ndarray,
+    transform,
+    resolution_m: float,
+    max_shift_m: float = MAX_SOURCE_SHIFT_M,
+) -> tuple[shapely.Point, np.ndarray, float, bool]:
+    """Nearest cross-section of a reach whose full channel width lies in active cells.
+
+    Searches the reach line from start_m in both directions in steps of one
+    cell, nearest first, up to max_shift_m. A source cell with inactive faces
+    and the whole discharge in one cell pile water up: basin 1248635's Rhine
+    inflow (17,417 m3/s) held 43-66 m over a -6 m bed. Returns (centre point,
+    active cells (row, col), shift along the reach (m), full); without a full
+    cross-section within max_shift_m, the one with the most active cells
+    (nearest on ties) and full=False.
+    """
+    steps = int(np.floor(max_shift_m / resolution_m))
+    best = None
+    for k in range(steps + 1):
+        for sign in (1,) if k == 0 else (1, -1):
+            s = start_m + sign * k * resolution_m
+            if s < 0.0 or s > line.length:
+                continue
+            centre, rc = _cross_section_cells(
+                line, s, width_m, transform, active.shape, resolution_m
+            )
+            ok = (rc[:, 0] >= 0) & active[
+                np.maximum(rc[:, 0], 0), np.maximum(rc[:, 1], 0)
+            ]
+            if ok.all():
+                return centre, rc, s - start_m, True
+            if ok.any() and (best is None or ok.sum() > best[1][:, 0].size):
+                best = (centre, rc[ok], s - start_m)
+    if best is None:
+        raise RuntimeError(
+            f"no active cell within {max_shift_m:g} m of the source along its reach"
+        )
+    return best[0], best[1], best[2], False
+
+
 def place_discharge_points(
     sf,
     crossings: gpd.GeoDataFrame,
@@ -225,47 +316,148 @@ def place_discharge_points(
     centerline_cells: gpd.GeoDataFrame,
     reach_ids: Sequence[str | None],
     resolution_m: float,
+    rivers: gpd.GeoDataFrame,
 ) -> gpd.GeoDataFrame:
-    """Snap river crossings onto the channel and the active region; add them to ``sf``.
+    """Spread each river crossing's discharge over a full channel cross-section; add to ``sf``.
 
     ``crossings`` is EPSG:4326 with an 'index' column; ``discharge`` (m3/s) has
     one column per crossing row, in row order. Each crossing snaps to a
     centreline cell of its own reach (``centerline_cells`` from
     river_burn.build_centerline_cells_regular on the model grid); crossings
-    farther than one cell outside the active region are dropped, near-misses
-    are nudged inside, because hydromt drops points outside the unbuffered
-    region. Returns the kept crossings (EPSG:4326); raises RuntimeError when
-    none remain.
+    farther than one cell outside the active region are dropped. A kept
+    crossing's discharge is split evenly over the active cells under the
+    nearest channel-normal cross-section of ``width`` (``rivers``: model CRS,
+    'reach_id', 'width' in m) that lies wholly in active cells
+    (full_width_source_cells). Its sources are named ``src{index}_{k}``;
+    read_discharge_by_crossing sums them back. Returns the kept crossings
+    (EPSG:4326) at their cross-section centre, with 'n_source_cells' and
+    'source_shift_m'; raises RuntimeError when none remain.
     """
     snapped = snap_points_to_centerline_cells(
         crossings.to_crs(sf.crs),
         centerline_cells,
         reach_ids=reach_ids,
         resolution_m=resolution_m,
-    ).to_crs("EPSG:4326")
-    region_wgs84 = sf.region.to_crs("EPSG:4326").geometry.union_all()
-    kept, keep_mask = snap_points_into_region(
-        snapped, region_wgs84, float(resolution_m) / 111_000.0
+    )
+    region_wgs84 = sf.grid.region.to_crs("EPSG:4326").geometry.union_all()
+    _, keep_mask = snap_points_into_region(
+        snapped.to_crs("EPSG:4326"), region_wgs84, float(resolution_m) / 111_000.0
     )
     n_outside = int((~keep_mask).sum())
     if n_outside:
         logger.warning(
             f"{n_outside}/{len(crossings)} discharge crossing(s) outside the active SFINCS region -- skipped"
         )
-    if kept.empty:
+    if not keep_mask.any():
         raise RuntimeError(
             "All discharge crossings fall outside the active SFINCS region"
         )
+
+    reaches = rivers.assign(
+        _rid=[normalize_reach_id(r) for r in rivers["reach_id"]]
+    ).set_index("_rid")
+    mask_da = sf.grid.data["mask"]
+    active = mask_da.values == 1
+    transform = mask_da.raster.transform
+    q_all = discharge.to_numpy()
+    used: set[tuple[int, int]] = set()
+    loc_rows, series, kept_rows = [], [], []
+    for i in np.flatnonzero(keep_mask):
+        crossing = snapped.iloc[i]
+        reach = reaches.loc[crossing["snapped_reach_id"]]
+        if isinstance(reach, pd.DataFrame):
+            reach = reach.iloc[0]
+        line = _as_linestring(reach.geometry)
+        width_m = float(reach["width"])
+        centre, cells, shift_m, full = full_width_source_cells(
+            line,
+            float(line.project(crossing.geometry)),
+            width_m,
+            active,
+            transform,
+            float(resolution_m),
+        )
+        cells = np.array([rc for rc in map(tuple, cells) if rc not in used])
+        if cells.size == 0:
+            raise RuntimeError(
+                f"crossing {crossing['index']}: every source cell is taken by another crossing"
+            )
+        used.update(map(tuple, cells))
+        if not full:
+            logger.warning(
+                f"crossing {crossing['index']} (reach {crossing['snapped_reach_id']}): no cross-section "
+                f"of the full {width_m:.0f} m width in active cells within {MAX_SOURCE_SHIFT_M:g} m; "
+                f"{len(cells)} active cell(s) at {shift_m:+.0f} m along the reach"
+            )
+        xs, ys = transform * (cells[:, 1] + 0.5, cells[:, 0] + 0.5)
+        for k, (x, y) in enumerate(zip(xs, ys)):
+            loc_rows.append(
+                {
+                    "name": f"src{int(crossing['index'])}_{k}",
+                    "geometry": shapely.Point(x, y),
+                }
+            )
+            series.append(q_all[:, i] / len(cells))
+        kept_rows.append(
+            {
+                **crossing.drop(["geometry", "row", "col"]).to_dict(),
+                "n_source_cells": len(cells),
+                "source_shift_m": shift_m,
+                "geometry": centre,
+            }
+        )
+    locations = gpd.GeoDataFrame(loc_rows, crs=sf.crs)
+    locations["index"] = np.arange(len(locations))
     timeseries = pd.DataFrame(
-        discharge.to_numpy()[:, keep_mask],
-        index=discharge.index,
-        columns=kept["index"].to_numpy(),
+        np.column_stack(series), index=discharge.index, columns=locations["index"]
     )
     # SFINCS v2.5.0 splits sfincs.src lines on whitespace and stops on
     # hydromt's default point names ("Point 001").
-    named = kept.assign(name=[f"src{int(i)}" for i in kept["index"]])
-    sf.discharge_points.create(timeseries=timeseries, locations=named)
+    sf.discharge_points.create(timeseries=timeseries, locations=locations)
+    kept = gpd.GeoDataFrame(kept_rows, crs=sf.crs).to_crs("EPSG:4326")
+    logger.info(
+        "Discharge sources per crossing (index: cells, shift m): "
+        f"{ {int(r['index']): (int(r['n_source_cells']), round(float(r['source_shift_m']))) for _, r in kept.iterrows()} }"
+    )
     return kept
+
+
+def crossing_of_source(name: str) -> str:
+    """Crossing a source name belongs to: 'src3_2' -> 'src3'; any other name is its own."""
+    head, sep, tail = name.rpartition("_")
+    return head if sep and tail.isdigit() else name
+
+
+def read_discharge_by_crossing(
+    sfincs_root: str | Path,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return (time s, discharge m3/s (crossing, time)) of a run, summed per river crossing.
+
+    Columns of sfincs.dis are grouped by their sfincs.src names
+    (crossing_of_source), in order of first appearance; without a srcfile,
+    each column is a crossing.
+    """
+    root = Path(sfincs_root)
+    cfg = parse_sfincs_inp(root / "sfincs.inp")
+    table = np.loadtxt(root / cfg["disfile"], ndmin=2)
+    src_path = root / cfg["srcfile"] if cfg.get("srcfile") else None
+    if src_path is None or not src_path.exists():
+        return table[:, 0], table[:, 1:].T
+    rows = [line.split() for line in src_path.read_text().splitlines() if line.strip()]
+    # An unnamed source is a crossing of its own.
+    names = [
+        r[2].strip('"') if len(r) > 2 else f"unnamed{i}" for i, r in enumerate(rows)
+    ]
+    if len(names) != table.shape[1] - 1:
+        raise ValueError(
+            f"{root}: {len(names)} source(s) in {cfg['srcfile']} but "
+            f"{table.shape[1] - 1} discharge column(s) in {cfg['disfile']}"
+        )
+    groups = list(dict.fromkeys(crossing_of_source(n) for n in names))
+    q = np.zeros((len(groups), table.shape[0]))
+    for col, n in enumerate(names):
+        q[groups.index(crossing_of_source(n))] += table[:, col + 1]
+    return table[:, 0], q
 
 
 # Crest (and par1) format of sfincs.weir: 1 cm, the precision every crest is
@@ -292,27 +484,22 @@ def read_weir_file(path: str | Path) -> gpd.GeoDataFrame:
     return gpd.GeoDataFrame({"elevation": crests}, geometry=geoms)
 
 
-def read_face_zmin(subgrid_path: str | Path, mask) -> tuple[np.ndarray, np.ndarray]:
-    """Return SFINCS's subgrid face minimum levels (uv_zmin) on the grid, NaN where no face.
+def read_face_zmin(subgrid_path: str | Path, mesh: Mesh) -> np.ndarray:
+    """Return SFINCS's subgrid face minimum level (uv_zmin) per mesh face, NaN next to inactive cells.
 
-    u[r, c] is the face between cells (r, c) and (r, c + 1), v[r, c] the face
-    between (r, c) and (r + 1, c), in the array order of mask (the model's
-    mask DataArray); same mapping as hydromt-sfincs' subgrid reader.
+    Reads a quadtree table, whose uv points are the mesh faces in ``Mesh`` order;
+    ``PaintGrid.paint_faces`` puts them on a raster.
     """
     import xarray as xr
-    from hydromt_sfincs import utils
 
-    _, index_mu1, index_nu1 = utils.find_uv_indices(mask)
-    shape = mask.shape
     with xr.open_dataset(subgrid_path) as ds:
-        uv_zmin = ds["uv_zmin"].values.ravel()
-    faces = []
-    for index in (index_mu1, index_nu1):
-        out = np.full(shape, np.nan, dtype=np.float32)
-        active = np.flatnonzero(index > -1)
-        out[np.unravel_index(active, shape, order="F")] = uv_zmin[index[active]]
-        faces.append(out)
-    return faces[0], faces[1]
+        uv_zmin = ds["uv_zmin"].values.ravel().astype(np.float32)
+    if uv_zmin.size != mesh.n_faces:
+        raise ValueError(
+            f"{subgrid_path}: {uv_zmin.size} faces, the mesh {mesh.n_faces}"
+        )
+    both = mesh.active[mesh.face_a] & mesh.active[mesh.face_b]
+    return np.where(both, uv_zmin, np.float32(np.nan))
 
 
 def write_weir_file(sf) -> Path | None:
@@ -503,32 +690,39 @@ def level_reversal_m(zs: np.ndarray) -> np.ndarray:
     return np.where(broke, np.inf, out)
 
 
-def river_cells_on_map(
-    x: np.ndarray, y: np.ndarray, rivers: gpd.GeoDataFrame, spacing_m: float
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return the (n, m) indices of the map cells the river lines run through.
+def river_cells(mesh: Mesh, rivers: gpd.GeoDataFrame, spacing_m: float) -> np.ndarray:
+    """Return the mesh cells the river lines run through, ascending.
 
-    x, y are sfincs_map.nc's cell-centre coordinates (n, m), in the CRS of
-    ``rivers``. Lines are sampled every ``spacing_m``; a sample further than
-    one cell from any centre is dropped.
+    ``rivers`` is in the mesh's CRS; lines are sampled every ``spacing_m``
+    and samples outside the mesh are dropped.
     """
-    from scipy.spatial import cKDTree
+    pts = np.array(
+        [
+            line.interpolate(d).coords[0]
+            for line in rivers.geometry
+            if line is not None and not line.is_empty
+            for d in np.arange(0.0, line.length, spacing_m)
+        ]
+    )
+    cells = (
+        mesh.locate(pts[:, 0], pts[:, 1]) if len(pts) else np.empty(0, dtype=np.int64)
+    )
+    cells = np.unique(cells[cells >= 0])
+    if not cells.size:
+        raise ValueError("river_cells: no river line inside the mesh")
+    return cells
 
-    pts = [
-        line.interpolate(d).coords[0]
-        for line in rivers.geometry
-        if line is not None and not line.is_empty
-        for d in np.arange(0.0, line.length, spacing_m)
-    ]
-    if not pts:
-        raise ValueError("river_cells_on_map: no river line inside the map")
-    centres = np.column_stack([np.ravel(x), np.ravel(y)])
-    ok = np.isfinite(centres).all(axis=1)
-    tree = cKDTree(centres[ok])
-    dist, k = tree.query(np.asarray(pts))
-    cell_m = float(np.nanmedian(np.abs(np.diff(x, axis=1))))
-    flat = np.unique(np.flatnonzero(ok)[k[dist < cell_m]])
-    return np.unravel_index(flat, np.shape(x))
+
+def _river_zs(run_dir: Path, rivers: gpd.GeoDataFrame, spacing_m: float, inp: dict):
+    """Hourly zs (time, cell) on the river-network cells, their mesh and cells, and time."""
+    import xarray as xr
+    from src.sfincs_map import MapCells, model_mesh
+
+    mesh = model_mesh(run_dir)
+    cells = river_cells(mesh, rivers.to_crs(epsg=int(inp["epsg"])), spacing_m)
+    with xr.open_dataset(run_dir / "sfincs_map.nc") as ds:
+        zs = MapCells(ds, mesh).read(ds, "zs", cells)
+        return zs.values, mesh, cells, zs["time"].values
 
 
 def river_network_stability(
@@ -544,19 +738,9 @@ def river_network_stability(
     CRS), unstable. Reads only the river cells of sfincs_map.nc, which must
     hold hourly maps (sfincs.simulation.dtmapout 3600).
     """
-    import xarray as xr
-
     run_dir = Path(run_dir)
     inp = parse_sfincs_inp(run_dir / "sfincs.inp")
-    rivers = rivers.to_crs(epsg=int(inp["epsg"]))
-    with xr.open_dataset(run_dir / "sfincs_map.nc") as ds:
-        n, m = river_cells_on_map(ds["x"].values, ds["y"].values, rivers, spacing_m)
-        zs = (
-            ds["zs"]
-            .isel(n=xr.DataArray(n, dims="cell"), m=xr.DataArray(m, dims="cell"))
-            .values
-        )
-        xs, ys = ds["x"].values[n, m], ds["y"].values[n, m]
+    zs, mesh, cells, _ = _river_zs(run_dir, rivers, spacing_m, inp)
     reversal = level_reversal_m(zs)
     worst = int(np.argmax(np.nan_to_num(reversal, nan=-1.0)))
     cells_over = int((reversal > reversal_max_m).sum())
@@ -565,8 +749,8 @@ def river_network_stability(
         "max_swing_m": float(reversal[worst]),
         "cells_over": cells_over,
         "cells": int(reversal.size),
-        "x": float(xs[worst]),
-        "y": float(ys[worst]),
+        "x": float(mesh.x[cells[worst]]),
+        "y": float(mesh.y[cells[worst]]),
         "unstable": bool(cells_over > 0),
     }
 
@@ -586,19 +770,10 @@ def river_network_steady(
     Keys: max_level_change_m, cells_changing, steady. The map must span at
     least 2 x window_hr.
     """
-    import xarray as xr
-
     run_dir = Path(run_dir)
     inp = parse_sfincs_inp(run_dir / "sfincs.inp")
-    rivers = rivers.to_crs(epsg=int(inp["epsg"]))
-    with xr.open_dataset(run_dir / "sfincs_map.nc") as ds:
-        n, m = river_cells_on_map(ds["x"].values, ds["y"].values, rivers, spacing_m)
-        zs = (
-            ds["zs"]
-            .isel(n=xr.DataArray(n, dims="cell"), m=xr.DataArray(m, dims="cell"))
-            .values
-        )
-        t_hr = (ds["time"].values - ds["time"].values[0]) / np.timedelta64(1, "h")
+    zs, _, _, time = _river_zs(run_dir, rivers, spacing_m, inp)
+    t_hr = (time - time[0]) / np.timedelta64(1, "h")
     end = t_hr[-1]
     last = t_hr > end - window_hr
     before = (t_hr > end - 2 * window_hr) & ~last

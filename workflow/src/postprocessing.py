@@ -47,7 +47,25 @@ def load_sfincs_output(
     # `set()` calls `_initialize()` too, which only acts while `_data is None`.
     mod.output._initialize(skip_read=True)
     fn_map = Path(run_dir) / map_file
-    if fn_map.is_file():
+    if not fn_map.is_file():
+        return mod
+    with xr.open_dataset(fn_map) as ds:
+        regular_map = "n" in ds.dims
+    if mod.grid_type == "quadtree" and regular_map:
+        # SFINCS writes a one-level mesh's map on the regular grid, which
+        # hydromt_sfincs reads only for a regular model.
+        from hydromt_sfincs import readers
+        from src.mesh_model import regular_mask
+        from src.sfincs_map import model_mesh
+
+        ds_face, ds_edge = readers.read_sfincs_map_results(
+            str(fn_map),
+            ds_like=regular_mask(model_mesh(run_dir)),
+            drop=["crs", "sfincsgrid"],
+        )
+        mod.output.set(ds_face, split_dataset=True)
+        mod.output.set(ds_edge, split_dataset=True)
+    else:
         mod.output.read_map_file(fn_map=str(fn_map))
     return mod
 

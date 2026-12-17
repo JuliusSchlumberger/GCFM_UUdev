@@ -541,7 +541,12 @@ computed with.
   linearly into it.
 - *Forward check*: a steady GVF solve on the bed over the whole network at the
   design discharge, from the surface at the network ends
-  (`src.gvf_solver.forward_network`), minus the surface. The depth uses the
+  (`src.gvf_solver.forward_network`), minus the surface. The friction
+  distance is the model grid's 4-connected cell path along each reach line
+  (`src.gvf_target.grid_path_chainage`), the path the burned channel takes in
+  SFINCS: up to √2 longer than the line on a diagonal, more on a meander (Ebro
+  ×1.27). The same solve at mean discharge is the initial river level of
+  rules 11 and 12a. The depth uses the
   40 km slope and the floor while the surface keeps the 5 km smoothing, so they
   differ by design: positive where the bed carries the design discharge above
   the smoothed FathomDEM level (FathomDEM's flat, sea-level lower rivers; the
@@ -560,8 +565,11 @@ cap. The burn is done once, on the subgrid pixel grid, clipped to the coarse
 channel mask, as `river_burned_subgrid.tif`; the main-grid `dep` of channel cells
 is the per-cell mean of those pixels (`river_burned_dem_sfincs_grid.tif`).
 Rounds 1-2 and the production skeleton read the same file, and the skeleton
-raises if it is not on its own subgrid pixel grid. Discharge points are snapped
-onto centreline cells of the channel.
+raises if it is not on its own subgrid pixel grid. Each crossing's discharge
+is split evenly over the cells of a channel-normal cross-section of the reach's
+full `width`: the one nearest the crossing (along the reach, within 2 km) that
+lies wholly in active cells. One cell taking a large river whole piles water up
+in it (Rhine at RP 1000: 43 m above the downstream level).
 
 **Crest.** Per weir edge:
 `crest = ceil_cm(max(zsmax_round1(water side), coastal_protection_crest_m) + freeboard_m)`,
@@ -610,7 +618,7 @@ floodplain by about 9 min.
 **Weir geometry** (`src.protection_weir.build_coastal_protection_weir`). One
 continuous line along the coast and both river banks, built on the model grid
 edges between land and water-like cells (sea plus channel). Land or water
-patches smaller than `min_component_cells` (30) are found with 8-connectivity
+patches smaller than `min_component_area_m2` (300,000 m², 30 cells at 100 m) are found with 8-connectivity
 and dissolved into the other class, so no ring is drawn around them and no gap
 is left in the larger feature. With `unprotected_ocean_wetlands: true`, wetland
 classes 80/90/95 touching the open sea stay seaward of the dike. Weir discharge

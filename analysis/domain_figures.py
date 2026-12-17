@@ -33,6 +33,7 @@ from src.plots import (  # noqa: E402
     _LC_NAMES,
     read_raster_reprojected_for_plot,
 )
+from src.sfincs_run import read_discharge_by_crossing  # noqa: E402
 
 BASIN_ID = "2433835"
 
@@ -437,7 +438,8 @@ def plot_forced_hydrograph(basin_root):
         dis = dis_comp.data  # dims (time, index), var 'dis'
         axes[1, j].plot(
             dis.time.values,
-            dis["dis"].mean(dim="index").values,
+            dis["dis"].sum(dim="index").values
+            / len(read_discharge_by_crossing(basin_root / "runs" / scen / "sfincs")[1]),
             color="#2411ce",
             lw=1.8,
         )

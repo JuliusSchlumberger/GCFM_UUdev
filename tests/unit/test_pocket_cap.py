@@ -1,16 +1,21 @@
-"""Tests for src.protection_weir.cap_pocket_cells."""
+"""Tests for src.protection_weir.cap_pocket_cells on a one-level mesh."""
 
 import geopandas as gpd
 import numpy as np
-from affine import Affine
 from shapely.geometry import LineString
+from src.grid import Mesh
+from src.mesh_paint import PaintGrid
 from src.protection_weir import cap_pocket_cells
 
 N_PX = 10
 DX = 100.0
 CREST = 11.0
-# 1 x 4 grid, north-up: river cell (0, 0) | pocket (0, 1) | full floodplain (0, 2) | high slope (0, 3)
-TRANSFORM = Affine(DX, 0.0, 0.0, 0.0, -DX, DX)
+# 1 x 4 mesh: river cell 0 | pocket 1 | full floodplain 2 | high slope 3
+PAINT = PaintGrid(
+    Mesh.from_grid_def(
+        {"x0": 0.0, "y0": 0.0, "dx": DX, "nmax": 1, "mmax": 4, "epsg": 32631}
+    )
+)
 
 
 def _elevation():
@@ -23,7 +28,7 @@ def _elevation():
 
 
 def _weirs():
-    # Vertical edges between cells 0|1, 1|2 and 2|3, all at the same crest.
+    # Vertical faces between cells 0|1, 1|2 and 2|3, all at the same crest.
     lines = [LineString([(x, 0.0), (x, DX)]) for x in (DX, 2 * DX, 3 * DX)]
     return gpd.GeoDataFrame(
         {"elevation": [CREST] * 3}, geometry=lines, crs="EPSG:32631"
@@ -34,12 +39,13 @@ def _cap(**kw):
     args = (
         dict(max_wet_area_m2=2000.0, overtopping_m=(0.02, 0.5), below_crest_m=0.0) | kw
     )
-    return cap_pocket_cells(_weirs(), _elevation(), TRANSFORM, N_PX, **args)
+    overlay, pocket = cap_pocket_cells(_weirs(), {1: _elevation()}, PAINT, N_PX, **args)
+    return overlay[1], pocket
 
 
 def test_only_the_small_wet_area_cell_is_a_pocket():
     _, pocket = _cap()
-    assert pocket.tolist() == [[False, True, False, False]]
+    assert pocket.tolist() == [False, True, False, False]
 
 
 def test_pocket_pixels_above_the_crest_are_lowered_to_it_and_low_pixels_kept():
@@ -61,6 +67,6 @@ def test_overlay_never_raises_the_elevation():
 
 def test_cell_entirely_above_the_overtopping_range_is_left_alone():
     _, pocket = _cap(overtopping_m=(0.02, 0.1))
-    assert not pocket[0, 3]
+    assert not pocket[3]
     _, pocket = _cap(max_wet_area_m2=500.0)
     assert not pocket.any()

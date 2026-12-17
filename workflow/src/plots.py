@@ -1947,28 +1947,16 @@ def plot_crest_gap_map(
 
     # zsmax (max over every computational timestep, as the calibration's
     # overtopping check uses) when written, else the max of hourly zs.
-    with xr.open_dataset(map_nc_path) as ds:
-        if "zsmax" in ds:
-            zsmax = ds["zsmax"]
-            period_max_zs_sim = zsmax.max(
-                dim=[d for d in zsmax.dims if d not in ("n", "m")]
-            ).values
-        else:
-            period_max_zs_sim = np.nanmax(ds["zs"].values, axis=0)
-        map_grid_x = ds["x"].values
-        map_grid_y = ds["y"].values
+    from src.sfincs_map import MapCells, max_over_time, model_mesh
 
-    valid_sfincs = np.isfinite(map_grid_x.ravel()) & np.isfinite(map_grid_y.ravel())
-    sfincs_xy = np.column_stack(
-        [map_grid_x.ravel()[valid_sfincs], map_grid_y.ravel()[valid_sfincs]]
-    )
-    sfincs_tree = cKDTree(sfincs_xy)
+    mesh = model_mesh(Path(map_nc_path).parent)
     raster_x, raster_y = rasterio.transform.xy(grid_transform, rows, cols)
-    _dist, flat_idx = sfincs_tree.query(np.column_stack([raster_x, raster_y]))
-    n_dim, m_dim = map_grid_x.shape
-    orig_flat_idx = np.where(valid_sfincs)[0][flat_idx]
-    n_idx, m_idx = np.unravel_index(orig_flat_idx, (n_dim, m_dim))
-    zs_at_raster_cells = period_max_zs_sim[n_idx, m_idx]
+    cells = mesh.locate(np.asarray(raster_x), np.asarray(raster_y))
+    if (cells < 0).any():
+        raise ValueError("plot_crest_gap_map: crest cells outside the SFINCS mesh")
+    with xr.open_dataset(map_nc_path) as ds:
+        var = "zsmax" if "zsmax" in ds else "zs"
+        zs_at_raster_cells = max_over_time(MapCells(ds, mesh).read(ds, var, cells))
 
     gap_grid = np.full(out_shape, np.nan, dtype=np.float32)
     gap_grid[rows, cols] = crest_on_grid[rows, cols] - zs_at_raster_cells

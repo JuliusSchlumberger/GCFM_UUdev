@@ -28,7 +28,9 @@ from src.adaptation_measures import _is_current_protection, validate_measure_par
 from src.adaptation_scaling import read_polyline
 from src.hydromt_sfincs_patch import raster_catalog_entry
 from src.landuse import LANDUSE_SEA_CODE
+from src.mesh_model import QuadtreeTwin
 from src.protection_weir import _flatten_elevation_from_z, merge_weir_preserve_unmatched
+from src.sfincs_map import model_mesh
 from src.sfincs_restart import patch_restart_zs
 
 
@@ -104,7 +106,7 @@ def _rebuild_subgrid(
         raise ValueError(
             "subgrid_table (config sfincs.subgrid: nr_levels, nrmax) is required"
         )
-    mod.subgrid.create(
+    QuadtreeTwin.of(mod).create_subgrid(
         elevation_list=[{"elevation": _chunked_source(mod, elevation)}],
         roughness_list=[{"manning": _chunked_source(mod, roughness_path)}],
         nr_subgrid_pixels=(
@@ -306,7 +308,7 @@ def _apply_levee(
         return mod
 
     new_gdf = read_polyline(
-        mod.data_catalog.get_geodataframe(locations, geom=mod.region), mod.crs
+        mod.data_catalog.get_geodataframe(locations, geom=mod.grid.region), mod.crs
     )
     new_gdf["elevation"] = _levee_crests(
         new_gdf, elevation, mod.weirs.data, max_match_distance_m, raise_by
@@ -657,7 +659,7 @@ def apply_water_retention(
     weir_par1: float = 0.6,
     weir_buffer: float | None = None,
     rst_path: str | None = None,
-    ind_path: str | None = None,
+    mesh_root: str | None = None,
     out_rst_path: str | None = None,
     inlet: Path | None = None,
     inlet_sill_below_crest: float = 0.2,
@@ -686,8 +688,8 @@ def apply_water_retention(
     rst_path: spin-up restart, computed on the un-excavated terrain; when given, a
     copy with zs shifted down by the bed lowering per cell (dry stays dry, wet
     keeps its relative depth) is written to out_rst_path (default mod.root /
-    rst_path's filename), so the zone is not pre-filled at t=0. Requires ind_path
-    (sfincs.ind). None skips it (e.g. spin-up disabled).
+    rst_path's filename), so the zone is not pre-filled at t=0. Requires mesh_root
+    (the model directory whose mesh the restart belongs to). None skips it (e.g. spin-up disabled).
     inlet: polyline(s) along the existing levee where the zone takes in river water;
     the existing levee segments whose midpoint lies within inlet_snap_distance [m]
     of it get their own crest - inlet_sill_below_crest [m], and the ring weir is
@@ -778,9 +780,9 @@ def apply_water_retention(
     # lowered boundary cells, and min-reprojecting the difference misses cells
     # whose original lowest pixel lies outside the zone.
     if rst_path is not None:
-        if ind_path is None:
+        if mesh_root is None:
             raise ValueError(
-                "apply_water_retention needs ind_path (this basin's own sfincs.ind) "
+                "apply_water_retention needs mesh_root (the model directory of the restart's mesh) "
                 "to patch the restart file's initial water level"
             )
         coarse = mod.grid.mask
@@ -802,8 +804,7 @@ def apply_water_retention(
         n_patched = patch_restart_zs(
             src_rst_path=Path(rst_path),
             dst_rst_path=out_rst_path_resolved,
-            ind_path=Path(ind_path),
-            grid_shape=coarse.shape,
+            mesh=model_mesh(mesh_root),
             active_cell_mask=zone_touch_coarse,
             dz=dz_coarse,
         )
@@ -858,7 +859,7 @@ def apply_water_retention(
         # in 2433835) matches no segment within apply_river_levee's 2 m, which then
         # adds a lower weir next to a levee that still holds the river back.
         inlet_line = read_polyline(
-            mod.data_catalog.get_geodataframe(inlet, geom=mod.region), mod.crs
+            mod.data_catalog.get_geodataframe(inlet, geom=mod.grid.region), mod.crs
         ).geometry.union_all()
         levee = _flatten_elevation_from_z(nearby_weir)
         mids = shapely.line_interpolate_point(
@@ -977,7 +978,7 @@ def apply_pumps(
     """
     n_lines = len(
         read_polyline(
-            mod.data_catalog.get_geodataframe(locations, geom=mod.region), mod.crs
+            mod.data_catalog.get_geodataframe(locations, geom=mod.grid.region), mod.crs
         )
     )
     print(

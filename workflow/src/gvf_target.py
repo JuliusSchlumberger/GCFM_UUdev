@@ -315,6 +315,27 @@ def build_node_network(
     )
 
 
+def grid_path_chainage(
+    net: GvfNetwork, x0: float, y0: float, cell_m: float
+) -> dict[str, np.ndarray]:
+    """Return per reach the node chainage along the grid cells its line crosses.
+
+    The distance is the 4-connected cell path (cell_m per face crossed), the
+    path a channel follows on an unrotated regular grid with origin (x0, y0):
+    a diagonal line is sqrt(2) longer than along the line, a staircase more.
+    """
+    step = cell_m / 10.0
+    out: dict[str, np.ndarray] = {}
+    for r in net.reach_ids:
+        line = net.reach_line[r]
+        s = np.r_[np.arange(0.0, line.length, step), line.length]
+        xy = np.array([line.interpolate(v).coords[0][:2] for v in s])
+        cell = np.floor((xy - (x0, y0)) / cell_m).astype(np.int64)
+        faces = np.r_[0, np.abs(np.diff(cell, axis=0)).sum(axis=1)]
+        out[r] = np.interp(net.reach_chainage[r], s, np.cumsum(faces) * cell_m)
+    return out
+
+
 def detect_structure_edges(
     rivers: gpd.GeoDataFrame,
     downstream: dict[str, list[str]],

@@ -4,7 +4,7 @@ Run by rule adapt_apply_pre. Applies each measure (e.g. offshore barriers, coast
 levees, pumps, retreat) in adaptation_strategies.yml order and writes the
 adapted model to adapted_root. Only touched components (weirs, drainage
 structures, subgrid) are rewritten; other geometry files are forwarded by
-relative reference. sfincs.msk and the subgrid rasters read by postprocessing
+relative reference. sfincs.nc and the subgrid rasters read by postprocessing
 are copied instead, since those readers resolve paths against the model root.
 """
 
@@ -18,6 +18,8 @@ from src.adaptation_scaling import resolve_forcing_params
 from src.adaptation_strategies import FILE_PARAMS
 from src.hydromt_sfincs_patch import patch_nearest_extrapolation, patch_subgrid_write
 from src.log import setup_logging
+from src.mesh_model import QTR_FILE, QuadtreeTwin, set_regular_grid
+from src.sfincs_map import model_mesh
 from src.postprocessing import land_bed_level, write_land_bed_level
 from src.sfincs_run import parse_sfincs_inp, write_sfincs_inp, write_weir_file
 
@@ -49,11 +51,12 @@ strategy_def = resolve_forcing_params(
 adapted_root.mkdir(parents=True, exist_ok=True)
 skeleton_cfg = parse_sfincs_inp(skeleton_root / "sfincs.inp")
 
-shutil.copy2(skeleton_root / "sfincs.msk", adapted_root / "sfincs.msk")
+shutil.copy2(skeleton_root / QTR_FILE, adapted_root / QTR_FILE)
 
 sf = SfincsModel(root = str(skeleton_root), mode = "r")
 sf.read()
 sf.root.set(str(adapted_root), mode="w+")
+set_regular_grid(sf, model_mesh(skeleton_root))  # measures work on the regular raster template
 log.info(f"Skeleton loaded from {skeleton_root}, writes redirected to {adapted_root}")
 
 
@@ -115,10 +118,10 @@ for measure_type, raw_params in strategy_def["measures"].items():
 
     if measure_type == "water_retention":
         # apply_water_retention patches a copy of the spin-up restart so the
-        # excavated zone's water level follows the lowered bed. sfincs.ind is
+        # excavated zone's water level follows the lowered bed. The mesh is
         # basin-level: elevation changes do not alter the active-cell order.
         resolved["rst_path"] = str(snakemake.input.rstart)
-        resolved["ind_path"] = str(skeleton_root / "sfincs.ind")
+        resolved["mesh_root"] = str(skeleton_root)
 
     if measure_type in ("retreat", "nbs_land_reclamation", "urban_raising"):
         resolved["landuse_path"] = str(snakemake.input.landuse)
@@ -184,7 +187,7 @@ if "weirs" in touched:
 if "drainage_structures" in touched:
     sf.drainage_structures.write()
 if "subgrid" in touched:
-    sf.subgrid.write()
+    QuadtreeTwin.of(sf).write_table(adapted_root)
 else:
     # src.postprocessing.get_bed_level reads adapted_root/subgrid/dep_subgrid.tif
     # directly, not the forwarded sbgfile; without a copy it silently falls

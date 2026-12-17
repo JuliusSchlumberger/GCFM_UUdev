@@ -31,8 +31,9 @@ from shapely.geometry import Polygon
 from hydromt_sfincs import SfincsModel
 
 from src.grid import create_model_grid, load_grid_def
+from src.mesh_model import QuadtreeTwin, copy_subgrid_table
+from src.mesh_paint import PaintGrid
 from src.hydromt_sfincs_patch import (
-    copy_subgrid_table,
     patch_nearest_extrapolation,
     patch_subgrid_write,
     raster_catalog_entry,
@@ -45,7 +46,6 @@ from src.sfincs_run import (
     write_weir_file,
 )
 from src.plots import plot_initial_water_level, plot_skeleton_maps
-from src.protection_weir import GridArrays
 from src.raster import FLOAT_NODATA, dry_isolated_sea_cells, read_on_grid
 from src.river_burn import build_channel_mask_regular
 from src.observation_points import (
@@ -208,6 +208,7 @@ log.info("SfincsModel initialised")
 
 # ── 1. Grid ──
 create_model_grid(sf, load_grid_def(snakemake.input.sfincs_grid))
+twin = QuadtreeTwin(sf)  # the skeleton is written as a one-level quadtree mesh
 log.info(f"Grid created from the shared grid definition: {resolution_m} m")
 
 # ── 2. Elevation ──
@@ -267,7 +268,9 @@ _domain_poly_4326 = (
 )
 
 rivers_utm = rivers.to_crs(sf.crs)
-weir_grid = GridArrays.from_regular(sf.grid.data["dep"], sf.grid.data["mask"], sf.crs)
+# The weir map is drawn on the mesh painted at its finest cell size, as rule 11 traces it.
+paint = PaintGrid(twin.mesh())
+weir_grid = paint.grid_arrays(sf.crs, twin.cell_elevation())
 weir_gdf = gpd.read_file(coastal_protection_weir_path)
 if not weir_gdf.empty:
     sf.weirs.set(weir_gdf, merge=False)
@@ -278,14 +281,19 @@ else:
     log.info(
         "Coastal protection weir: rule 11's own file has no segments -- sf.weirs left empty"
     )
-with rasterio.open(landuse_on_grid_path) as _lu_src:
-    landuse_on_grid = _lu_src.read(1)
 river_channel_mask = build_channel_mask_regular(
-    rivers_utm, "width", weir_grid.shape, weir_grid.transform
+    rivers_utm, "width", sf.grid.data["dep"].shape, sf.grid.data["dep"].raster.transform
 )
+weir_landuse = paint.paint(paint.sample_raster(landuse_on_grid_path, "mode"), 0)
 weir_diagnostics = {
-    "ocean_mask": landuse_on_grid == LANDUSE_SEA_CODE,
-    "river_channel_mask": river_channel_mask,
+    "ocean_mask": weir_landuse == LANDUSE_SEA_CODE,
+    "river_channel_mask": paint.paint(
+        paint.per_cell(
+            build_channel_mask_regular(rivers_utm, "width", paint.shape, paint.transform),
+            "any",
+        ),
+        False,
+    ),
     "weir_lines": list(weir_gdf.geometry),
     "crest_elevation_m": coastal_protection_crest_m,
 }
@@ -429,8 +437,8 @@ log.info(
     f"river_depth_m [{rivers['river_depth_m'].min():.2f}–{rivers['river_depth_m'].max():.2f} m]"
 )
 # Rule 11 built its production table from the same elevation sources; it is
-# copied after sf.write() once the mask files can be compared, and built only
-# if the masks differ.
+# copied after the skeleton is written once the meshes can be compared, and built only
+# if they differ.
 sf.config.set("sbgfile", "sfincs_subgrid.nc")
 # Spin-up, event and adaptation runs inherit both from the skeleton's sfincs.inp.
 sf.config.set("advection", advection)
@@ -439,7 +447,7 @@ log.info(f"alpha {alpha:g} (sfincs.alpha, or the basin's sfincs.alpha_overrides)
 
 
 def _create_subgrid() -> None:
-    sf.subgrid.create(
+    twin.create_subgrid(
         elevation_list=elevation_list_subgrid,
         # The channel's channel_manning_n is already in roughness.tif (rule 09).
         roughness_list=[{"manning": "local_roughness_native"}],
@@ -542,14 +550,15 @@ sf.observation_points.create(
 # No forcing component was created, so sf.write() writes none.
 sf.write()
 write_weir_file(sf)  # crests at 1 cm, not hydromt_sfincs' 0.1 m
+twin.write(skeleton_root, table=False)
 log.info(f"Skeleton written to {skeleton_root}")
 
 if not copy_subgrid_table(calibration_root, skeleton_root):
     log.warning(
-        f"Active mask differs from rule 11's ({calibration_root}): building the subgrid table"
+        f"Mesh differs from rule 11's ({calibration_root}): building the subgrid table"
     )
     _create_subgrid()
-    sf.subgrid.write()
+    twin.write_table(skeleton_root)
 
 weir_path = Path(snakemake.output.sfincs_weir)
 if not weir_path.exists():

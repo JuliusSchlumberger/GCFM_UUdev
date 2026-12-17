@@ -4,10 +4,11 @@ import geopandas as gpd
 import numpy as np
 import pytest
 from shapely.geometry import LineString
+from src.grid import Mesh
 from src.sfincs_run import (
     UNSTABLE_MAP_NAME,
     level_reversal_m,
-    river_cells_on_map,
+    river_cells,
     stop_failed_run,
 )
 
@@ -36,11 +37,13 @@ def test_level_turning_non_finite_is_infinite_reversal():
 
 
 def test_river_cells_follow_the_line_only():
-    x, y = np.meshgrid(np.arange(10) * 100.0 + 50.0, np.arange(5) * 100.0 + 50.0)
-    rivers = gpd.GeoDataFrame(geometry=[LineString([(0.0, 250.0), (1000.0, 250.0)])])
-    n, m = river_cells_on_map(x, y, rivers, 50.0)
-    assert set(n.tolist()) == {2}
-    assert sorted(m.tolist()) == list(range(10))
+    mesh = Mesh.from_grid_def(
+        {"x0": 0.0, "y0": 0.0, "dx": 100.0, "nmax": 5, "mmax": 10, "epsg": 32631}
+    )
+    rivers = gpd.GeoDataFrame(geometry=[LineString([(0.0, 250.0), (1200.0, 250.0)])])
+    cells = river_cells(mesh, rivers, 50.0)
+    assert set(mesh.n[cells].tolist()) == {3}
+    assert sorted(mesh.m[cells].tolist()) == list(range(1, 11))
 
 
 def test_failed_run_keeps_its_map_and_names_the_remedy(tmp_path):

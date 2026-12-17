@@ -101,7 +101,8 @@ def run_round0(basin_id: str, cfg: dict, out_dir: Path):
         raw_input_path(cat, "river_network").format(region=r)
         for r in catalogue_entry(cat, "river_network")["regions"]
     ]
-    crs = load_grid_def(dom / f"{basin_id}_sfincs_grid.json")["crs"]
+    grid_def = load_grid_def(dom / f"{basin_id}_sfincs_grid.json")
+    crs = grid_def["crs"]
     wgs84_bounds, _, _ = load_domain(
         dom / "domain_bbox.json", dom / f"{basin_id}_domain.gpkg"
     )
@@ -141,6 +142,7 @@ def run_round0(basin_id: str, cfg: dict, out_dir: Path):
         rp["channel_manning_n"],
         rp["water_surface"],
         rdm["bed"],
+        grid_def=grid_def,
     )
     with xr.open_dataset(frc / "river_forcing.nc", decode_times=False) as ds:
         active = ds["has_glofas"].values.astype(bool) & ~outflow_crossing_mask(

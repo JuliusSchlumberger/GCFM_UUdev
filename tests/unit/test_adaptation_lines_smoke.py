@@ -25,7 +25,7 @@ CLOSURE = {
     "direction_length_m": 300.0,
     "max_tilt_deg": 60.0,
     "max_half_length_m": 5000.0,
-    "ext_cells": 2,
+    "ext_m": 2 * CELL_M,
     "max_width_factor": 1.5,
     "max_walk_m": 10000.0,
     "refine_m": 1000.0,

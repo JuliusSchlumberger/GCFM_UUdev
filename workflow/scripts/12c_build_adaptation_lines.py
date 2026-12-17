@@ -5,6 +5,7 @@ src.adaptation_lines. Fails after writing the outputs if a mouth closure does
 not seal its river.
 """
 
+import dataclasses
 import json
 from datetime import datetime
 from pathlib import Path
@@ -22,36 +23,35 @@ from src.adaptation_lines import (
 )
 from src.grid import load_grid_def
 from src.log import setup_logging
+from src.mesh_paint import PaintGrid
+from src.sfincs_map import model_mesh
 
 # Sends the logging to the rile's log file 
 log = setup_logging(snakemake.log[0])
 basin_id = snakemake.wildcards.basin_id
 skeleton_root = Path(snakemake.params.skeleton_root)
 
-# Load land use 
-with rasterio.open(snakemake.input.landuse_on_grid) as src:
-    landuse, transform, crs = src.read(1), src.transform, src.crs
+# The lines are traced on the skeleton mesh painted at its finest cell size, as
+# rule 11 traces the weir: land use per cell = its most frequent class.
+mesh = model_mesh(skeleton_root)
+paint = PaintGrid(mesh)
+landuse_path = snakemake.input.landuse_on_grid
+with rasterio.open(landuse_path) as src:
+    crs = src.crs
+landuse = paint.paint(paint.sample_raster(landuse_path, "mode"), 0)
+transform = paint.transform
+# The tracer counts the smallest kept component in paint pixels.
+min_component_px = int(round(float(snakemake.params.min_component_area_m2) / paint.dx**2))
 
-# Loads the skeleton and takes the active-cell mask. Then checks that the mask and land 
-# use have the same shape and same transform 
+# The baseline weir as the model holds it (one segment per mesh face), split
+# into paint-pixel edges for the tracer; c[:2] drops the Z value.
 sf = SfincsModel(root=str(skeleton_root), mode="r")
-sf.grid.read()
-mask = sf.grid.data["mask"].values
-if mask.shape != landuse.shape or not sf.grid.data.raster.transform.almost_equals(
-    transform, precision=1e-6
-):
-    raise ValueError(
-        f"skeleton grid {mask.shape} does not match landuse_on_grid {landuse.shape} "
-        "-- expected pixel-identical grids."
-    )
-
-# Load the baseline weir as the model holds it. 
-# c[:2] removes the Z value to give flat 2D lines
 sf.weirs.read()
 weir = gpd.GeoDataFrame(
     geometry=[LineString([c[:2] for c in g.coords]) for g in sf.weirs.data.geometry],
     crs=sf.crs,
 ).to_crs(crs)
+weir = paint.to_pixel_edges(weir)
 
 # Load rivers 
 rivers = gpd.read_file(snakemake.input.river_network).to_crs(crs)
@@ -60,13 +60,17 @@ rivers = gpd.read_file(snakemake.input.river_network).to_crs(crs)
 lines = build_adaptation_lines(
     weir,
     landuse,
-    mask > 0,
+    paint.paint(mesh.active, False),
     transform,
     rivers,
-    min_component_cells=int(snakemake.params.min_component_cells),
+    min_component_cells=min_component_px,
     unprotected_ocean_wetlands=bool(snakemake.params.unprotected_ocean_wetlands),
     closure=dict(snakemake.params.closure),
 )
+
+# Back to one segment per mesh face; a closure must run along mesh faces.
+lines = dataclasses.replace(lines, weir=paint.to_faces(lines.weir, uniform=("kind",)))
+paint.to_faces(lines.closure)
 
 # Writes the output 
 for name, gdf in measure_line_layers(lines).items():

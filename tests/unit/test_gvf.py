@@ -252,6 +252,47 @@ def test_forward_network_backwater_decays_upstream_and_dry_arm_is_flat():
     )  # its first node is the junction, on the flowing level
 
 
+def test_grid_path_chainage_is_exact_on_an_axis_and_l1_on_a_diagonal():
+    from src.gvf_target import grid_path_chainage
+
+    rivers = _reaches(
+        {
+            "axis": {"xy": [(50.0, 50.0), (10050.0, 50.0)]},
+            "diag": {"xy": [(20000.3, 50.7), (30000.3, 10050.7)]},
+        }
+    )
+    net = build_node_network(rivers, build_downstream_adjacency(rivers), 500.0)
+    ch = grid_path_chainage(net, 0.0, 0.0, 100.0)
+    assert np.allclose(ch["axis"], net.reach_chainage["axis"], atol=100.0)
+    assert ch["axis"][-1] == pytest.approx(10000.0)
+    assert ch["diag"][-1] == pytest.approx(20000.0, abs=100.0)
+    assert np.all(np.diff(ch["diag"]) > 0)
+
+
+def test_grid_path_gvf_on_a_diagonal_matches_a_straight_reach_of_the_path_length():
+    from src.gvf_target import grid_path_chainage
+
+    q, w, mouth_level = 700.0, 150.0, 0.0
+    diag = _reaches({"1": {"xy": [(0.3, 50.7), (10000.3, 10050.7)], "width": w}})
+    straight = _reaches({"1": {"xy": [(0.0, 0.0), (20000.0, 0.0)], "width": w}})
+    upstream = []
+    for rivers, grid in ((diag, True), (straight, False)):
+        net = build_node_network(rivers, build_downstream_adjacency(rivers), 500.0)
+        mouth = int(net.reach_nodes["1"][-1])
+        out = forward_network(
+            net,
+            np.full(net.n_nodes, -5.0),
+            np.full(net.n_nodes, w),
+            {"1": q},
+            N,
+            {mouth: mouth_level},
+            chainage=grid_path_chainage(net, 0.0, 0.0, 100.0) if grid else None,
+        )
+        upstream.append(out[net.reach_nodes["1"][0]])
+    assert upstream[1] - mouth_level > 0.05
+    assert upstream[0] == pytest.approx(upstream[1], abs=0.01)
+
+
 def test_main_path_slope_at_a_bifurcation_follows_the_larger_arm():
     from src.gvf_target import main_path_slope, main_reaches
 

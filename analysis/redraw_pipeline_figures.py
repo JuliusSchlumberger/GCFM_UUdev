@@ -22,6 +22,7 @@ import pandas as pd
 from _basin_inputs import calm_sea_level_m, load_config
 from _common import add_basin_id_argument, script_parser, site_path
 from src.domain import load_domain
+from src.mesh_model import regular_grid_data
 from src.plots import (
     plot_crest_profiles,
     plot_initial_water_level,
@@ -55,7 +56,7 @@ def skeleton_jobs(root: Path, basin_id: str, figures: Path) -> dict[str, Callabl
         )
         domain_dir = root / "preprocessing_inputs" / "domain"
         plot_skeleton_maps(
-            sf.grid.data,
+            regular_grid_data(skeleton),
             sf.observation_points.gdf,
             load_domain(
                 domain_dir / "domain_bbox.json", domain_dir / f"{basin_id}_domain.gpkg"
@@ -68,13 +69,6 @@ def skeleton_jobs(root: Path, basin_id: str, figures: Path) -> dict[str, Callabl
         )
 
     def zsini() -> None:
-        from hydromt_sfincs import SfincsModel
-
-        sf = SfincsModel(
-            root=str(skeleton),
-            data_libs=[str(skeleton / "data_catalog_local.yml")],
-            mode="r",
-        )
         domain_dir = root / "preprocessing_inputs" / "domain"
         plot_initial_water_level(
             skeleton / "zsini.tif",
@@ -85,7 +79,7 @@ def skeleton_jobs(root: Path, basin_id: str, figures: Path) -> dict[str, Callabl
             figures / "14_build_zsini.png",
             calm_sea_level_m(basin_id),
             basin_id=basin_id,
-            active_mask=sf.grid.data["mask"].values > 0,
+            active_mask=regular_grid_data(skeleton)["mask"].values > 0,
         )
 
     return {"11-13 skeleton maps": skeleton_maps, "14 zsini": zsini}

@@ -115,7 +115,8 @@ def round0(basin_id: str, cfg: dict, water_surface=None, **bed_overrides):
         raw_input_path(cat, "river_network").format(region=r)
         for r in catalogue_entry(cat, "river_network")["regions"]
     ]
-    crs = load_grid_def(p["sfincs_grid"])["crs"]
+    grid_def = load_grid_def(p["sfincs_grid"])
+    crs = grid_def["crs"]
     wgs84_bounds, _, _ = load_domain(p["domain_bbox"], p["domain_gpkg"])
     rivers = gpd.read_file(p["rivers_clean"])
     bed, q_design, _seeds, q_mean = estimate_river_bed_from_files(
@@ -131,6 +132,7 @@ def round0(basin_id: str, cfg: dict, water_surface=None, **bed_overrides):
         surface_cfg=rp["water_surface"],
         cfg=bed_cfg,
         share_override=rp["split_override"],
+        grid_def=grid_def,
     )
     return bed, rivers, q_design, q_mean
 

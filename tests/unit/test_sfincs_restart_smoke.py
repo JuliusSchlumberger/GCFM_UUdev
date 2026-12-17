@@ -4,9 +4,11 @@ import struct
 
 import numpy as np
 import pytest
+from src.grid import Mesh
 from src.sfincs_restart import patch_restart_zs, read_ind
 
 SHAPE = (4, 5)
+GRID_DEF = {"x0": 0.0, "y0": 0.0, "dx": 10.0, "nmax": 4, "mmax": 5, "epsg": 32631}
 
 
 def _record(payload: bytes) -> bytes:
@@ -29,22 +31,23 @@ def _fixture(tmp_path):
     ]
     rst_path = tmp_path / "sfincs.rst"
     rst_path.write_bytes(b"".join(_record(r) for r in records))
-    return ind_path, rst_path, flat, zs, records
+    mesh = Mesh.from_grid_def(GRID_DEF, active.astype(np.int8))
+    return ind_path, rst_path, flat, zs, records, mesh
 
 
 def test_read_ind_returns_zero_based_flat_indices(tmp_path):
-    ind_path, _, flat, _, _ = _fixture(tmp_path)
+    ind_path, _, flat, _, _, _ = _fixture(tmp_path)
     ind0 = read_ind(ind_path)
     np.testing.assert_array_equal(ind0, flat - 1)
     assert ind0.min() >= 0
 
 
 def test_patch_shifts_only_selected_zs_and_copies_other_records(tmp_path):
-    ind_path, rst_path, flat, zs, records = _fixture(tmp_path)
+    _, rst_path, flat, zs, records, mesh = _fixture(tmp_path)
     select = np.zeros(SHAPE, dtype=bool)
     select[2:, 3:] = True
     dst = tmp_path / "out" / "patched.rst"
-    n = patch_restart_zs(rst_path, dst, ind_path, SHAPE, select, dz=-0.5)
+    n = patch_restart_zs(rst_path, dst, mesh, select, dz=-0.5)
     assert n == 4
 
     data = dst.read_bytes()
@@ -65,21 +68,17 @@ def test_patch_shifts_only_selected_zs_and_copies_other_records(tmp_path):
 
 
 def test_empty_selection_round_trips_byte_identical(tmp_path):
-    ind_path, rst_path, *_ = _fixture(tmp_path)
+    *_, rst_path, _, _, _, mesh = _fixture(tmp_path)
     dst = tmp_path / "copy.rst"
-    n = patch_restart_zs(
-        rst_path, dst, ind_path, SHAPE, np.zeros(SHAPE, dtype=bool), dz=1.0
-    )
+    n = patch_restart_zs(rst_path, dst, mesh, np.zeros(SHAPE, dtype=bool), dz=1.0)
     assert n == 0
     assert dst.read_bytes() == rst_path.read_bytes()
 
 
 def test_mismatched_record_markers_are_rejected(tmp_path):
-    ind_path, rst_path, *_ = _fixture(tmp_path)
+    *_, rst_path, _, _, _, mesh = _fixture(tmp_path)
     bad = bytearray(rst_path.read_bytes())
     bad[4 + 4 : 4 + 4 + 4] = struct.pack("<i", 99)  # trailing marker of record 0
     rst_path.write_bytes(bytes(bad))
     with pytest.raises(ValueError, match="mismatched length markers"):
-        patch_restart_zs(
-            rst_path, tmp_path / "x.rst", ind_path, SHAPE, np.ones(SHAPE, bool), 0.1
-        )
+        patch_restart_zs(rst_path, tmp_path / "x.rst", mesh, np.ones(SHAPE, bool), 0.1)

@@ -23,6 +23,7 @@ datum-corrected coastal crest.
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
 import geopandas as gpd
 import numpy as np
@@ -36,6 +37,9 @@ from shapely.strtree import STRtree
 from src.grid import cell_size_m
 from src.landuse import LANDUSE_SEA_CODE, OCEAN_WETLAND_CLASSES
 from src.surge import CREST_PRECISION_M, ceil_crest
+
+if TYPE_CHECKING:
+    from src.mesh_paint import PaintGrid
 
 log = logging.getLogger(__name__)
 
@@ -351,45 +355,62 @@ def _edge_side_cells(seg, transform) -> tuple[list[tuple[int, int]], bool]:
 
 def cap_pocket_cells(
     weir_gdf: gpd.GeoDataFrame,
-    subgrid_elevation: np.ndarray,
-    transform,
+    subgrid_elevation: dict[int, np.ndarray],
+    paint: PaintGrid,
     nr_subgrid_pixels: int,
     max_wet_area_m2: float,
     overtopping_m: tuple[float, float],
     below_crest_m: float,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return the subgrid overlay that lowers the pocket cells beside the weir to their crest.
+) -> tuple[dict[int, np.ndarray], np.ndarray]:
+    """Return the subgrid overlays that lower the pocket cells beside the weir to their crest.
 
-    A pocket is a cell on either side of a weir edge of which some, but less
+    A pocket is a mesh cell on either side of a weir face of which some, but less
     than max_wet_area_m2, lies below crest + d for some d in overtopping_m.
     SFINCS sets the weir discharge from the previous step's levels without
     relaxation (sfincs_structures.f90), so once overtopped the level of such a
     cell overshoots every time step when dt * sum(dQ/dz) / wet area > 2, at
     any alpha (Ebro, TODO B42). Its subgrid pixels above crest - below_crest_m
     are lowered to that level, so the whole cell is wet once overtopped; the
-    crest is the lowest of the cell's weir edges. Pixels are only lowered, so a
+    crest is the lowest of the cell's weir faces. Pixels are only lowered, so a
     face's subgrid minimum never rises above a crest floored on it.
-    subgrid_elevation: the merged subgrid elevation in the array order of
-    transform (the model grid), nr_subgrid_pixels per cell side. Returns
-    (overlay: the lowered level on changed pixels, NaN elsewhere; pocket mask
-    on the grid).
+    subgrid_elevation: per mesh level, the merged subgrid elevation of that
+    level's pixels (cell size / nr_subgrid_pixels) over the whole base grid,
+    rows from y0 upward as the paint grid. Returns (overlay per level: the
+    lowered level on changed pixels, NaN elsewhere; pocket flag per mesh cell).
     """
     n = int(nr_subgrid_pixels)
-    nrow, ncol = subgrid_elevation.shape[0] // n, subgrid_elevation.shape[1] // n
-    pixel_area_m2 = abs(transform.a) * abs(transform.e) / n**2
-    cell_crest = np.full((nrow, ncol), np.inf)
+    mesh = paint.mesh
+    cell_crest = np.full(mesh.n_cells, np.inf)
     for seg, z in zip(weir_gdf.geometry, weir_gdf["elevation"].to_numpy(dtype=float)):
-        cells, _ = _edge_side_cells(seg, transform)
-        for r, c in cells:
-            if 0 <= r < nrow and 0 <= c < ncol:
-                cell_crest[r, c] = min(cell_crest[r, c], z)
+        sides, _ = _edge_side_cells(seg, paint.transform)
+        for r, c in sides:
+            if (
+                0 <= r < paint.shape[0]
+                and 0 <= c < paint.shape[1]
+                and paint.cell[r, c] >= 0
+            ):
+                i = paint.cell[r, c]
+                cell_crest[i] = min(cell_crest[i], z)
+    missing = set(np.unique(mesh.level[np.isfinite(cell_crest)]).tolist()) - set(
+        subgrid_elevation
+    )
+    if missing:
+        raise ValueError(
+            f"cap_pocket_cells: weir cells on mesh level(s) {sorted(missing)} without subgrid elevation"
+        )
     low, high = overtopping_m
-    overlay = np.full(subgrid_elevation.shape, np.nan, dtype=np.float32)
-    pocket = np.zeros((nrow, ncol), dtype=bool)
-    for r, c in zip(*np.nonzero(np.isfinite(cell_crest))):
-        block = subgrid_elevation[r * n : (r + 1) * n, c * n : (c + 1) * n]
+    overlay = {
+        lev: np.full(arr.shape, np.nan, dtype=np.float32)
+        for lev, arr in subgrid_elevation.items()
+    }
+    pocket = np.zeros(mesh.n_cells, dtype=bool)
+    for i in np.flatnonzero(np.isfinite(cell_crest)):
+        lev = int(mesh.level[i])
+        r, c = int(mesh.n[i] - 1), int(mesh.m[i] - 1)
+        block = subgrid_elevation[lev][r * n : (r + 1) * n, c * n : (c + 1) * n]
+        pixel_area_m2 = float(mesh.size[i]) * float(mesh.size[i]) / n**2
         valid = np.isfinite(block)
-        crest = cell_crest[r, c]
+        crest = cell_crest[i]
         if not (valid & (block <= crest + high)).any():
             continue
         # The smallest wet area in the overtopping range is where water first stands.
@@ -401,8 +422,8 @@ def cap_pocket_cells(
             continue
         cap = np.float32(crest - below_crest_m)
         lowered = valid & (block > cap)
-        overlay[r * n : (r + 1) * n, c * n : (c + 1) * n][lowered] = cap
-        pocket[r, c] = True
+        overlay[lev][r * n : (r + 1) * n, c * n : (c + 1) * n][lowered] = cap
+        pocket[i] = True
     return overlay, pocket
 
 

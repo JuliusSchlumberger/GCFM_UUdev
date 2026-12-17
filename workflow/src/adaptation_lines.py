@@ -22,7 +22,7 @@ Steps
    (n_rch_dn == 0), the closure is the narrowest straight crossing through
    the reach's upstream end (where the channel meets the sea) that reaches
    land on both sides, within max_tilt_deg of perpendicular to the river,
-   snapped onto the grid's cell edges and extended ext_cells into land so
+   snapped onto the grid's cell edges and extended ext_m into land so
    it joins the coastal weir. Where SWORD carries the river on past the
    coastline (no crossing there), the anchor walks upstream, up to
    max_walk_m, to the first crossing no wider than max_width_factor x the
@@ -420,7 +420,7 @@ CLOSURE_KEYS = (
     "direction_length_m",
     "max_tilt_deg",
     "max_half_length_m",
-    "ext_cells",
+    "ext_m",
     "max_width_factor",
     "max_walk_m",
     "refine_m",
@@ -437,7 +437,7 @@ def mouth_closures(
     direction_length_m: float,
     max_tilt_deg: float,
     max_half_length_m: float,
-    ext_cells: int,
+    ext_m: float,
     max_width_factor: float,
     max_walk_m: float,
     refine_m: float,
@@ -494,7 +494,7 @@ def mouth_closures(
         anchor = full.interpolate(d)
         _, ends, tilt, t = best
         p0, p1 = ends[1].coords[0], ends[0].coords[0]
-        edges, length = _crossing_edges(p0, p1, transform, land.shape, ext_cells * cell)
+        edges, length = _crossing_edges(p0, p1, transform, land.shape, ext_m)
         n_kept = 0
         for a, b, pos in edges:
             if not (_in_grid(a, land.shape) and _in_grid(b, land.shape)):
@@ -634,8 +634,9 @@ def build_adaptation_lines(
     `weir_gdf` holds the model's 2-point cell-edge weir segments and `rivers`
     the clean SWORD network (width, reach_id, n_rch_dn, rch_id_up), both in
     the CRS of `landuse`/`valid`, which lie on the SFINCS grid (`transform`).
-    `min_component_cells`/`unprotected_ocean_wetlands` are rule 11's weir-builder
-    settings; `closure` is config `adaptation.lines` (mouth_closures settings).
+    `min_component_cells` (in pixels of `transform`) and `unprotected_ocean_wetlands`
+    are rule 11's weir-builder settings; `closure` is config `adaptation.lines`
+    (mouth_closures settings).
     """
     require_keys(closure, CLOSURE_KEYS, "adaptation.lines")
     crs = weir_gdf.crs

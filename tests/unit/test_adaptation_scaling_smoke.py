@@ -28,11 +28,19 @@ def _weir_text(segments):
 def baseline(tmp_path):
     root = tmp_path / "baseline"
     root.mkdir()
-    (root / "sfincs.inp").write_text("epsg = 32631\ndx = 100\n")
+    (root / "sfincs.inp").write_text(
+        "epsg = 32631\nx0 = 0\ny0 = -300\ndx = 100\ndy = 100\nnmax = 6\nmmax = 15\n"
+        "mskfile = sfincs.msk\nindexfile = sfincs.ind\n"
+        "disfile = sfincs.dis\nsrcfile = sfincs.src\n"
+    )
+    np.r_[90, np.arange(1, 91)].astype("<i4").tofile(root / "sfincs.ind")
+    np.ones(90, dtype="u1").tofile(root / "sfincs.msk")
     np.savetxt(
         root / "sfincs.bzs", [[0, 1.0, 0.5], [3600, 2.0, BZS_MAX], [7200, 0.1, 0.2]]
     )
-    np.savetxt(root / "sfincs.dis", [[0, 100.0], [3600, DIS_MAX]])
+    # One crossing spread over two source cells: its discharge is their sum.
+    (root / "sfincs.src").write_text('1 1 "src0_0"\n2 1 "src0_1"\n')
+    np.savetxt(root / "sfincs.dis", [[0, 50.0, 50.0], [3600, DIS_MAX / 2, DIS_MAX / 2]])
 
     weir = tmp_path / "skeleton.weir"
     weir.write_text(
@@ -57,7 +65,7 @@ def baseline(tmp_path):
     zsmax = np.stack([np.full(xx.shape, 50.0), np.full(xx.shape, 1.0)])
     zsmax[1, 2, 3] = 1.7  # cell on the polyline, after the start-up step
     zsmax[1, 0, 0] = 8.0  # cell far from the polyline
-    map_nc = tmp_path / "sfincs_map.nc"
+    map_nc = root / "sfincs_map.nc"
     xr.Dataset(
         {"zsmax": (("timemax", "n", "m"), zsmax)},
         coords={"x": (("n", "m"), xx), "y": (("n", "m"), yy)},

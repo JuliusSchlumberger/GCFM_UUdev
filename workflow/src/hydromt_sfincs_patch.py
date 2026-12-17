@@ -22,13 +22,6 @@ SUBGRID_ZLIB_LEVEL = 4
 # clip-and-load decompresses the whole file (3279946: ~10 s of a block's merge,
 # ~1.5 s chunked, identical values).
 RASTER_CHUNK_PX = 2048
-# Files of a subgrid table that a model with the same active mask can copy.
-SUBGRID_TABLE_FILES = (
-    "sfincs_subgrid.nc",
-    "subgrid/dep_subgrid.tif",
-    "subgrid/manning_subgrid.tif",
-)
-MASK_FILES = ("sfincs.ind", "sfincs.msk")
 
 
 def raster_catalog_entry(path: str | Path) -> dict:
@@ -41,24 +34,6 @@ def raster_catalog_entry(path: str | Path) -> dict:
             "options": {"chunks": {"x": RASTER_CHUNK_PX, "y": RASTER_CHUNK_PX}},
         },
     }
-
-
-def copy_subgrid_table(src_root: Path, dst_root: Path) -> bool:
-    """Copy ``src_root``'s subgrid table into ``dst_root`` if both have the same mask.
-
-    The table holds values for active cells only, so it is valid for another
-    model exactly when its sfincs.ind and sfincs.msk are byte-identical. Call
-    after ``dst_root``'s mask is written. Returns whether the table was copied.
-    """
-    for name in MASK_FILES:
-        if (src_root / name).read_bytes() != (dst_root / name).read_bytes():
-            log.info("%s differs from %s: subgrid table not reusable", name, src_root)
-            return False
-    for name in SUBGRID_TABLE_FILES:
-        (dst_root / name).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src_root / name, dst_root / name)
-    log.info("Subgrid table copied from %s (same active mask)", src_root)
-    return True
 
 
 class _ZlibDataset(xr.Dataset):
@@ -183,11 +158,11 @@ def patch_nearest_extrapolation() -> bool:
 
 
 class ReusableSubgrid:
-    """Build ``sf``'s subgrid table, reusing the last build when no input changed.
+    """Build a subgrid table with ``builder``, reusing the last build when no input changed.
 
     ``create`` compares its keyword arguments (by ``repr``), the grid mask and
     the size and mtime of ``input_paths`` with the previous call. When all match
-    and ``sf.subgrid`` still holds that table, the build is skipped: the table
+    and ``builder.table`` is still that table, the build is skipped: the table
     stays in memory for the next ``sf.write`` and the ``subgrid/`` geotiffs are
     copied to the current model root, where ``create`` would rewrite them
     identically.
@@ -195,8 +170,9 @@ class ReusableSubgrid:
 
     _TIFS = {"write_dep_tif": "dep_subgrid.tif", "write_man_tif": "manning_subgrid.tif"}
 
-    def __init__(self, sf):
+    def __init__(self, sf, builder):
         self._sf = sf
+        self._builder = builder
         self._key = None
         self._table = None
         self._tif_dir: Path | None = None
@@ -223,7 +199,7 @@ class ReusableSubgrid:
         """
         key = self._input_key(input_paths, create_kwargs)
         tif_dir = Path(self._sf.root.path) / "subgrid"
-        if key == self._key and self._sf.subgrid.data is self._table:
+        if key == self._key and self._builder.table is self._table:
             for flag, name in self._TIFS.items():
                 if create_kwargs.get(flag) and tif_dir != self._tif_dir:
                     tif_dir.mkdir(parents=True, exist_ok=True)
@@ -233,6 +209,6 @@ class ReusableSubgrid:
                 self._tif_dir,
             )
             return False
-        self._sf.subgrid.create(**create_kwargs)
-        self._key, self._table, self._tif_dir = key, self._sf.subgrid.data, tif_dir
+        self._builder.create_subgrid(**create_kwargs)
+        self._key, self._table, self._tif_dir = key, self._builder.table, tif_dir
         return True

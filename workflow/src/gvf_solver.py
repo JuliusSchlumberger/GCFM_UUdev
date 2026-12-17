@@ -172,19 +172,23 @@ def forward_network(
     end_levels: dict[int, float],
     froude_cap: float = 0.95,
     max_step_m: float = 50.0,
+    chainage: dict[str, np.ndarray] | None = None,
 ) -> np.ndarray:
     """Return the steady water level per node of ``net`` (src.gvf_target.GvfNetwork).
 
     Bed and width are per node; the width of a segment is the mean of its two
     nodes. ``end_levels`` gives the level at every downstream network end.
     Reaches without discharge take the level at their downstream end.
+    ``chainage`` replaces ``net.reach_chainage`` as the friction distance, e.g.
+    the model grid's cell path (src.gvf_target.grid_path_chainage).
     """
+    chainage = net.reach_chainage if chainage is None else chainage
     level = np.full(net.n_nodes, np.nan)
     start: dict[str, float] = {}
     per_reach: dict[str, np.ndarray] = {}
     for r in reversed(net.reach_ids):
         ids = np.asarray(net.reach_nodes[r])
-        ch = net.reach_chainage[r]
+        ch = chainage[r]
         q = float(reach_q.get(r, 0.0))
         dns = [d for d in net.downstream[r] if d in start]
         flowing = [d for d in dns if reach_q.get(d, 0.0) > 0] or dns

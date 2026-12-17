@@ -23,7 +23,7 @@ rule build_adaptation_lines:
     params:
         skeleton_root = lambda wildcards: results_path(f"{wildcards.basin_id}/sfincs_skeleton"),
         # Same settings as rule 11's weir builder, so the labels match its weir.
-        min_component_cells        = config["river_processing"]["river_depth_modelling"]["min_component_cells"],
+        min_component_area_m2      = config["river_processing"]["river_depth_modelling"]["min_component_area_m2"],
         unprotected_ocean_wetlands = config["river_processing"]["river_depth_modelling"]["unprotected_ocean_wetlands"],
         closure                    = config["adaptation"]["lines"],
     threads: rule_threads("build_adaptation_lines")

@@ -51,6 +51,9 @@ from src.river_forcing import (
     ramp_from_mean,
 )
 from src.river_network import outflow_crossing_mask
+from src.mesh_model import set_regular_grid
+from src.sfincs_map import model_mesh
+from src.sfincs_restart import read_restart_zs
 from src.sfincs_run import (
     FORCING_FILE_KEYS,
     event_timeline,
@@ -139,6 +142,8 @@ log.info(f"Forcing mode: {forcing_mode!r}")
 sf = SfincsModel(root=str(skeleton_root), mode="r")
 sf.read()
 sf.root.set(sfincs_root, mode="w+")
+set_regular_grid(sf, model_mesh(skeleton_root))  # regular raster template of the one-level mesh
+skeleton_mask = sf.grid.mask
 log.info(f"Skeleton loaded from {skeleton_root}, writes redirected to {sfincs_root}")
 
 skeleton_cfg = parse_sfincs_inp(skeleton_root / "sfincs.inp")
@@ -410,10 +415,16 @@ else:
 
     rivers_utm = gpd.read_file(snakemake.input.river_network).to_crs(sf.crs)
     centerline_cells = build_centerline_cells_regular(
-        rivers_utm, sf.grid.data["dep"].shape, sf.grid.data["dep"].raster.transform
+        rivers_utm, skeleton_mask.shape, skeleton_mask.raster.transform
     )
     crossings_filt = place_discharge_points(
-        sf, crossings_gdf, dis_df, centerline_cells, inside_reach_ids, resolution_m
+        sf,
+        crossings_gdf,
+        dis_df,
+        centerline_cells,
+        inside_reach_ids,
+        resolution_m,
+        rivers_utm,
     )
     log.info(
         f"Discharge forcing: {len(crossings_filt)}/{n_active} source point(s), "
@@ -427,6 +438,7 @@ inp_settings: dict[str, object] = {}
 # discharge, calm sea + that SLR), used by every forcing mode including
 # river_only; a sibling tree of sfincs_root, referenced by a relative path.
 if include_rstart:
+    read_restart_zs(spin_up_root / rst_fname, model_mesh(skeleton_root))  # same mesh, or raises
     tstart_event = tref + timedelta(hours=spinup_hr)
     rst_rel = os.path.relpath(spin_up_root / rst_fname, start=sfincs_root)
     inp_settings["rstfile"] = rst_rel
