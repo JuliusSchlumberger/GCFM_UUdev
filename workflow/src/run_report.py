@@ -57,6 +57,10 @@ def bifurcation_rows(split_csv: Path) -> list[dict]:
                 arms["arm_reach"], arms["share_sfincs"], arms["share_routed"]
             )
         )
+        if "mass_error" in arms:
+            note += f"; arms' SFINCS sum vs parent {arms['mass_error'].iloc[0]:+.1%}"
+            if not arms["reliable"].astype(bool).all():
+                note += " (shares unreliable)"
         rows.append(
             _row(
                 "calibration",

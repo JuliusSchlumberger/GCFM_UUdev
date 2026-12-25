@@ -33,7 +33,6 @@ matplotlib.use("Agg")
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import numpy as np
-import pandas as pd
 from _common import (  # noqa: E402
     REPO_ROOT,
     add_basin_id_argument,
@@ -45,6 +44,7 @@ from _common import (  # noqa: E402
 from scipy.integrate import cumulative_trapezoid
 
 sys.path.insert(0, str(REPO_ROOT / "workflow"))
+from src.river_exit import read_sea_bnd, read_sea_bzs
 from src.sfincs_run import parse_sfincs_inp
 
 
@@ -103,12 +103,8 @@ def main() -> None:
     inp_cfg = parse_sfincs_inp(inp_path)
     tref = datetime.strptime(inp_cfg["tref"], "%Y%m%d %H%M%S")
 
-    stations_xy = pd.read_csv(
-        bnd_path, sep=r"\s+", header=None
-    ).to_numpy()  # (n_station, 2)
-    bzs = pd.read_csv(
-        bzs_path, sep=r"\s+", header=None
-    ).to_numpy()  # (n_time, 1 + n_station)
+    stations_xy = read_sea_bnd(sfincs_dir)  # (n_station, 2)
+    bzs = read_sea_bzs(sfincs_dir)  # (n_time, 1 + n_station)
     time_s = bzs[:, 0]
     levels = bzs[:, 1:]  # (n_time, n_station)
     n_station = stations_xy.shape[0]

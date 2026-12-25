@@ -64,6 +64,7 @@ from src.io import catalogue_entry, load_catalogue
 from src.landuse import LANDUSE_SEA_CODE
 from src.mesh_model import mesh_grid_data
 from src.mesh_paint import PaintGrid
+from src.river_exit import read_sea_bnd, read_sea_bzs
 from src.sfincs_map import max_over_time, model_mesh, read_map, same_mesh
 from src.surge import calm_sea_levels
 
@@ -163,15 +164,6 @@ def signed_distance_m(points: gpd.GeoSeries, polygon) -> np.ndarray:
     return np.array(
         [(-1.0 if polygon.contains(p) else 1.0) * p.distance(outline) for p in points]
     )
-
-
-def read_bnd(path: Path) -> np.ndarray:
-    return np.loadtxt(path, ndmin=2)[:, :2]
-
-
-def read_bzs(path: Path) -> tuple[np.ndarray, np.ndarray]:
-    a = np.loadtxt(path, ndmin=2)
-    return a[:, 0], a[:, 1:]
 
 
 def sample_gebco(
@@ -304,8 +296,9 @@ def check_basin(
     excess = None
     profile = pd.DataFrame()
     if has_run:
-        bnd_xy = read_bnd(paths.run_dir / "sfincs.bnd")
-        bzs_t, bzs = read_bzs(paths.run_dir / "sfincs.bzs")
+        bnd_xy = read_sea_bnd(paths.run_dir)
+        sea_bzs = read_sea_bzs(paths.run_dir)
+        bzs_t, bzs = sea_bzs[:, 0], sea_bzs[:, 1:]
         d, j = cKDTree(st_xy).query(bnd_xy)
         if (d > BND_MATCH_TOL_M).any():
             raise ValueError(

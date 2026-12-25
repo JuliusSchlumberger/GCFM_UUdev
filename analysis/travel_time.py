@@ -38,6 +38,7 @@ from _common import REPO_ROOT, script_parser, site_path
 from _upstream_profile import routed_discharge
 from lag_plateau import plateau_basin
 from src.figure_style import panel_letters, save_figure, write_caption
+from src.river_exit import max_sea_level_m
 
 sys.path.insert(0, str(REPO_ROOT / "workflow"))
 
@@ -89,7 +90,7 @@ def walled_times(basin_id: str) -> dict[str, float]:
     )
     # Round 1 holds every sea station at its storm tide; the walled profile
     # takes the highest, as the slowest (deepest) case.
-    sea_level_m = float(np.loadtxt(p["round1"] / "sfincs.bzs", ndmin=2)[:, 1:].max())
+    sea_level_m = max_sea_level_m(p["round1"])
     points = gpd.read_file(
         p["diagnostics"] / f"{basin_id}_calibration_discharge_points.gpkg"
     )

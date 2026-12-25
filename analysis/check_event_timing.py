@@ -37,6 +37,7 @@ from scipy import ndimage
 if str(REPO_ROOT / "workflow") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "workflow"))
 from src.event_timing import gravity_wave_travel  # noqa: E402
+from src.river_exit import read_sea_bzs  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -151,7 +152,7 @@ def check_basin(
     offset_hr = (tstart - tref).total_seconds() / 3600.0
     run_hr = (tstop - tstart).total_seconds() / 3600.0
 
-    bzs = np.loadtxt(run / "sfincs.bzs", ndmin=2)
+    bzs = read_sea_bzs(run)
     dis = np.loadtxt(run / "sfincs.dis", ndmin=2)
     t_surge_hr = bzs[np.argmax(bzs[:, 1:].max(axis=1)), 0] / 3600.0 - offset_hr
     q_total = dis[:, 1:].sum(axis=1)

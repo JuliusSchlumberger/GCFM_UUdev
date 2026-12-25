@@ -47,6 +47,7 @@ from src.figure_style import (
     style_context,
     write_caption,
 )
+from src.river_exit import read_sea_bzs
 from src.sfincs_run import observation_levels
 
 log = logging.getLogger(__name__)
@@ -86,7 +87,8 @@ def lag_basin(results_dir, basin_id: str, coast: str, river: str) -> list[dict]:
     coast_dir = root / "runs" / coast / "sfincs"
     river_dir = root / "runs" / river / "sfincs"
 
-    t_bzs, bzs = _table(coast_dir, "sfincs.bzs")
+    sea_bzs = read_sea_bzs(coast_dir)
+    t_bzs, bzs = sea_bzs[:, 0] / 3600.0, sea_bzs[:, 1:]
     t_surge_boundary = peak_hr(t_bzs, bzs.mean(axis=1))
     t_dis, dis = _table(river_dir, "sfincs.dis")
     t_river_inflow = peak_hr(t_dis, dis.sum(axis=1))

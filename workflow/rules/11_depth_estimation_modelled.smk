@@ -30,8 +30,8 @@ rule modelled_depth_estimation:
         # applied at build time) for the water-level boundary.
         surge_forcing            = results_path("{basin_id}/preprocessing_inputs/forcing/surge_forcing.nc"),
         # Where a non-seed, non-mouth, non-bifurcation reach crosses the delta
-        # outline (flow leaves without reaching a coastal mouth): free outflow
-        # boundary, as in rule 12a. Always present, possibly empty.
+        # outline (flow leaves without reaching a coastal mouth): water-level
+        # boundary at a river exit rating level. Always present, possibly empty.
         delta_outflow_points     = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_delta_outflow_points.gpkg"),
         # Rule 10's node table: surface, slope and node class on the shared network.
         water_surface            = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_river_water_surface.gpkg"),
@@ -39,6 +39,9 @@ rule modelled_depth_estimation:
         sword_regions            = raw_region_inputs("river_network"),
     output:
         depth_estimated_river_network = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_river_network_depth_estimated.gpkg"),
+        # Rating curve of each delta outflow point's water-level boundary (src.river_exit),
+        # from the GVF; every SFINCS run's forcing adds its exit levels from it. Possibly empty.
+        river_exit_rating = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_river_exit_rating.csv"),
         # The burned channel from round 0's per-cell excavation (as simulated
         # in rounds 1 and 2); rule 12a imports it rather than re-deriving it.
         # - river_burned_subgrid: on the subgrid pixel grid (main grid / nr_subgrid_pixels).

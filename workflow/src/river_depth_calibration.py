@@ -116,21 +116,37 @@ def gather_calibration_round_profile(
     return path_reach_ids, profiles
 
 
+# Arm sections whose summed discharge differs from the parent's by more than this share are
+# flagged: a section then measures more or less than its own reach.
+SPLIT_MASS_TOL = 0.05
+# Positions tried along a section's reach, as fractions of its length, midpoint first.
+_SECTION_FRACTIONS = (0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8)
+
+
 def bifurcation_cross_sections(
     rivers: gpd.GeoDataFrame,
     seeds: list[str],
-    offset_m: float = 500.0,
-    margin_m: float = 150.0,
+    margin_m: float,
+    min_length_widths: float = 3.0,
 ) -> gpd.GeoDataFrame:
-    """Return a SFINCS cross-section line across each arm of every bifurcation on the seeds' paths.
+    """Return SFINCS cross-sections on the parent and arms of each seed-path bifurcation.
 
-    Paths are the widest-arm paths from each seed (trace_widest_path). Each
-    line is perpendicular to the arm at offset_m along it from the junction
-    (at most a third of the arm) and spans its SWORD width plus margin_m on
-    each side. rivers must be in a projected CRS. Columns: name
-    (bif_<parent>_<arm>), parent_reach, arm_reach, width_m, geometry.
+    Paths are the widest-arm paths from each seed (trace_widest_path). A line sits
+    at its reach's midpoint, perpendicular, spanning the reach's SWORD width plus
+    margin_m on each side (two finest mesh cells keep it inside the channel water).
+    A reach shorter than min_length_widths parent widths hands its section to the
+    next reach of a single path (downstream for an arm, upstream for the parent),
+    which carries the same discharge. A line touching any other reach slides along
+    its reach (0.4-0.6, then 0.3-0.7, 0.2-0.8 of its length); ValueError when no
+    position is clear. rivers must be in a projected CRS. Columns: name
+    (bif_<parent>_<arm>, bif_<parent>_in), role (arm or parent), parent_reach,
+    arm_reach (the parent for its own line), section_reach, width_m, geometry.
     """
     adjacency = build_downstream_adjacency(rivers)
+    upstream: dict[str, list[str]] = {}
+    for r, dns in adjacency.items():
+        for dn in dns:
+            upstream.setdefault(dn, []).append(r)
     oriented, _ = orient_downstream(rivers, adjacency)
     line_of = dict(zip(oriented["reach_id"].map(normalize_reach_id), oriented.geometry))
     width_of = dict(
@@ -139,39 +155,82 @@ def bifurcation_cross_sections(
             pd.to_numeric(rivers["width"], errors="coerce"),
         )
     )
+
+    def single(nxt: dict, r: str) -> str | None:
+        follow = nxt.get(r, [])
+        if len(follow) != 1:
+            return None
+        back = upstream if nxt is adjacency else adjacency
+        return follow[0] if len(back.get(follow[0], [])) == 1 else None
+
+    def section_reach(r: str, nxt: dict, min_length_m: float) -> str:
+        seen = {r}
+        while line_of.get(r) is not None and line_of[r].length < min_length_m:
+            follow = single(nxt, r)
+            if follow is None or follow in seen or line_of.get(follow) is None:
+                break
+            r = follow
+            seen.add(r)
+        return r
+
+    def section(r: str) -> LineString:
+        line = line_of[r]
+        w = float(width_of.get(r, np.nan))
+        half = (w if np.isfinite(w) else 0.0) / 2.0 + margin_m
+        others = [
+            g for k, g in line_of.items() if k != r and g is not None and not g.is_empty
+        ]
+        for frac in _SECTION_FRACTIONS:
+            s = frac * line.length
+            p = line.interpolate(max(s - 5.0, 0.0))
+            q = line.interpolate(min(s + 5.0, line.length))
+            c = line.interpolate(s)
+            dx, dy = q.x - p.x, q.y - p.y
+            norm = float(np.hypot(dx, dy)) or 1.0
+            nx, ny = -dy / norm * half, dx / norm * half
+            cand = LineString([(c.x - nx, c.y - ny), (c.x + nx, c.y + ny)])
+            if not any(cand.intersects(g) for g in others):
+                return cand
+        raise ValueError(
+            f"bifurcation_cross_sections: no position on reach {r} clear of the other reaches "
+            f"(width {w:.0f} m + {margin_m:.0f} m per side)"
+        )
+
     rows, seen = [], set()
     for seed in seeds:
         for parent in trace_widest_path(rivers, seed):
-            arms = adjacency.get(parent, [])
-            if len(arms) < 2 or parent in seen:
+            arms = [a for a in adjacency.get(parent, []) if line_of.get(a) is not None]
+            if len(arms) < 2 or parent in seen or line_of.get(parent) is None:
                 continue
             seen.add(parent)
-            for arm in arms:
-                line = line_of.get(arm)
-                if line is None or line.is_empty:
-                    continue
-                d = min(offset_m, line.length / 3.0)
-                p = line.interpolate(d)
-                q = line.interpolate(min(d + 1.0, line.length))
-                dx, dy = q.x - p.x, q.y - p.y
-                norm = float(np.hypot(dx, dy)) or 1.0
-                w = float(width_of.get(arm, np.nan))
-                half = (w if np.isfinite(w) else 0.0) / 2.0 + margin_m
-                nx, ny = -dy / norm * half, dx / norm * half
+            pw = float(width_of.get(parent, np.nan))
+            min_length_m = min_length_widths * (pw if np.isfinite(pw) else 0.0)
+            for role, reach, nxt in [("parent", parent, upstream)] + [
+                ("arm", a, adjacency) for a in arms
+            ]:
+                at = section_reach(reach, nxt, min_length_m)
                 rows.append(
                     {
-                        "name": f"bif_{parent}_{arm}",
+                        "name": f"bif_{parent}_{'in' if role == 'parent' else reach}",
+                        "role": role,
                         "parent_reach": parent,
-                        "arm_reach": arm,
-                        "width_m": w,
-                        "geometry": LineString(
-                            [(p.x - nx, p.y - ny), (p.x + nx, p.y + ny)]
-                        ),
+                        "arm_reach": reach,
+                        "section_reach": at,
+                        "width_m": float(width_of.get(at, np.nan)),
+                        "geometry": section(at),
                     }
                 )
     return gpd.GeoDataFrame(
         rows,
-        columns=["name", "parent_reach", "arm_reach", "width_m", "geometry"],
+        columns=[
+            "name",
+            "role",
+            "parent_reach",
+            "arm_reach",
+            "section_reach",
+            "width_m",
+            "geometry",
+        ],
         crs=rivers.crs,
     )
 
@@ -185,12 +244,16 @@ def bifurcation_split_table(
 
     cross_sections: bifurcation_cross_sections's table. q_sfincs_by_name:
     discharge through each section (absolute, m3/s). q_routed_by_reach: the
-    discharge accumulate_discharge gave each arm. Adds q_sfincs_m3s,
-    q_routed_m3s, share_sfincs, share_routed and abs_error (per arm, the same
-    for both arms of a two-way split).
+    discharge accumulate_discharge gave each arm. One row per arm with
+    q_sfincs_m3s, q_routed_m3s, share_sfincs, share_routed, abs_error (the same
+    for both arms of a two-way split), q_parent_sfincs_m3s, mass_error (arms'
+    summed SFINCS discharge over the parent's, minus 1) and reliable
+    (|mass_error| <= SPLIT_MASS_TOL).
     """
     t = pd.DataFrame(cross_sections.drop(columns="geometry", errors="ignore")).copy()
     t["q_sfincs_m3s"] = t["name"].map(q_sfincs_by_name).astype(float)
+    q_parent = t[t["role"] == "parent"].set_index("parent_reach")["q_sfincs_m3s"]
+    t = t[t["role"] == "arm"].copy()
     t["q_routed_m3s"] = (
         t["arm_reach"].map(normalize_reach_id).map(q_routed_by_reach).astype(float)
     )
@@ -198,7 +261,12 @@ def bifurcation_split_table(
     t["share_sfincs"] = t["q_sfincs_m3s"] / by_parent["q_sfincs_m3s"].transform("sum")
     t["share_routed"] = t["q_routed_m3s"] / by_parent["q_routed_m3s"].transform("sum")
     t["abs_error"] = (t["share_sfincs"] - t["share_routed"]).abs()
-    return t
+    t["q_parent_sfincs_m3s"] = t["parent_reach"].map(q_parent).astype(float)
+    t["mass_error"] = (
+        by_parent["q_sfincs_m3s"].transform("sum") / t["q_parent_sfincs_m3s"] - 1.0
+    )
+    t["reliable"] = t["mass_error"].abs() <= SPLIT_MASS_TOL
+    return t.reset_index(drop=True)
 
 
 def mouth_sections(

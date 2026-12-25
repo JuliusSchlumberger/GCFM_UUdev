@@ -26,6 +26,7 @@ from shapely.geometry import LineString
 from src.geometry import snap_points_into_region
 from src.raster import restrict_water_level_boundary_to_sea
 from src.river_burn import channel_cells_on_mesh, snap_points_to_centerline_cells
+from src.river_exit import sea_bnd_indices
 from src.river_network import _as_linestring, normalize_reach_id
 
 if TYPE_CHECKING:
@@ -95,7 +96,7 @@ def parse_sfincs_inp(path: str | Path) -> dict[str, str]:
 def read_boundary_forcing(sfincs_root: str | Path) -> dict:
     """Return the water-level and discharge boundary timeseries a SFINCS run reads.
 
-    Keys: wl_times, wl_m (point, time), q_times, q_m3s (crossing, time;
+    Keys: wl_times, wl_m (open-sea point, time; river exits left out), q_times, q_m3s (crossing, time;
     read_discharge_by_crossing), tstart, tstop. Times are datetimes counted
     from tref; a run without a bzsfile or disfile gets empty arrays for it. The files may run past tstop (the
     spin-up writes its whole series once and runs it in chunks).
@@ -111,6 +112,7 @@ def read_boundary_forcing(sfincs_root: str | Path) -> dict:
         return tref + pd.to_timedelta(table[:, 0], unit="s"), table[:, 1:].T
 
     wl_times, wl_m = _series("bzsfile")
+    wl_m = wl_m[sea_bnd_indices(root, wl_m.shape[0])]
     if cfg.get("disfile"):
         q_s, q_m3s = read_discharge_by_crossing(root)
         q_times = tref + pd.to_timedelta(q_s, unit="s")
@@ -617,7 +619,8 @@ def set_sea_and_outflow_boundaries(
     Water-level cells (mask=2) are kept only where landuse_on_grid == 200;
     raises ValueError when none remain. With n_outflow_points > 0, cells within
     outflow_buffer_m (m) of the data-catalogue source
-    "local_delta_outflow_points" become outflow cells (mask=3).
+    "local_delta_outflow_points" become water-level boundary cells (mask=2) too,
+    held at a river exit's rating level (src.river_exit.add_exit_levels).
     """
     # reset_bounds=False: create_active just built a fresh 0/1 mask, and hydromt's
     # create_boundary with reset_bounds=True and no polygon/elevation filter only
@@ -642,14 +645,14 @@ def set_sea_and_outflow_boundaries(
     # point capture at least one cell.
     if n_outflow_points:
         sf.mask.create_boundary(
-            btype="outflow",
+            btype="waterlevel",
             include_polygon="local_delta_outflow_points",
             include_polygon_buffer=outflow_buffer_m,
             reset_bounds=False,
         )
         logger.info(
             f"Outflow boundary set: {n_outflow_points} delta-outline "
-            f"crossing(s), {outflow_buffer_m:.0f} m buffer -> mask=3"
+            f"crossing(s), {outflow_buffer_m:.0f} m buffer -> mask=2 (river exit level)"
         )
 
 

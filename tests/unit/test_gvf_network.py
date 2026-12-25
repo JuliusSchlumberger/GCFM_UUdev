@@ -137,6 +137,22 @@ def test_channel_level_reaches_nodes_only_through_water():
     assert np.isnan(out[~water]).all()
 
 
+def test_sea_end_level_is_the_inverse_distance_mean_of_the_nearest_points():
+    px, py, pl = [0.0, 300.0, 1e5], [0.0, 0.0, 0.0], [3.6, 4.7, 9.0]
+    levels = g.idw_levels([0.0, 100.0, 300.0], [0.0, 0.0, 0.0], px, py, pl, 2)
+    assert levels[0] == pytest.approx(3.6, abs=0.01) and levels[2] == pytest.approx(
+        4.7, abs=0.01
+    )
+    # 1/100 and 1/200 weights: twice as close, twice the weight
+    assert levels[1] == pytest.approx((3.6 / 100 + 4.7 / 200) / (1 / 100 + 1 / 200))
+    assert ((levels >= 3.6) & (levels <= 4.7)).all(), "only the 2 nearest points count"
+    np.testing.assert_array_equal(
+        g.idw_levels([0.0, 280.0], [0.0, 0.0], px, py, pl, 1), [3.6, 4.7]
+    )
+    with pytest.raises(ValueError, match="no points"):
+        g.idw_levels([0.0], [0.0], [], [], [], 2)
+
+
 def test_coastal_level_lies_between_station_levels():
     mask = np.ones((4, 4), bool)
     out = g.coastal_level_field(
@@ -144,3 +160,52 @@ def test_coastal_level_lies_between_station_levels():
     )
     assert abs(out[0, 0] - 0.4) < 0.02 and abs(out[3, 3] - 0.8) < 0.02
     assert ((out >= 0.4) & (out <= 0.8)).all(), "only the 2 nearest stations count"
+
+
+def _strip_mesh(n_cells_long):
+    # Two rows of 50 m cells along x, faces along and across, uniform conveyance.
+    xs = 25.0 + 50.0 * np.arange(n_cells_long)
+    cx, cy = (
+        np.r_[xs, xs],
+        np.r_[np.full(n_cells_long, -25.0), np.full(n_cells_long, 25.0)],
+    )
+    i = np.arange(n_cells_long)
+    a = np.r_[i[:-1], i[:-1] + n_cells_long, i]
+    b = np.r_[i[1:], i[1:] + n_cells_long, i + n_cells_long]
+    mesh = object.__new__(g.MeshConveyance)
+    mesh.cx, mesh.cy, mesh.a, mesh.b = cx, cy, a, b
+    mesh.size = np.full(len(cx), 50.0)
+    mesh.length = np.full(len(a), 50.0)
+    mesh.water = None
+    mesh.k_face = lambda f, z: np.full(len(f), 400.0)
+    return mesh
+
+
+def _straight_reach(x_end_m):
+    from shapely.geometry import LineString
+
+    x = np.arange(0.0, x_end_m + 1.0, 100.0)
+    net = SimpleNamespace(
+        reach_ids=["r"],
+        reach_nodes={"r": np.arange(len(x))},
+        reach_line={"r": LineString([(x[0], 0.0), (x[-1], 0.0)])},
+        node_x=x,
+        node_y=np.zeros(len(x)),
+        downstream={"r": []},
+    )
+    n = len(x)
+    level, bed, width = np.full(n, 3.0), np.zeros(n), np.full(n, 100.0)
+    args = (level, bed, width, 0.03, {"r": x}, width, set())
+    return net, args
+
+
+def test_reach_past_the_mesh_edge_conveys_like_its_modelled_part():
+    mesh = _strip_mesh(20)  # cells up to x = 1000 m
+    net_cut, args_cut = _straight_reach(1000.0)
+    net_long, args_long = _straight_reach(1500.0)
+    f_cut, _, info_cut = mesh.reach_f(net_cut, "r", *args_cut)
+    f_long, f_seg, info_long = mesh.reach_f(net_long, "r", *args_long)
+    assert info_long["nodes_outside_mesh"] == 5 and "nodes_outside_mesh" not in info_cut
+    assert info_long["use"] == info_cut["use"] and info_cut["use"].startswith("network")
+    assert f_long == pytest.approx(f_cut)
+    assert f_seg is None or len(f_seg) == len(net_long.node_x) - 1

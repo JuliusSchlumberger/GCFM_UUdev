@@ -38,7 +38,9 @@ so a crest is never below its zsmax. A never-wetted water side falls back to
 coastal_protection_crest_m, so no edge is dropped.
 
 GVF -- a steady 1D GVF (src.gvf_network) on round 0's bed at the calibration
-discharge, the sea ends at round 1's storm tide, with each reach's friction
+discharge, each sea end at the held level of round 1's closest water-level
+forcing point (the level SFINCS is forced with there, set whether or not round 1
+runs), with each reach's friction
 scaled to round 1's mesh conveyance and the bifurcation shares balanced
 (round1/gvf_*.csv, gvf_summary.json). crest_source round1: compared with round 1
 per node and per weir edge; the crests stay round 1's. crest_source gvf: round 1
@@ -77,7 +79,9 @@ side to the land cell the weir sits on. Axis-aligned, not reach-normal. The
 cells are those of the regular grid; each reads every mesh cell under it (the
 cross-section) or the one with the lowest subgrid bed (the centreline).
 
-Delta-outline outflow points get a free outflow boundary (mask=3).
+Delta-outline outflow points get a water-level boundary (mask=2) at the GVF's level
+there, from a rating curve through its levels at the mean and the calibration discharge
+that follows each run's summed inflow (src.river_exit).
 
 Elevation: the coarse dep is elevation_conditioned_sfincs_grid.tif, the same
 raster rule 12a uses; the subgrid uses native elevation_conditioned.tif. Rounds
@@ -126,6 +130,7 @@ from src.gvf_network import (
     channel_level_field,
     coastal_level_field,
     gvf_levels,
+    idw_levels,
     level_stats,
     sfincs_node_levels,
     weir_edge_levels,
@@ -200,6 +205,7 @@ from src.sfincs_run import (
     stop_failed_run,
     write_weir_file,
 )
+from src.river_exit import add_exit_levels, exit_cells, exit_rating
 from src.river_forcing import cosine_ramp
 from src.surge import (
     CREST_PRECISION_M,
@@ -336,8 +342,8 @@ resolution_m = float(snakemake.params.resolution_m)
 delta_domain = gpd.read_file(domain_gpkg_path)
 
 # Delta-outline outflow points (rule 08): where flow leaves the network without
-# a coastal mouth, e.g. a distributary clipped by the domain. Without the free
-# outflow boundary (mask=3, as in rule 12a) the reach would be walled off and its
+# a coastal mouth, e.g. a distributary clipped by the domain. Without the river
+# exit boundary (mask=2 at its rating level) the reach would be walled off and its
 # confined level, and so its crest, would climb.
 delta_outflow_gdf = gpd.read_file(delta_outflow_points_path)
 delta_outflow_enabled = not delta_outflow_gdf.empty
@@ -740,6 +746,10 @@ def _continue_round(round_label: str, round_root: Path, chunk: int, t0_hr: float
     fold_max_fields(round_root / "sfincs_map.nc", earlier_map)
 
 
+# The river exits' rating (src.river_exit); set once the GVF ran.
+exit_rating_table = None
+
+
 def _write_calibration_round(round_root: Path) -> None:
     sf.config.set("rstfile", None)
     sf.config.update(
@@ -755,6 +765,8 @@ def _write_calibration_round(round_root: Path) -> None:
     sf.write()
     write_weir_file(sf)  # crests at 1 cm, not hydromt_sfincs' 0.1 m
     twin.write(round_root)
+    if exit_rating_table is not None:
+        add_exit_levels(round_root, exit_rating_table, round_root / QTR_FILE)
     check_forcing_smoothness(round_root, snakemake.config["sfincs"]["forcing_checks"])
 
 
@@ -1284,7 +1296,6 @@ with xr.open_dataset(surge_forcing_path, decode_times=False) as _sds:
 # discharge on round 0's bed, not dry: a dry channel fills with a transient
 # wave that the run maximum would add to the riverbank crests, as it would for
 # dry coastal cells. The sea starts calm, as its boundary does.
-calib_sea_level_m = float(coastal_design_peaks.max())
 _mean_level_nodes = gpd.GeoDataFrame(
     {"level_m": river_bed.mean_level_m},
     geometry=gpd.points_from_xy(river_bed.net.node_x, river_bed.net.node_y),
@@ -1451,6 +1462,14 @@ else:
     log.warning(
         f"No coastal protection RP -- rounds 1-2 keep the steady calm-sea boundary at {calm_sea_level_m:+.4f} m"
     )
+# The GVF's sea ends take the held level of the closest of these forcing points; set before
+# round 1 whether or not it runs, so crest_source gvf uses the same points.
+sea_forcing_points = sf.water_level.gdf.to_crs(sf.crs)
+sea_forcing_level_m = sf.water_level.data["bzs"].isel(time=-1).to_numpy()
+if sea_forcing_level_m.shape != (len(sea_forcing_points),):
+    raise RuntimeError(
+        f"water-level forcing: {len(sea_forcing_points)} point(s) but bzs levels of shape {sea_forcing_level_m.shape}"
+    )
 
 
 def _window_means(zs: np.ndarray, times_s: np.ndarray) -> tuple[np.ndarray, np.ndarray, int]:
@@ -1538,8 +1557,9 @@ def _steady_check(
 round_label = ROUND_TITLES[1]
 round_root = _start_round(1)
 _create_subgrid(excavated_subgrid_elevation_list, round_label)
-# Discharge through each arm of the seeds' bifurcations (sfincs_his.nc),
-# against the share accumulate_discharge routed q_calib with.
+# Discharge through each arm and the parent of the seeds' bifurcations (sfincs_his.nc),
+# against the share accumulate_discharge routed q_calib with; lines reach two finest
+# mesh cells beyond the channel width.
 _bif_crs = bifurcation_cross_sections(
     rivers_utm,
     sorted(
@@ -1550,12 +1570,98 @@ _bif_crs = bifurcation_cross_sections(
         }
         - {None}
     ),
+    margin_m=2.0 * float(np.min(mesh.size)),
 )
 if not _bif_crs.empty:
     sf.cross_sections.set(_bif_crs[["name", "geometry"]], merge=False)
     _bif_crs.to_file(calib_root / "cross_sections.gpkg", driver="GPKG")
 log.info(f"[{round_label}] {len(_bif_crs)} bifurcation cross-section(s) set")
 
+
+# 1D GVF (src.gvf_network): round 0's bed, the calibration discharge and each sea end at its
+# closest round-1 forcing point's held level, with round 1's mesh conveyance (written here, before
+# round 1 runs). Its levels at each delta outflow point set the river exit's rating curve.
+# crest_source round1: compared with round 1's levels below and with its crests; gvf: sets the
+# river crests.
+_write_calibration_round(round_root)
+_net = river_bed.net
+_exit_points = delta_outflow_gdf.to_crs(sf.crs).geometry
+_exit_cells = exit_cells(
+    mesh.x,
+    mesh.y,
+    mesh.mask,
+    np.c_[_exit_points.x, _exit_points.y],
+    outflow_buffer_m + np.asarray(mesh.size) * np.sqrt(0.5),
+)
+_gvf_mesh = MeshConveyance(
+    round_root / QTR_FILE,
+    round_root / SUBGRID_FILE,
+    paint.per_cell(~confinement_weir_diagnostics["land_mask"], "majority"),
+    exit_cells=_exit_cells,
+)
+_gvf_q = {
+    normalize_reach_id(r): float(q) for r, q in zip(rivers["reach_id"], q_calib)
+}
+_mouths = sorted({int(m) for m in river_bed.mouths})
+_mouth_level_m = dict(
+    zip(
+        _mouths,
+        idw_levels(
+            np.asarray(_net.node_x)[_mouths],
+            np.asarray(_net.node_y)[_mouths],
+            sea_forcing_points.geometry.x,
+            sea_forcing_points.geometry.y,
+            sea_forcing_level_m,
+            1,
+        ).tolist(),
+    )
+)
+log.info(
+    "GVF sea ends at the closest water-level forcing point's held level: "
+    + ", ".join(f"node {n} {lvl:+.2f} m" for n, lvl in _mouth_level_m.items())
+)
+_gvf_ends = {}
+for _r in _net.reach_ids:
+    if not _net.downstream[_r]:
+        _n = int(_net.reach_nodes[_r][-1])
+        _gvf_ends[_n] = _mouth_level_m[_n] if _n in _mouth_level_m else float(river_bed.level_m[_n])
+gvf_round1, _gvf_passes = gvf_levels(
+    _net,
+    river_bed.bed_m,
+    river_bed.width_m,
+    {r: _gvf_q.get(r, 0.0) for r in _net.reach_ids},
+    channel_manning_n,
+    _gvf_ends,
+    grid_path_chainage(_net, float(grid_def["x0"]), float(grid_def["y0"]), float(grid_def["dx"])),
+    _gvf_mesh,
+    burned_reach_widths(
+        rivers_utm.assign(reach_id=rivers_utm["reach_id"].map(normalize_reach_id)),
+        river_burned_subgrid_path,
+    ),
+    froude_cap=float(bed_cfg["froude_cap"]),
+    max_step_m=float(bed_cfg["gvf_max_step_m"]),
+)
+exit_rating_table = exit_rating(
+    _net,
+    river_bed.bed_m,
+    river_bed.mean_level_m,
+    gvf_round1.level_m,
+    float(dis_df.iloc[0].sum()),
+    float(dis_df.iloc[-1].sum()),
+    delta_outflow_gdf["reach_id"].map(normalize_reach_id),
+    _exit_points,
+    mesh.x,
+    mesh.y,
+    _exit_cells,
+)
+exit_rating_table.to_csv(snakemake.output.river_exit_rating, index=False)
+add_exit_levels(round_root, exit_rating_table, round_root / QTR_FILE)
+for _row in exit_rating_table.itertuples():
+    log.info(
+        f"River exit (mask 2) on reach {_row.reach_id}, node {_row.node}: GVF {_row.level_mean_m:+.2f} m at "
+        f"{_row.q_in_mean_m3s:.0f} m3/s inflow, {_row.level_design_m:+.2f} m at {_row.q_in_design_m3s:.0f} m3/s, "
+        f"bed {_row.bed_m:+.2f} m"
+    )
 
 # A failed SFINCS run raises; instability shows in the levels SFINCS writes
 # (swings, non-finite values) and stops the rule.
@@ -1587,40 +1693,6 @@ else:
         _stale.unlink()
     log.info(f"[{round_label}] written, not run (crest_source: gvf)")
 
-# 1D GVF (src.gvf_network): round 0's bed, the calibration discharge and the sea at round 1's
-# storm tide, with round 1's mesh conveyance. crest_source round1: compared with round 1's
-# levels here and with its crests below; gvf: sets the river crests.
-_net = river_bed.net
-_gvf_mesh = MeshConveyance(
-    round_root / QTR_FILE,
-    round_root / SUBGRID_FILE,
-    paint.per_cell(~confinement_weir_diagnostics["land_mask"], "majority"),
-)
-_gvf_q = {
-    normalize_reach_id(r): float(q) for r, q in zip(rivers["reach_id"], q_calib)
-}
-_mouths = {int(m) for m in river_bed.mouths}
-_gvf_ends = {}
-for _r in _net.reach_ids:
-    if not _net.downstream[_r]:
-        _n = int(_net.reach_nodes[_r][-1])
-        _gvf_ends[_n] = calib_sea_level_m if _n in _mouths else float(river_bed.level_m[_n])
-gvf_round1, _gvf_passes = gvf_levels(
-    _net,
-    river_bed.bed_m,
-    river_bed.width_m,
-    {r: _gvf_q.get(r, 0.0) for r in _net.reach_ids},
-    channel_manning_n,
-    _gvf_ends,
-    grid_path_chainage(_net, float(grid_def["x0"]), float(grid_def["y0"]), float(grid_def["dx"])),
-    _gvf_mesh,
-    burned_reach_widths(
-        rivers_utm.assign(reach_id=rivers_utm["reach_id"].map(normalize_reach_id)),
-        river_burned_subgrid_path,
-    ),
-    froude_cap=float(bed_cfg["froude_cap"]),
-    max_step_m=float(bed_cfg["gvf_max_step_m"]),
-)
 gvf_nodes = pd.DataFrame(
     {
         "reach_id": _net.owner,
@@ -1663,7 +1735,8 @@ def _bifurcation_split(round_label: str, round_root: Path) -> None:
     )
     split.to_csv(round_root / "bifurcation_split.csv", index=False, float_format="%.4g")
     for parent, arms in split.groupby("parent_reach", sort=True):
-        log.info(
+        reliable = bool(arms["reliable"].all())
+        (log.info if reliable else log.warning)(
             f"[{round_label}] Bifurcation {parent}: SFINCS / routed share "
             + ", ".join(
                 f"{a} {s:.2f}/{r:.2f}"
@@ -1671,6 +1744,8 @@ def _bifurcation_split(round_label: str, round_root: Path) -> None:
                     arms["arm_reach"], arms["share_sfincs"], arms["share_routed"]
                 )
             )
+            + f"; arms' SFINCS sum vs parent {arms['mass_error'].iloc[0]:+.1%}"
+            + ("" if reliable else " -- shares unreliable")
         )
 
 

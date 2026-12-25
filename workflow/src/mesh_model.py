@@ -20,7 +20,11 @@ import hydromt  # noqa: F401  (registers the .raster accessor)
 import numpy as np
 import xarray as xr
 from src.grid import Mesh
-from src.hydromt_sfincs_patch import SUBGRID_ZLIB_LEVEL, raster_catalog_entry
+from src.hydromt_sfincs_patch import (
+    SUBGRID_ZLIB_LEVEL,
+    map_on_block_threads,
+    raster_catalog_entry,
+)
 from src.io import fresh_path
 
 log = logging.getLogger(__name__)
@@ -294,18 +298,28 @@ class QuadtreeTwin:
             compress="deflate",
             BIGTIFF="IF_SAFER",
         )
+        sources = self._parsed_sources(manning, kwargs)
+
+        def tile(window: Window) -> np.ndarray:
+            xs = x0 + (window.col_off + np.arange(window.width) + 0.5) * dxp
+            ys = y0 + (window.row_off + np.arange(window.height) + 0.5) * dxp
+            values = np.asarray(
+                self._strip(xs, ys, manning, kwargs, sources), dtype=np.float32
+            )
+            xx, yy = np.meshgrid(xs, ys)
+            values[self._built.locate(xx, yy) < 0] = np.nan
+            return values
+
+        windows = [
+            Window(c0, r0, min(tile_px, width - c0), min(tile_px, height - r0))
+            for r0 in range(0, height, tile_px)
+            for c0 in range(0, width, tile_px)
+        ]
         with rasterio.open(dst, "w", **profile) as out:
-            for r0 in range(0, height, tile_px):
-                for c0 in range(0, width, tile_px):
-                    h, w = min(tile_px, height - r0), min(tile_px, width - c0)
-                    xs = x0 + (c0 + np.arange(w) + 0.5) * dxp
-                    ys = y0 + (r0 + np.arange(h) + 0.5) * dxp
-                    values = np.asarray(
-                        self._strip(xs, ys, manning, kwargs), dtype=np.float32
-                    )
-                    xx, yy = np.meshgrid(xs, ys)
-                    values[self._built.locate(xx, yy) < 0] = np.nan
-                    out.write(values, 1, window=Window(c0, r0, w, h))
+            for window, values in zip(
+                windows, map_on_block_threads(tile, windows), strict=True
+            ):
+                out.write(values, 1, window=window)
 
     def subgrid_elevation(self, xs: np.ndarray, ys: np.ndarray, **kwargs) -> np.ndarray:
         """Merged subgrid elevation at pixel centres ``xs`` x ``ys`` (rows from the south).
@@ -317,13 +331,31 @@ class QuadtreeTwin:
             self._strip(xs, ys, False, {**SUBGRID_DEFAULTS, **kwargs}), dtype=np.float32
         )
 
+    def _parsed_sources(self, manning: bool, kwargs: dict) -> dict:
+        res = float(self._sf.config.get("dx")) / kwargs["nr_subgrid_pixels"]
+        sources = {
+            "elevation": self.qt._parse_elevation_list(
+                kwargs["elevation_list"], res=res
+            )
+        }
+        if manning and kwargs.get("roughness_list"):
+            sources["roughness"] = self.qt._parse_roughness_list(
+                kwargs["roughness_list"]
+            )
+        return sources
+
     def _strip(
-        self, x: np.ndarray, y: np.ndarray, manning: bool, kwargs: dict
+        self,
+        x: np.ndarray,
+        y: np.ndarray,
+        manning: bool,
+        kwargs: dict,
+        sources: dict | None = None,
     ) -> np.ndarray:
         # The quadtree builder's per-block steps (subgrid_quadtree_builder.py) on a few pixels.
         from hydromt_sfincs.workflows.merge import merge_multi_dataarrays
 
-        res = float(self._sf.config.get("dx")) / kwargs["nr_subgrid_pixels"]
+        sources = sources or self._parsed_sources(manning, kwargs)
         like = xr.DataArray(
             np.zeros((y.size, x.size), np.float32),
             coords={"y": y, "x": x},
@@ -331,7 +363,7 @@ class QuadtreeTwin:
         )
         like.raster.set_crs(int(self._sf.config.get("epsg")))
         dep = merge_multi_dataarrays(
-            da_list=self.qt._parse_elevation_list(kwargs["elevation_list"], res=res),
+            da_list=sources["elevation"],
             da_like=like,
             buffer_cells=kwargs.get("buffer_cells", 0),
             interp_method=kwargs.get("interp_method", "linear"),
@@ -348,7 +380,7 @@ class QuadtreeTwin:
         if not kwargs.get("roughness_list"):
             return fill.values
         man = merge_multi_dataarrays(
-            da_list=self.qt._parse_roughness_list(kwargs["roughness_list"]),
+            da_list=sources["roughness"],
             da_like=like,
             interp_method="linear",
             buffer_cells=kwargs.get("buffer_cells", 0),

@@ -897,7 +897,7 @@ def identify_delta_outflow_points(
     that would flag nearly every delta reach) and is not a seed, a mouth or a
     bifurcation. It stays in the network, flagged 'is_delta_outflow'; its
     outline intersection points (one row per crossing, CRS of ``rivers``) are
-    returned for an SFINCS outflow boundary (mask=3). Run after 'is_seed' is
+    returned for an SFINCS river exit boundary (src.river_exit). Run after 'is_seed' is
     set. delta_polygon may be a geometry or GeoDataFrame in any CRS.
 
     Returns:

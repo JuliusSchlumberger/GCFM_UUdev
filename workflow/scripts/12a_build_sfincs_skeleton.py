@@ -1,7 +1,7 @@
 """Build the scenario-independent SFINCS skeleton of a basin.
 
 Run by rule build_sfincs_skeleton, once per basin: grid, elevation, masks
-(active, water-level and outflow boundary), coastal protection weir,
+(active, water-level boundary on the sea and the river exits), coastal protection weir,
 roughness, subgrid table, observation points and the default zsini.tif.
 
 The skeleton sfincs.inp has no forcing and no tref/tstart/tstop, so it is not

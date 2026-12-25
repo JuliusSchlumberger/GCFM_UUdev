@@ -335,9 +335,17 @@ def test_vectorised_block_search_builds_the_upstream_table(tmp_path):
     xr.testing.assert_identical(*tables)
 
 
-def test_threaded_blocks_build_the_serial_table_and_level_tifs(tmp_path):
+def test_threaded_blocks_build_the_serial_table_and_tifs(tmp_path, monkeypatch):
     from hydromt_sfincs.components.quadtree import subgrid_quadtree_builder as mod
     from src.hydromt_sfincs_patch import patch_quadtree_subgrid
+    from src.mesh_model import QuadtreeTwin
+
+    regular_tif = QuadtreeTwin._regular_tif_on_mesh
+    monkeypatch.setattr(
+        QuadtreeTwin,
+        "_regular_tif_on_mesh",
+        lambda self, *args: regular_tif(self, *args, tile_px=48),  # many tiles
+    )
 
     burn, dem = _burn_raster(tmp_path / "burn.tif"), _plane_raster(tmp_path / "dem.tif")
     upstream = mod.SubgridTableQuadtree.build
@@ -349,7 +357,7 @@ def test_threaded_blocks_build_the_serial_table_and_level_tifs(tmp_path):
             _, twin, _ = _refined_twin(root, burn, dem)
             # nrmax 80: 2 to 13 cells per block side, 4 to 48 blocks per level
             twin.create_subgrid(
-                **{**TABLE, "nrmax": 80}, write_dep_tif=True, write_man_tif=False
+                **{**TABLE, "nrmax": 80}, write_dep_tif=True, write_man_tif=True
             )
             tables.append(twin.table.copy(deep=True))
             roots.append(root)
@@ -361,7 +369,7 @@ def test_threaded_blocks_build_the_serial_table_and_level_tifs(tmp_path):
         p.name for p in (roots[0] / "subgrid").glob("dep_subgrid_lev*.tif")
     )
     assert level_tifs
-    for name in level_tifs:
+    for name in [*level_tifs, "dep_subgrid.tif", "manning_subgrid.tif"]:
         with (
             rasterio.open(roots[0] / "subgrid" / name) as a,
             rasterio.open(roots[1] / "subgrid" / name) as b,

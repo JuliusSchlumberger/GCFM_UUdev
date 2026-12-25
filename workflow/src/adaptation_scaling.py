@@ -3,7 +3,7 @@
 Entry point: resolve_forcing_params. Markers are left by strategy_def_for()
 (00_common.smk) and resolved from the baseline run and the skeleton weir:
 
-  max_coastal_water_level  scale x max of the baseline sfincs.bzs (all points, all times)
+  max_coastal_water_level  scale x max of the baseline sfincs.bzs (sea points, all times)
   max_discharge           scale x max of the baseline discharge per river crossing (all times)
   max_river_water_level    scale x max baseline zsmax in the grid cells along the
                           measure's own `locations` polyline (first zsmax output
@@ -37,6 +37,7 @@ import geopandas as gpd
 import numpy as np
 import shapely
 import xarray as xr
+from src.river_exit import max_sea_level_m
 from src.sfincs_map import MapCells, model_mesh
 from src.sfincs_run import parse_sfincs_inp, read_discharge_by_crossing, read_weir_file
 
@@ -48,14 +49,12 @@ MAX_MATCH_DISTANCE_M = 2.0
 LEVEE_MEASURES = ("coastal_levee", "river_levee")
 
 
-def _max_of_timeseries_file(path: Path, what: str) -> float:
-    """Max over every column but the first (time) of a SFINCS .bzs/.dis file."""
-    if not path.exists():
+def _max_sea_level(sfincs_root: Path, what: str) -> float:
+    if not (sfincs_root / "sfincs.bzs").exists():
         raise FileNotFoundError(
-            f"{what} needs {path}, which this scenario's baseline run does not have"
+            f"{what} needs {sfincs_root / 'sfincs.bzs'}, which this scenario's baseline run does not have"
         )
-    data = np.loadtxt(path, ndmin=2)
-    return float(data[:, 1:].max())
+    return max_sea_level_m(sfincs_root)
 
 
 def _max_crossing_discharge(sfincs_root: Path, what: str) -> float:
@@ -258,9 +257,7 @@ def resolve_forcing_params(
             key = (kind, str(locations))
             if key not in cache:
                 if kind == "max_coastal_water_level":
-                    cache[key] = _max_of_timeseries_file(
-                        baseline_sfincs_root / "sfincs.bzs", where
-                    )
+                    cache[key] = _max_sea_level(baseline_sfincs_root, where)
                 elif kind == "max_discharge":
                     cache[key] = _max_crossing_discharge(baseline_sfincs_root, where)
                 elif kind == "max_river_water_level":

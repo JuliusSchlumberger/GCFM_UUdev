@@ -86,7 +86,7 @@ log.info(f"Retained {len(rivers_clean)}/{len(rivers)} reaches")
 # routes out of the delta through the crossing (basin 1248635: Drecht): its
 # crossing is an outflow, not an inflow. It loses its seed status and inflow
 # here, which also lets identify_delta_outflow_points below register the
-# crossing as a free-outflow boundary; rules 11, 13a and 14 skip its discharge via
+# crossing as a river exit; rules 11, 13a and 14 skip its discharge via
 # 'seed_flows_out' (src.river_network.outflow_crossing_mask).
 _outward = outward_seed_reaches(
     rivers_clean, seed_q.keys(), build_downstream_adjacency(rivers_clean)
@@ -99,7 +99,7 @@ if _outward:
     seed_q = {k: v for k, v in seed_q.items() if normalize_reach_id(k) not in _outward}
     log.warning(
         f"Seed reach(es) fed from upstream reaches in the network, treated as outflow "
-        f"(no inflow, free-outflow boundary): {sorted(_outward)}"
+        f"(no inflow, river exit): {sorted(_outward)}"
     )
 
 # Trim seed reaches to the delta polygon rule 07d uses for the discharge entry
@@ -175,8 +175,8 @@ if _sea_cfg["enabled"]:
 
 # Delta-outline outflow points: a reach crossing the delta outline that is
 # neither seed nor mouth is where flow leaves the network; it is flagged
-# 'is_delta_outflow' and its crossing becomes an SFINCS outflow boundary
-# (mask=3) in build_sfincs.
+# 'is_delta_outflow' and its crossing becomes an SFINCS water-level boundary
+# held at a river exit rating level (src.river_exit).
 delta_polygon = gpd.read_file(snakemake.input.delta_polygon)
 rivers_clean, outflow_points = identify_delta_outflow_points(
     rivers_clean, delta_polygon

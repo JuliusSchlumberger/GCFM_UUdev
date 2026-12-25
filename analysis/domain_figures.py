@@ -33,6 +33,7 @@ from src.plots import (  # noqa: E402
     _LC_NAMES,
     read_raster_reprojected_for_plot,
 )
+from src.river_exit import sea_bnd_indices  # noqa: E402
 from src.sfincs_run import read_discharge_by_crossing  # noqa: E402
 
 BASIN_ID = "2433835"
@@ -429,8 +430,12 @@ def plot_forced_hydrograph(basin_root):
         wl_comp = mod.get_component("water_level")
         wl_comp.read()
         wl = wl_comp.data  # dims (time, index), var 'bzs'
+        sea = sea_bnd_indices(basin_root / "runs" / scen / "sfincs", wl.sizes["index"])
         axes[0, j].plot(
-            wl.time.values, wl["bzs"].mean(dim="index").values, color="#14b5dd", lw=1.8
+            wl.time.values,
+            wl["bzs"].isel(index=sea).mean(dim="index").values,
+            color="#14b5dd",
+            lw=1.8,
         )
 
         dis_comp = mod.get_component("discharge_points")

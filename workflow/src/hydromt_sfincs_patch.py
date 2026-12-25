@@ -424,6 +424,41 @@ def _run_blocks(job, nrbm: int, nrbn: int) -> None:
         _FILL_POOL["active"] = None
 
 
+def map_on_block_threads(func, items):
+    """Yield ``func(item)`` for each item in order, on the subgrid block threads.
+
+    Uses the ``n_workers`` of ``patch_quadtree_subgrid`` and its ``fill_nodata``
+    processes; at most two results per thread are held ahead of the consumer.
+    """
+    items = list(items)
+    n_workers = min(_BLOCK_WORKERS["n"], len(items))
+    if n_workers <= 1:
+        yield from map(func, items)
+        return
+    from collections import deque
+    from concurrent.futures import ThreadPoolExecutor
+
+    _FILL_POOL["active"] = _fill_pool(_BLOCK_WORKERS["n"])
+    pending: deque = deque()
+    try:
+        with ThreadPoolExecutor(max_workers=n_workers) as pool:
+            todo = iter(items)
+            for item in todo:
+                pending.append(pool.submit(func, item))
+                if len(pending) >= 2 * n_workers:
+                    break
+            while pending:
+                result = pending.popleft().result()
+                for item in todo:
+                    pending.append(pool.submit(func, item))
+                    break
+                yield result
+    finally:
+        for future in pending:
+            future.cancel()
+        _FILL_POOL["active"] = None
+
+
 # Worker threads per level pass; set by patch_quadtree_subgrid, read at build time.
 _BLOCK_WORKERS = {"n": 1}
 # Processes for fill_nodata, started at the first threaded pass and kept for the

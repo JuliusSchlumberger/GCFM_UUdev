@@ -30,6 +30,7 @@ import yaml
 from _common import REPO_ROOT, analysis_path, script_parser, site_path
 from check_river_bed import _git_hash
 from peak_lag import DEFAULT_BASINS, _his, _table, godin, peak_hr
+from src.river_exit import read_sea_bzs
 from src.sfincs_run import observation_levels
 
 
@@ -53,7 +54,8 @@ def plateau_basin(
     coast_dir = root / "runs" / coast / "sfincs"
     river_dir = root / "runs" / river / "sfincs"
 
-    t_bzs, bzs = _table(coast_dir, "sfincs.bzs")
+    sea_bzs = read_sea_bzs(coast_dir)
+    t_bzs, bzs = sea_bzs[:, 0] / 3600.0, sea_bzs[:, 1:]
     t_surge_boundary = peak_hr(t_bzs, bzs.mean(axis=1))
     t_dis, dis = _table(river_dir, "sfincs.dis")
     q_in = dis.sum(axis=1)

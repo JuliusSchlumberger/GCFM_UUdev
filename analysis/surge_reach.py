@@ -48,6 +48,7 @@ from check_river_bed import _config, _git_hash, run_round0
 from check_upstream_boundary import forcing_points
 
 sys.path.insert(0, str(REPO_ROOT / "workflow"))
+from src.river_exit import read_sea_bzs  # noqa: E402
 from src.sfincs_map import model_mesh, nearest_active_cells, read_map  # noqa: E402
 
 log = logging.getLogger(__name__)
@@ -88,7 +89,7 @@ def reach_basin(basin_id: str, scenario: str) -> tuple[pd.DataFrame, pd.DataFram
         split_override(basin_id, cfg),
     )
 
-    bzs = np.loadtxt(run / "sfincs.bzs")
+    bzs = read_sea_bzs(run)
     # bzs times are seconds from tref
     t_surge_hr = float(bzs[np.argmax(bzs[:, 1:].mean(axis=1)), 0] / 3600.0)
     log.info(f"{basin_id}: sea boundary peak {t_surge_hr:.1f} h")

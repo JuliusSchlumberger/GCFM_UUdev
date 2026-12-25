@@ -172,11 +172,30 @@ width split within 0.03 at three of four bifurcations. At 44306300275 the SWORD
 arms are misaligned and SFINCS sends 0.55 instead of 0.37 down the narrow arm.
 
 Rule 11 writes SFINCS's split at every bifurcation to
-`round1/bifurcation_split.csv` and the run report. It does not stop on a
+`round1/bifurcation_split.csv` and the run report. Each arm and the parent get a
+cross-section at their reach's midpoint (the next reach of a single path when the reach
+is shorter than three parent widths), clear of every other reach; when the arms' summed
+discharge misses the parent's by more than 5 %, water bypasses the junction outside the
+network and the split is marked unreliable. It does not stop on a
 mismatch: round 1's held storm tide puts the junctions above the bankfull
 stage the routing was built for, so the split there need not match (Zambezi
 12210000045: SFINCS 0.35, routed 0.24). A split can be set with
 `river_processing.split_override`.
+
+**Arms that leave the domain inland.** A free outflow (mask 3) at such an arm's
+edge drains it towards its bed. On the Rhine–Meuse IJssel arm (23270200181) the edge
+level fell to −1.1 m against the GVF's +12.1 m, and the arm took 64 % of the water at
+its split against the GVF's 35 %. Such an exit is a water-level boundary (mask 2)
+held at a rating level instead: bed + the GVF depth at the mean inflow, scaled by a
+power of the run's summed inflow that also passes the GVF level at the calibration
+inflow (`src.river_exit`; see `methods.md`, crests). A fixed level fails once the
+discharge changes, and a downstream river boundary (mask 5) fails with wiggle
+suppression on: after the start-up surge the suppression locks the river sources
+and the mask-5 boundary, which follows the inland level, amplifies the swing until the
+run blows up (Rhine–Meuse: 59 m). A closed exit with a sink scaled with the inflow
+ponds the arm. With the rating boundary rule 11's round 1 on the Rhine–Meuse settles
+by 27 h within 0.033 m (mean absolute difference) of the GVF on the 1,326 network nodes
+inside the model, and within 0.01 m along the IJssel exit path.
 
 ## 4. Calibration run and crests
 

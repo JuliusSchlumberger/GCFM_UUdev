@@ -88,7 +88,7 @@ bars, bank pixels) and dips. On the node network (see *Network* under
   channel width: `water_body` (wider than `water_body.min_width_m`, 1000 m,
   and mostly sea class or at the GEBCO floor), `fixed_bed` (mostly sea class),
   else `invert` (river).
-- *Sea pin.* A network end is a sea mouth unless it is a free outflow, and
+- *Sea pin.* A network end is a sea mouth unless it is a delta outflow, and
   only if its last node is not a river node or its FathomDEM level is within
   `mouth_level_tol_m` (0.5 m) of `calm_sea_level_m`; no mouth fails the rule.
   The mouths are set to `calm_sea_level_m` and every node median below it is
@@ -369,8 +369,8 @@ without and with these widths. Reach ids are normalised with `str(int(float(x)))
 Rule 08, in order: fix T-junction tails; walk downstream from the rule 07d
 crossings; turn seeds fed from inside the network into outflows; trim seeds to
 the domain; end every flow path where it enters wide open sea; write the delta-outline outflow points (reaches crossing the delta
-outline that are no seed, mouth or bifurcation, later the SFINCS outflow
-boundary, mask 3); drop reaches without any width; swap `width`/`max_width`
+outline that are no seed, mouth or bifurcation, later SFINCS water-level
+boundaries held at a river exit level, mask 2); drop reaches without any width; swap `width`/`max_width`
 where `max_width < width` (the 30 m `max_width` fill value is never swapped in);
 with `river_processing.width_qa.width_source: swot_p50`, replace `width` by
 SWOT's median observed width (`width_obs_p50`) wherever SWORD v17c has one and
@@ -592,7 +592,23 @@ to the next centimetre (`src.surge.ceil_crest`). With `crest_source: gvf`, round
 written but not run and
 `crest = ceil_cm(max(GVF(water side) + gvf_crest_buffer_m, coastal storm tide) + freeboard_m)`:
 the water side takes the 1D GVF level (`src.gvf_network`) of the nearest node in its own
-channel-water component, none where its cell bed is not below that level; the coastal storm
+channel-water component, none where its cell bed is not below that level. The GVF ends each
+sea mouth at the held level of round 1's closest water-level forcing point (`sfincs.bnd`),
+so it starts from the boundary SFINCS is forced with; round 1's forcing is set whether or
+not round 1 runs. The GVF runs before round 1. At each delta outflow point (a reach
+leaving the domain inland) SFINCS gets a water-level boundary (mask 2) held at a rating
+level (`src.river_exit`): `level = bed + d_mean · (Q_in / Q_in,mean)^b`, with `Q_in` the
+run's summed river inflow (`sfincs.dis`), `d_mean` the GVF depth at the exit node at the
+mean inflow and `b` set so the curve passes the GVF level at the calibration inflow too.
+The rating (`{basin_id}_river_exit_rating.csv`) is applied to round 1, spin-up, events and
+adaptation runs: each exit is written as two `sfincs.bnd` points 1 m apart so no exit cell
+blends with a sea point (checked), and `sfincs_river_exit.csv` in the run directory lists
+their columns. Sea-level readers (`src.river_exit.sea_bnd_indices`, `max_sea_level_m`)
+skip them, and the GVF treats exit cells as outflow, not sea ends. A downstream river
+boundary (mask 5) is not used: SFINCS's wiggle suppression locks the river sources after
+the start-up surge and the mask-5 boundary amplifies the resulting oscillation until the
+run fails. The rating lags no flood wave, keeps the GVF's split at the exit's junction
+and extrapolates above the calibration inflow. The coastal storm
 tide is the inverse-distance (1/d) mean of the `coastal_crest_stations` nearest stations'
 storm tide at the FLOPROS coastal RP, without coastal amplification. `sfincs.weir` is rewritten at
 1 cm (`src.sfincs_run.write_weir_file`) because hydromt-sfincs writes 0.1 m.

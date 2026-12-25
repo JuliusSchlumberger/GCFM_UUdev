@@ -256,7 +256,11 @@ class MeshConveyance:
     """
 
     def __init__(
-        self, qtr_path: Path, subgrid_path: Path, water: np.ndarray | None = None
+        self,
+        qtr_path: Path,
+        subgrid_path: Path,
+        water: np.ndarray | None = None,
+        exit_cells: np.ndarray | None = None,
     ):
         with xr.open_dataset(qtr_path) as g, xr.open_dataset(subgrid_path) as sg:
             mu, nu = g["mu"].values, g["nu"].values
@@ -298,6 +302,9 @@ class MeshConveyance:
                 f"water flag has {len(water)} cells, the mesh {len(self.size)}"
             )
         self.water = water
+        if exit_cells is not None:
+            # River exits are water-level cells in SFINCS but no sea end for the GVF.
+            self.mask = np.where(exit_cells, 3, self.mask)
         self.sea = self.mask == 2
         self.tree = cKDTree(np.c_[self.cx, self.cy])
 
@@ -453,6 +460,20 @@ class MeshConveyance:
         wide = bool(len(cells)) and info["width_m"] > info["cell_m"]
         if not len(cells):
             return 1.0, None, {**info, "use": "no cells"}
+        # A reach cut by the mesh edge (a river exit) conveys like its modelled part; segments
+        # outside keep the reach's f.
+        n_seg_full = len(ids) - 1
+        has = np.flatnonzero(np.isin(ids, cell_node))
+        span = slice(has[0], has[-1] + 1)
+        if has[-1] > has[0] and (has[0] > 0 or has[-1] < n_seg_full):
+            s_ends = shapely.line_locate_point(
+                line, shapely.points(nodes_xy[[has[0], has[-1]]])
+            )
+            line = shapely.ops.substring(line, *sorted(s_ends))
+            ids, nodes_xy = ids[span], nodes_xy[span]
+            info["nodes_outside_mesh"] = n_seg_full + 1 - len(ids)
+        else:
+            span = slice(0, n_seg_full + 1)
         # a dam reach wider than it is long is an estuary section: its end sections over-resist
         short_dam = (
             str(r).endswith(SWORD_DAM_TYPE)
@@ -479,7 +500,7 @@ class MeshConveyance:
         _, c_first = cKDTree(np.c_[self.cx[cells], self.cy[cells]]).query(nodes_xy[0])
         _, c_last = cKDTree(np.c_[self.cx[cells], self.cy[cells]]).query(nodes_xy[-1])
         r_path = dijkstra(graph, directed=False, indices=c_first)[c_last]
-        ch = chainage[r]
+        ch = chainage[r][span]
         hm = np.maximum(
             0.5 * (level[ids[:-1]] + level[ids[1:]])
             - 0.5 * (bed[ids[:-1]] + bed[ids[1:]]),
@@ -561,6 +582,12 @@ class MeshConveyance:
             f_seg = self.window_f(
                 line, nodes_xy, cells, src, snk, fsel[ok], ia, ib, kf[ok], r_seg, f
             )
+            if f_seg is not None and len(f_seg) < n_seg_full:
+                f_seg = np.r_[
+                    np.full(span.start, f),
+                    f_seg,
+                    np.full(n_seg_full - span.start - len(f_seg), f),
+                ]
         return (
             f,
             f_seg,
@@ -1429,20 +1456,30 @@ def channel_level_field(
     return np.where(out > bed_m, out, np.nan)
 
 
+def idw_levels(x, y, point_x, point_y, point_level_m, n_points: int) -> np.ndarray:
+    """Return the n nearest points' inverse-distance mean level at each (x, y).
+
+    Weights 1/d, d floored at 1 m.
+    """
+    px, py, pl = (np.asarray(a, float) for a in (point_x, point_y, point_level_m))
+    if not len(pl):
+        raise ValueError("idw_levels: no points")
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    k = min(int(n_points), len(pl))
+    d, j = cKDTree(np.c_[px, py]).query(np.c_[x, y], k=k)
+    d, j = np.reshape(d, (len(x), k)), np.reshape(j, (len(x), k))
+    w = 1.0 / np.maximum(d, 1.0)
+    return (w * pl[j]).sum(1) / w.sum(1)
+
+
 def coastal_level_field(
     grid, mask: np.ndarray, station_x, station_y, station_level_m, n_stations: int
 ) -> np.ndarray:
-    """Return the n nearest stations' inverse-distance mean level on ``mask`` pixels.
-
-    Weights 1/d (d floored at 1 m) on each ``mask`` pixel of ``grid``; NaN elsewhere.
-    """
-    sx, sy, sl = (np.asarray(a, float) for a in (station_x, station_y, station_level_m))
-    k = min(int(n_stations), len(sl))
+    """Return ``idw_levels`` of the n nearest stations on ``mask`` pixels of ``grid``, NaN elsewhere."""
     rows, cols = np.nonzero(mask)
     xs, ys = grid.transform * (cols + 0.5, rows + 0.5)
-    d, j = cKDTree(np.c_[sx, sy]).query(np.c_[xs, ys], k=k)
-    d, j = np.reshape(d, (len(rows), k)), np.reshape(j, (len(rows), k))
-    w = 1.0 / np.maximum(d, 1.0)
     out = np.full(mask.shape, np.nan)
-    out[rows, cols] = (w * sl[j]).sum(1) / w.sum(1)
+    out[rows, cols] = idw_levels(
+        xs, ys, station_x, station_y, station_level_m, n_stations
+    )
     return out

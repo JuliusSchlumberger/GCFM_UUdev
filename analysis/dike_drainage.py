@@ -76,6 +76,7 @@ from src.postprocessing import (  # noqa: E402
     load_sfincs_output,
     read_land_bed_level,
 )
+from src.river_exit import read_sea_bzs  # noqa: E402
 from src.sfincs_map import model_mesh, read_map  # noqa: E402
 from src.sfincs_run import (  # noqa: E402
     observation_levels,
@@ -1485,7 +1486,7 @@ def forcing_peak_hour(run: Path) -> float:
     if total.max() > 1.01 * total.min():
         t = q[np.argmax(total), 0]
     else:
-        z = np.loadtxt(run / "sfincs.bzs", ndmin=2)
+        z = read_sea_bzs(run)
         t = z[np.argmax(z[:, 1:].max(axis=1)), 0]
     return (t - offset_s) / 3600.0
 

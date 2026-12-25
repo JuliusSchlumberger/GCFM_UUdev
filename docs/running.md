@@ -93,6 +93,13 @@ slower (CPU time 451 against 1,044 s). Read from a cold cache the one-thread
 build took 1,137 s, so disk speed matters as much as workers. Memory grows
 with the workers (about 6 GB at 14 on 1248635).
 
+After the table, the regular `dep_subgrid.tif` (and in production
+`manning_subgrid.tif`) is merged again from the sources in tiles of 2048 px
+(1248635: 50 tiles, about 4.6 min on one thread). The tiles run on the same
+threads and fill processes and are written in order, so the file is identical.
+2433835, 6 tiles, against the production files on disk: 37-40 s per file on one
+thread, 14-16 s on 4.
+
 Rules that read large raw inputs (`get_elevation`, `get_river_network`,
 `get_boundary_forcings`) claim one unit of the `raw_io`
 resource. The workflow profile `workflow/profiles/default/config.yaml` limits it

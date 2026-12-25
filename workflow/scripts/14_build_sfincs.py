@@ -51,7 +51,8 @@ from src.river_forcing import (
     ramp_from_mean,
 )
 from src.river_network import outflow_crossing_mask
-from src.mesh_model import set_regular_grid
+from src.mesh_model import QTR_FILE, set_regular_grid
+from src.river_exit import add_exit_levels
 from src.sfincs_map import model_mesh
 from src.sfincs_restart import read_restart_zs
 from src.grid import load_grid_def
@@ -167,7 +168,7 @@ def _is_event(rp_yr) -> bool:
 
 # Only has_glofas=1 crossings have an EVA fit; the others carry zero discharge.
 # Crossings on a seed that flows out of the network (rule 08's
-# 'seed_flows_out') inject nothing -- they are free-outflow boundaries.
+# 'seed_flows_out') inject nothing -- they are river boundaries.
 active = river_ds.has_glofas.values.astype(bool) & ~outflow_crossing_mask(
     river_ds, gpd.read_file(snakemake.input.river_network)
 )
@@ -439,6 +440,11 @@ else:
         f"{len(river_times)} time steps"
     )
 sf.discharge_points.write()
+add_exit_levels(
+    sfincs_root,
+    pd.read_csv(snakemake.input.river_exit_rating, dtype={"reach_id": str}),
+    skeleton_root / QTR_FILE,
+)
 
 # ── sfincs.inp (hand-written; see module docstring) ──
 inp_settings: dict[str, object] = {}

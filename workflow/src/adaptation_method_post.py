@@ -11,13 +11,13 @@ import geopandas as gpd
 import numpy as np
 import rasterio
 import rioxarray as rxr
-from hydromt_sfincs import SfincsModel
 from rasterio.features import geometry_mask
 from shapely.ops import polygonize, unary_union
 from src.adaptation_measures import _is_current_protection, validate_measure_params
 from src.adaptation_scaling import _max_river_water_level
 from src.grid import cell_area_m2
 from src.raster import gtiff_options
+from src.river_exit import max_sea_level_m
 from src.sfincs_run import parse_sfincs_inp
 
 log = logging.getLogger(__name__)
@@ -47,10 +47,7 @@ def apply_offshore_barrier(
     out_path = Path(output_dir) / "max_flood_depth.tif"
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    mod = SfincsModel(root=scenario_root, mode="r")
-    water_level_component = mod.get_component("water_level")
-    water_level_component.read()
-    max_water_level_m = float(water_level_component.data["bzs"].max())
+    max_water_level_m = max_sea_level_m(scenario_root)
 
     with rasterio.open(flood_map_path) as src:
         flood, prof = src.read(1), src.profile
@@ -106,8 +103,6 @@ def apply_river_levee(
     out_path = Path(output_dir) / "max_flood_depth.tif"
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    mod = SfincsModel(root=scenario_root, mode="r")
-
     # Rounded like the resolved elevation (round(scale * level, 4)), so scale 1
     # compares equal.
     inp = parse_sfincs_inp(Path(scenario_root) / "sfincs.inp")
@@ -129,9 +124,7 @@ def apply_river_levee(
     coastal_measure = (strategy_measures or {}).get("coastal_levee")
     if coastal_measure is not None:
         coastal_elevation = coastal_measure["elevation"]
-        water_level_component = mod.get_component("water_level")
-        water_level_component.read()
-        max_coastal_water_level_m = float(water_level_component.data["bzs"].max())
+        max_coastal_water_level_m = max_sea_level_m(scenario_root)
         coastal_holds = (not _is_current_protection(coastal_elevation)) and float(
             coastal_elevation
         ) >= max_coastal_water_level_m
@@ -383,10 +376,7 @@ def apply_coastal_levee(
     out_path = Path(output_dir) / "max_flood_depth.tif"
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    mod = SfincsModel(root=scenario_root, mode="r")
-    water_level_component = mod.get_component("water_level")
-    water_level_component.read()
-    max_water_level_m = float(water_level_component.data["bzs"].max())
+    max_water_level_m = max_sea_level_m(scenario_root)
 
     with rasterio.open(flood_map_path) as src:
         flood, prof = src.read(1), src.profile

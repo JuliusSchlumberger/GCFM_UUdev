@@ -44,6 +44,23 @@ def test_bifurcation_rows_report_worst_arm_as_info(tmp_path):
     assert rows["reach 2"]["value"] == 0.20
 
 
+def test_bifurcation_rows_flag_a_split_whose_arms_miss_the_parent(tmp_path):
+    path = tmp_path / "bifurcation_split.csv"
+    pd.DataFrame(
+        {
+            "parent_reach": ["1", "1"],
+            "arm_reach": ["11", "12"],
+            "share_sfincs": [0.6, 0.4],
+            "share_routed": [0.5, 0.5],
+            "abs_error": [0.1, 0.1],
+            "mass_error": [0.55, 0.55],
+            "reliable": [False, False],
+        }
+    ).to_csv(path, index=False)
+    (row,) = bifurcation_rows(path)
+    assert "+55.0%" in row["note"] and "unreliable" in row["note"]
+
+
 def test_bifurcation_rows_without_table_report_info(tmp_path):
     rows = bifurcation_rows(tmp_path / "missing.csv")
     assert [r["status"] for r in rows] == ["INFO"]

@@ -46,7 +46,8 @@ from src.plots import (
 )
 from src.river_network import outflow_crossing_mask
 from src.postprocessing import compute_max_inundation, read_land_bed_level
-from src.mesh_model import set_regular_grid
+from src.mesh_model import QTR_FILE, set_regular_grid
+from src.river_exit import add_exit_levels
 from src.river_burn import build_centerline_cells_regular
 from src.sfincs_map import model_mesh
 from src.grid import load_grid_def
@@ -171,7 +172,7 @@ sf.water_level.write()
 # ── river discharge forcing: mean discharge, constant over time ──
 river_ds = xr.open_dataset(river_forcing_path, decode_times=False)
 # Crossings on a seed that flows out of the network (rule 08's
-# 'seed_flows_out') inject nothing -- they are free-outflow boundaries.
+# 'seed_flows_out') inject nothing -- they are river boundaries.
 active = river_ds.has_glofas.values.astype(bool) & ~outflow_crossing_mask(
     river_ds, gpd.read_file(river_network_path)
 )
@@ -224,6 +225,11 @@ else:
         f"Discharge forcing: {len(crossings_filt)}/{n_active} source point(s) at mean discharge, held constant"
     )
 sf.discharge_points.write()
+add_exit_levels(
+    spin_up_root,
+    pd.read_csv(snakemake.input.river_exit_rating, dtype={"reach_id": str}),
+    skeleton_root / QTR_FILE,
+)
 
 # ── chunks: hand-written sfincs.inp, run, steady test ──
 # Chunk 1 is a cold start from the skeleton's inifile; every later chunk
