@@ -333,7 +333,7 @@ streaming rows in blocks of 20 M pixels.
 
 | setting | value |
 |---|---|
-| cell size `dx` | `sfincs.grid.resolution_m` (100 m) for every basin; `resolution_overrides_m` per basin (`4267691: 150`) to fit memory |
+| cell size `dx` | `sfincs.grid.resolution_m` (100 m) for every basin; `resolution_overrides_m` per basin (none set); the mesh cells are this frame cell times powers of two |
 | subgrid pixel | `dx / sfincs.subgrid.nr_subgrid_pixels` (10 m at the defaults); channels narrower than a cell live in the subgrid tables |
 | orientation | axis-aligned (north-up), `rotation` 0 |
 | extent | the delta polygon's bounds floored/ceiled to multiples of `dx`, so every cell the polygon touches exists and the active mask (`all_touched`) can include it |
@@ -368,7 +368,7 @@ without and with these widths. Reach ids are normalised with `str(int(float(x)))
 
 Rule 08, in order: fix T-junction tails; walk downstream from the rule 07d
 crossings; turn seeds fed from inside the network into outflows; trim seeds to
-the domain; write the delta-outline outflow points (reaches crossing the delta
+the domain; end every flow path where it enters wide open sea; write the delta-outline outflow points (reaches crossing the delta
 outline that are no seed, mouth or bifurcation, later the SFINCS outflow
 boundary, mask 3); drop reaches without any width; swap `width`/`max_width`
 where `max_width < width` (the 30 m `max_width` fill value is never swapped in);
@@ -378,9 +378,32 @@ the width is not manual (`src.river_network.apply_swot_median_width`; rules 05,
 07d and 19a use the same width); raise mouth widths to their widest upstream neighbour; accumulate
 `bankfull_discharge_m3s` into `bankfull_discharge_acc_m3s`. At a bifurcation
 discharge splits in proportion to arm width only (equally if all widths are
-zero); canal arms (SWORD lakeflag 2 on the arm's chain to the next junction,
-plus `river_processing.canal_routing.force_exclude`) get no share unless every
-arm is a canal.
+zero). A canal arm (SWORD lakeflag 2 on the arm's chain to the next junction,
+plus `river_processing.canal_routing.force_exclude`; not where every arm is a
+canal) and every reach fed only through it leave the network
+(`network_edit: canal`, `src.river_network.reaches_fed_only_through`): they are
+neither burned, walled nor routed. Then a minor arm, routed less than
+`river_processing.minor_arm.max_discharge_m3s` (100 m³/s) below a parent where
+that is under `parent_fraction` (10 %) of the parent's discharge (parent above
+1,000 m³/s), leaves with the reaches fed only through it
+(`network_edit: minor arm`, `src.river_network.minor_arms`), repeated until none
+is left; every kept reach carries discharge.
+
+Open sea (`river_processing.open_sea_stop`, `src.open_sea`): SWORD carries
+reaches on through estuaries, bays and dammed-off lakes that the land-use sea
+class (200, rule 05) already makes sea, and there neither the Manning bed nor
+the side-arm cap of rule 11 applies (1248635: the Oosterschelde arms). The
+land-use source is resampled by mode to a 100 m grid; sea 8-connected to the
+grid edge gets a local width of twice the distance to the nearest other cell.
+Sampled every 50 m downstream, a flow path ends at the first point from which
+it runs 1 km through sea at least `min_width_m` (2 km) wide; the reach keeps
+200 m beyond it, as SWORD's mouth reaches run past the coastline (150-250 m in
+six basins), and the reaches no seed reaches any more leave the network
+(`network_edit: open sea`, the cut reach `open sea, trimmed`). Narrower sea does
+not cut: in 1416812 the sea class runs up a tidal channel up to about 1 km wide
+for 40 km, and a 1 km threshold would already drop one of its three
+bifurcations. Of six basins, the cut changes 1248635 (14 reaches, 133 km of 795
+km) and 3279946 (one reach at a mouth, 3 km).
 
 ## River depth and crest calibration
 
@@ -391,7 +414,7 @@ and subgrid set-up, production weir geometry) then runs twice:
 | round | weir | channel | sea boundary | purpose |
 |---|---|---|---|---|
 | 0 | -- | estimated bed | -- | river bed (no SFINCS run) |
-| 1 | every edge at `weir_crest_m` (1000 m) | burned bed | storm tide at the FLOPROS coastal RP, ramped in and held | crest per weir edge |
+| 1 | every edge at `weir_crest_m` (1000 m) | burned bed | storm tide at the FLOPROS coastal RP, ramped in and held | crest per weir edge; written but not run with `crest_source: gvf` |
 | 2 | production crests | as round 1 | as round 1 | verification: reports overtopped edges, changes nothing; runs only with `verify_crests: true` |
 
 Both SFINCS rounds ramp the sea and the rivers to their design levels and hold
@@ -400,9 +423,8 @@ them:
 - sea: every station from the calm level to its storm tide at the FLOPROS
   coastal return period over `ramp_hr`, with the rivers' half-cosine weight,
   then held to the run end; the sea starts calm. The held level fills bays and
-  lagoons and stands at the dike when the river peak arrives, independent of
-  `T_walled`; the event runs' storm-tide wave touches its peak for about an
-  hour at the boundary. The arrival time of the river at the
+  lagoons and stands at the dike whenever the river peak arrives; the event
+  runs' storm-tide wave touches its peak for about an hour at the boundary. The arrival time of the river at the
   mouth is checked on the river-only event run (`analysis/travel_time.py`,
   docs/river_depth_gvf.md);
 - rivers: each crossing from its reach's mean discharge (the flow that holds the
@@ -412,33 +434,23 @@ them:
   `0.5 (1 − cos πs)` used for every river forcing (`src.river_forcing.cosine_ramp`),
   then held to the run end.
 
-The run lasts `ramp_hr + max(T_walled, settle_factor × L²/D) +
-calibration_margin_hr` (`run_length.method: settle`; `settle_factor` 1.75, margin
-12 h), so the full discharge reaches the coast and every level settles before the
-run ends; `method: walled` drops the settling term. `L²/D` is the diffusive
-settling time of each crossing's mainstem, `D = Q / (2 W S)` the median hydraulic
-diffusivity, `S` the walled surface slope floored at `settle_slope_floor`
-(`src.river_profile.settle_time_hr`). `T_walled`
-is the slowest travel time from a crossing to its network end with the whole
-calibration discharge in the channel (no overtopping), along the crossing's mainstem
-(the larger-discharge arm at each bifurcation) on round 0's bed (steady GVF level, sea
-held at the highest station level; `src.river_profile.walled_travel_time`). Per node
-the wave speed follows the regime, from the linearised friction rate
-`r = g n² u / h^(4/3)` against the ramp `T = ramp_hr`: where `r·T` is below
-`wave_regime_rT[0]` (0.3) friction acts slower than the forcing changes, and the
-change travels as a gravity wave, `u + √(gh)` (wide, deep, slow reaches: 1248635's
-Meuse water bodies, 10 m deep at 0.015 m/s, `r·T` ≈ 0.15); elsewhere it takes the
-kinematic speed `5/3·u`, the in-bank flood-wave speed of a wide Manning channel,
-which is also the slower one in the transition up to `wave_regime_rT[1]` (3)
-(1248635 Waal, `r·T` ≈ 12). The kinematic speed alone gave 516 h on 1248635's
-80 km Meuse path, the regime speed 51 h. All-kinematic and all-gravity times are
-logged for comparison. Round 1 settled within about 4 h of `ramp_hr + T_walled`
-on 2433835 (64 km path, `T_walled` 6 h); on 3279946 (288 km, `T_walled` 34 h)
-the upper 150 km still rose 0.2–0.8 m 24 h in, which the settling term covers
-(steady after 21 h of 65 h on 2433835 and 171 h of 219 h on 3279946). Runs
-longer than `calibration_max_days` fail. After each round,
-`steady_check` warns when centreline cells still rose more than `tol_m` over the
-last `window_hr`.
+The run lasts `ramp_hr + calibration_run.first_hr` (6 + 36 h) and then continues
+from its restart (water levels and fluxes) in parts of `chunk_hr` (48 h) while a
+centreline cell's rise still to come exceeds `steady_check.tol_m` (5 cm), at most
+`calibration_run.max_days` (30 d) in all; a round still not steady there warns,
+or fails with `steady_check.fail`. No travel or settling time is estimated: steep
+rivers settle within hours (2209166: steady in the first 12 h, against a
+diffusive settling time L²/D of 51 h), rivers under a storm-tide backwater only
+after days (3279946: about 180 h, against an L²/D of 75 h), and no single scale
+predicts both. The rise still to come is extrapolated from the cell's last three
+`window_hr` (12 h) means, so `first_hr` is at least 36 h: with the last two rises
+d1, d2 and ratio r = d2/d1, capped at `ratio_max` (0.9), the rest is d2 r/(1 − r)
+(`src.sfincs_run.remaining_rise_m`). On 3279946 the rise shrank by a factor 0.73
+per 12 h, so a cell rising 5 cm over the last window still had about 14 cm to go.
+The forcing, held after the ramp, spans `max_days`. Earlier parts keep their
+maps as `sfincs_map_chunkNN.nc`; `sfincs_map.nc` holds the last part, with
+`zsmax` over the whole run (`src.sfincs_map.fold_max_fields`). The spin-up (rule
+13a) runs the same way in `spinup.chunk_hr` parts with its own `spinup.max_days`.
 
 **Time-step factor and stability.** Every run of a basin uses one
 `sfincs.alpha`: 0.5, or the basin's entry in `sfincs.alpha_overrides`. Rule 11 sets it for calibration and rule 12a writes it
@@ -498,7 +510,7 @@ computed with.
   locks, which open in floods.
 - *Discharge.* GloFAS discharge at the seed crossings, accumulated through the
   network like the calibration discharge (summed at confluences, width split at
-  bifurcations, canal arms excluded): `bankfull_discharge_m3s` with
+  bifurcations): `bankfull_discharge_m3s` with
   `design_discharge: bankfull` (default), `mean_discharge_m3s` with `mean`. The
   depth hangs below the mean-flow level, so `bankfull` treats that level as the
   bankfull stage: the bed sits lower by `h_bankfull − h_mean` than with `mean`.
@@ -523,8 +535,8 @@ computed with.
   boundaries but through a bifurcation or confluence only along the largest-Q
   path, so an arm keeps its own width; raw node widths give ±5 m bed jumps
   (4267691: 172 steps > 3 m), and the per-reach scaling alone steps the width
-  at reach ends. Nodes with
-  Q ≤ `q_min_m3s` (1.0) take `h = c W^b` fitted to the others. A node shared
+  at reach ends. A node without
+  discharge stops the run (rule 08 leaves none). A node shared
   by reaches takes the discharge of the largest-Q one, as it takes that path's
   slope.
 - *Branch nodes* (three or more reaches meet: bifurcations, confluences): the
@@ -576,7 +588,13 @@ in it (Rhine at RP 1000: 43 m above the downstream level).
 with `freeboard_m` 0. Round 1 has no overbank relief, so its maximum level holds
 the calibration discharge and storm tide including coastal amplification. An
 edge whose water side never wets takes the coastal crest. Crests are rounded up
-to the next centimetre (`src.surge.ceil_crest`), and `sfincs.weir` is rewritten at
+to the next centimetre (`src.surge.ceil_crest`). With `crest_source: gvf`, round 1 is
+written but not run and
+`crest = ceil_cm(max(GVF(water side) + gvf_crest_buffer_m, coastal storm tide) + freeboard_m)`:
+the water side takes the 1D GVF level (`src.gvf_network`) of the nearest node in its own
+channel-water component, none where its cell bed is not below that level; the coastal storm
+tide is the inverse-distance (1/d) mean of the `coastal_crest_stations` nearest stations'
+storm tide at the FLOPROS coastal RP, without coastal amplification. `sfincs.weir` is rewritten at
 1 cm (`src.sfincs_run.write_weir_file`) because hydromt-sfincs writes 0.1 m.
 Crests are calibrated at present-day sea level. SFINCS keeps a weir face only if
 its crest is above the face's subgrid minimum level (`uv_zmin`); a lower face
@@ -597,8 +615,8 @@ swung 0.3-0.85 m per step at alpha 0.25 and set off the instability at 0.5.
 Rule 11 lowers them once, after the crests are set
 (`src.protection_weir.cap_pocket_cells`, `river_depth_modelling.pocket_cap`):
 - **Which cells:** cells on either side of a weir edge of which some, but less
-  than `max_wet_area_m2` (3,000 m²), lies below crest + d for some d in
-  `overtopping_m` (0.02-0.5 m).
+  than `max_wet_fraction` (0.3) of the cell's area, lies below crest + d for
+  some d in `overtopping_m` (0.02-0.5 m).
 - **What changes:** their subgrid pixels above crest − `below_crest_m` (0) are
   lowered to that level. The crest is the lowest of the cell's weir edges.
   Pixels below it are kept.
@@ -725,8 +743,17 @@ the mean over the surge stations of the storm-tide peak level at its
 `surge_rp_yr`, else of the calm level, both plus its `slr_m` × fingerprint
 (`src.event_timing.scenario_sea_level_m`):
 - river: the walled travel time (`src.river_profile.walled_travel_time`) at
-  the routed bankfull discharge, the wave speed per node chosen against the
-  rise time `travel_wave_ramp_hr` (6 h). Above bankfull the extra flow spills
+  the routed bankfull discharge, with the whole discharge in the channel along
+  the mainstem (the larger-discharge arm at each bifurcation) on rule 11's bed.
+  Per node the wave speed follows the regime, from the linearised friction rate
+  `r = g n² u / h^(4/3)` against the rise time `T = travel_wave_ramp_hr` (6 h):
+  where `r·T` is below `wave_regime_rT[0]` (0.3) friction acts slower than the
+  forcing changes, and the change travels as a gravity wave, `u + √(gh)` (wide,
+  deep, slow reaches: 1248635's Meuse water bodies, 10 m deep at 0.015 m/s,
+  `r·T` ≈ 0.15); elsewhere it takes the kinematic speed `5/3·u`, which is also
+  the slower one in the transition up to `wave_regime_rT[1]` (3) (1248635 Waal,
+  `r·T` ≈ 12). The kinematic speed alone gave 516 h on 1248635's 80 km Meuse
+  path, the regime speed 51 h. Above bankfull the extra flow spills
   onto the floodplain and the peak travels at the bankfull channel speed; the
   estimate matched the SFINCS mouth-discharge plateau on the Ebro and Chao
   Phraya (`docs/river_depth_gvf.md`). A higher sea slows the wave over the

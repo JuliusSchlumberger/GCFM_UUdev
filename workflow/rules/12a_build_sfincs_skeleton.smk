@@ -12,19 +12,11 @@ rule build_sfincs_skeleton:
     input:
         domain_gpkg       = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_domain.gpkg"),
         sfincs_grid = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_sfincs_grid.json"),
-        # Native-resolution conditioned (post-monotonicity) elevation, not the raw merged DEM.
-        elevation_conditioned = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_elevation_conditioned.tif"),
-        # Burned channel (rule 11) on the subgrid pixel grid (the script raises
-        # otherwise), and its per-cell mean for the main-grid "dep".
-        river_burned_subgrid = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_river_burned_subgrid.tif"),
+        # Burned channel (rule 11), per-cell mean for the frame's "dep".
         river_burned_dem_sfincs_grid = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_river_burned_dem_sfincs_grid.tif"),
-        # Pocket cells beside the weir lowered to their crest (rule 11), on the subgrid pixel grid.
-        pocket_cap_subgrid = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_pocket_cap_subgrid.tif"),
         elevation_conditioned_sfincs_grid = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_elevation_conditioned_sfincs_grid.tif"),
         river_elevation_max = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_river_elevation_max.json"),
         coastal_protection_weir = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_coastal_protection_weir.gpkg"),
-        # Native resolution, subgrid table only.
-        roughness         = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_roughness.tif"),
         # Plot background only; the water-level boundary uses landuse_on_grid.
         land_mask_on_grid = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_land_mask_on_grid.gpkg"),
         river_network     = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_river_network_depth_estimated.gpkg"),
@@ -34,10 +26,10 @@ rule build_sfincs_skeleton:
         # On this model's grid: main "manning" field and weir diagnostics.
         landuse_on_grid   = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_landuse_on_grid.tif"),
         roughness_on_grid = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_roughness_on_grid.tif"),
-        # zsini: sea cells on this model's grid (no reprojection); rule 11's
-        # steady mean-discharge level on the bed for the channel cells.
+        # zsini: sea pixels on rule 11's paint grid (no reprojection); rule 11's
+        # steady mean-discharge level on the bed for the channel pixels.
         zsini_sea_cells   = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_zsini_sea_cells_on_grid.tif"),
-        # Rule 11's production subgrid table, copied when this model's mask is identical.
+        # Rule 11's production mesh (sfincs.nc) and subgrid table, copied.
         calibration_subgrid = calibration_subgrid_files(),
         river_bed_nodes   = results_path("{basin_id}/preprocessing_inputs/visuals/11_calibration/river_bed/{basin_id}_river_bed_nodes.csv"),
         # Only calm_sea_level_m/coastal_protection_crest_m and bankfull_discharge_m3s/
@@ -63,10 +55,9 @@ rule build_sfincs_skeleton:
         plot_coastal_protection_weir = figure_path("15_build_coastal_weir.png"),
     params:
         resolution_m       = lambda wildcards: grid_resolution_m(wildcards.basin_id),
-        nr_subgrid_pixels  = config["sfincs"]["subgrid"]["nr_subgrid_pixels"],
-        nr_levels          = config["sfincs"]["subgrid"]["nr_levels"],
-        nrmax              = config["sfincs"]["subgrid"]["nrmax"],
         advection          = config["sfincs"]["advection"],
+        viscosity          = config["sfincs"]["viscosity"],
+        friction2d         = config["sfincs"]["friction2d"],
         alpha              = lambda wildcards: basin_alpha(wildcards.basin_id),
         inputs_dir        = lambda wildcards: results_path(f"{wildcards.basin_id}/preprocessing_inputs"),
         skeleton_root      = lambda wildcards: results_path(f"{wildcards.basin_id}/sfincs_skeleton"),

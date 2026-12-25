@@ -54,8 +54,8 @@ from _common import REPO_ROOT, script_parser, site_path
 from _upstream_profile import mainstem_path, path_nodes
 from matplotlib.collections import LineCollection
 from matplotlib.colors import BoundaryNorm, ListedColormap
-from scipy.spatial import cKDTree
 from src.figure_style import map_axes, panel_letters, save_figure, write_caption
+from src.sfincs_map import model_mesh, nearest_active_cells, read_map
 
 sys.path.insert(0, str(REPO_ROOT / "workflow"))
 
@@ -147,14 +147,8 @@ def _beside_channel(path, crs, x, y, tx, ty, width_m, offset_m) -> np.ndarray:
 
 
 def _last_frame_at(map_path, x, y) -> np.ndarray:
-    with xr.open_dataset(map_path) as ds:
-        active = ds["msk"].values > 0
-        n_idx, m_idx = np.nonzero(active)
-        _, k = cKDTree(np.c_[ds["x"].values[active], ds["y"].values[active]]).query(
-            np.c_[x, y]
-        )
-        frame = ds["zs"].isel({ds["zs"].dims[0]: -1}).values
-    return frame[n_idx[k], m_idx[k]]
+    cells, _ = nearest_active_cells(model_mesh(Path(map_path).parent), x, y)
+    return read_map(map_path, "zs", cells).values[-1]
 
 
 def compute_nodes(basin_id: str, cfg: dict, river: str) -> pd.DataFrame:
@@ -246,29 +240,29 @@ def compute_sfincs_froude(basin_id: str, scenario: str) -> dict | None:
         / "sfincs_map.nc"
     )
     with xr.open_dataset(path) as ds:
-        if "vmax" not in ds:
-            log.warning(
-                f"{basin_id} {scenario}: no vmax in the map (sfincs.simulation.storevelmax: 0)"
-            )
-            return None
-        zb = ds["zb"].values
-        tdim = ds["vmax"].dims[0]
-        fr = np.full(zb.shape, np.nan)
-        hmax = np.full(zb.shape, np.nan)
-        for i in range(ds.sizes[tdim]):
-            h = ds["zsmax"].isel({tdim: i}).values - zb
-            v = ds["vmax"].isel({tdim: i}).values
-            with np.errstate(invalid="ignore", divide="ignore"):
-                f = np.where(h > 0.1, v / np.sqrt(G_MS2 * np.maximum(h, 0.1)), np.nan)
-            fr = np.fmax(fr, f)
-            hmax = np.fmax(hmax, h)
-        wet = np.isfinite(fr)
-        return {
-            "x": ds["x"].values[wet],
-            "y": ds["y"].values[wet],
-            "fr": fr[wet],
-            "hmax": hmax[wet],
-        }
+        has_vmax = "vmax" in ds
+    if not has_vmax:
+        log.warning(
+            f"{basin_id} {scenario}: no vmax in the map (sfincs.simulation.storevelmax: 0)"
+        )
+        return None
+    zb = read_map(path, "zb")
+    if zb.ndim > 1:
+        zb = zb.isel({zb.dims[0]: -1})
+    h = read_map(path, "zsmax").values - zb.values
+    v = read_map(path, "vmax").values
+    with np.errstate(invalid="ignore", divide="ignore"):
+        f = np.where(h > 0.1, v / np.sqrt(G_MS2 * np.maximum(h, 0.1)), np.nan)
+    fr = np.nanmax(np.where(np.isfinite(f), f, -np.inf), axis=0)
+    fr = np.where(np.isfinite(fr), fr, np.nan)
+    hmax = np.fmax.reduce(h, axis=0)
+    wet = np.isfinite(fr)
+    return {
+        "x": zb["x"].values[wet],
+        "y": zb["y"].values[wet],
+        "fr": fr[wet],
+        "hmax": hmax[wet],
+    }
 
 
 def compute(basin_id: str, river: str) -> None:

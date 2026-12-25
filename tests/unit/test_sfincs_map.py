@@ -5,7 +5,15 @@ import struct
 import numpy as np
 import pytest
 import xarray as xr
-from src.sfincs_map import MapCells, max_over_time, model_mesh, same_mesh
+from src.sfincs_map import (
+    MapCells,
+    fold_max_fields,
+    max_over_time,
+    model_mesh,
+    nearest_active_cells,
+    read_map,
+    same_mesh,
+)
 from src.sfincs_restart import read_restart_zs, write_restart_zs
 
 X0, Y0, DX, NMAX, MMAX = 1000.0, 2000.0, 50.0, 4, 6
@@ -130,3 +138,45 @@ def test_restart_of_another_mesh_is_rejected(tmp_path):
     _rst(tmp_path / "a.rst", np.zeros(5))
     with pytest.raises(ValueError, match="another mesh"):
         read_restart_zs(tmp_path / "a.rst", model_mesh(tmp_path))
+
+
+def test_read_map_takes_the_nearest_active_cell_frame_by_frame(tmp_path):
+    _regular_model(tmp_path, _mask())
+    mesh = model_mesh(tmp_path)
+    zs = np.random.default_rng(1).random((4, NMAX, MMAX)).astype(np.float32)
+    zs[2, 3, 5] = -99999.0
+    _regular_map(zs).to_netcdf(tmp_path / "sfincs_map.nc")
+    # A point in the inactive corner cell (0, 0) goes to an active neighbour.
+    cells, dist = nearest_active_cells(
+        mesh, [X0 + 0.5 * DX, X0 + 5.5 * DX], [Y0 + 0.5 * DX, Y0 + 3.5 * DX]
+    )
+    assert mesh.active[cells].all() and dist[0] > 0 and dist[1] == 0
+    out = read_map(tmp_path / "sfincs_map.nc", "zs", cells)
+    assert out.dims == ("time", "cell")
+    assert np.array_equal(
+        out.values[:, 0], zs[:, mesh.n[cells[0]] - 1, mesh.m[cells[0]] - 1]
+    )
+    assert np.isnan(out.values[2, 1]) and np.isfinite(out.values[[0, 1, 3], 1]).all()
+    assert np.array_equal(out["x"].values, mesh.x[cells])
+
+
+def test_fold_max_fields_keeps_the_higher_maximum_and_dry_fill(tmp_path):
+    def write(path, zsmax):
+        xr.Dataset(
+            {
+                "zsmax": (
+                    ("timemax", "nmesh2d_face"),
+                    np.array([zsmax], dtype=np.float32),
+                ),
+                "zvolmax": (
+                    ("timemax", "nmesh2d_face"),
+                    np.array([zsmax], dtype=np.float32),
+                ),
+            }
+        ).to_netcdf(path, engine="netcdf4")
+
+    write(tmp_path / "early.nc", [2.0, 1.0, -99999.0, -99999.0])
+    write(tmp_path / "late.nc", [1.5, 1.2, 0.3, -99999.0])
+    fold_max_fields(tmp_path / "late.nc", tmp_path / "early.nc")
+    with xr.open_dataset(tmp_path / "late.nc", mask_and_scale=False) as ds:
+        assert np.allclose(ds["zsmax"].values[0], [2.0, 1.2, 0.3, -99999.0])

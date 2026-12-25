@@ -98,13 +98,26 @@ river_processing:
   width_qa:  # rule 08 (and 07): SWORD width checks
     max_width_fill_m: 30.0          # SWORD max_width fill value: never swapped into width (Waal: 389 m width, 30 m max_width)
     width_source: swot_p50          # channel width for rules 05 (sea-fill barrier), 07d, 08 and 19a: sword (SWORD width) or swot_p50 (SWOT median observed width, SWORD width where SWOT has none; manual widths always win)
-  canal_routing:  # rule 08/11 discharge accumulation: canals get no share at a bifurcation
-    auto: true                      # arm excluded if it, or its chain to the next junction, is a SWORD canal (lakeflag 2) and a sibling arm is not (see src.river_network.canal_excluded_arms)
-    force_exclude:                  # reach ids always excluded when they are a bifurcation arm
+  canal_routing:  # rule 08: a canal arm and every reach fed only through it leave the network (src.river_network.reaches_fed_only_through)
+    auto: true                      # arm is a canal if it, or its chain to the next junction, is a SWORD canal (lakeflag 2) and a sibling arm is not (see src.river_network.canal_excluded_arms)
+    force_exclude:                  # reach ids always treated as canal when they are a bifurcation arm
       - 23261000641                 # 1248635: Amsterdam-Rijnkanaal leaving the Waal at Tiel (not canal-flagged in SWORD)
-    force_include: []               # reach ids never excluded by the automatic rule
+    force_include: []               # reach ids never treated as canal by the automatic rule
+  minor_arm: {max_discharge_m3s: 100.0, parent_fraction: 0.1}  # rule 08: a bifurcation arm routed less than max_discharge_m3s (bankfull, width split), where that is below
+                                    # parent_fraction of its parent's discharge, leaves the network with every reach fed only through it (src.river_network.minor_arms)
   split_override: {}                # rules 08/11 discharge accumulation: {bifurcating reach id: {arm reach id: share}} replaces the width share there
-                                    # (every arm, shares summing to 1); the remedy when rule 11's bifurcation_check stops on a bifurcation the network cannot fix
+                                    # (every arm, shares summing to 1); for a bifurcation the network cannot fix (round1/bifurcation_split.csv shows SFINCS's split)
+  split_width_exponent: 1.67        # rules 08/11 (and the analysis routing): a bifurcation arm's share ~ width**b (Manning at equal depth and slope: b = 1)
+  narrow_stretch_width_m: 30        # rule 08: a stretch between junctions holding a reach narrower than this takes its length-weighted mean width
+  min_channel_width_m: 15           # rule 08: stretches still narrower than this are dropped, then the dead ends they leave (seed reaches never; rule 08 stops instead)
+  open_sea_stop:  # rule 08: a flow path ends where it runs persist_m through open sea (land-use 200, connected to the domain edge) at least min_width_m wide
+                  # (2 x distance to the shore, on a cell_m grid); reaches beyond leave the network (src.open_sea.stop_at_open_sea)
+    enabled: true
+    min_width_m: 2000               # narrower sea (tidal channels the sea class runs up, 1416812: up to ~1 km) does not cut
+    persist_m: 1000
+    stub_m: 200                     # the cut reach runs on this far into the sea, as SWORD's mouth reaches do (150-250 m in six basins)
+    cell_m: 100                     # grid of the sea-width map (the land-use source resampled by mode)
+    step_m: 50                      # sampling interval along each reach
   water_surface:  # rule 10: river water surface from FathomDEM and its slope (src/water_surface.py); conditions the DEM channels, sets the zsini river cells and the river bed's level and slope
     node_spacing_m: 500             # node spacing along each reach (rules 10 and 11 share the network)
     median_half_window_m: 1000      # median of the water centreline pixels (landuse.water_code) within this distance of each node (drops stray peaks and dips; islands are skipped)
@@ -131,34 +144,29 @@ river_processing:
       velocity_head: true           # true: depth at the friction slope S_surface - d(u^2/2g)/dx (src.river_bed.velocity_head_depth); false: at the surface slope
       width_smoothing_m: 5000       # running median then mean of SWORD node widths along the network, across reach boundaries; raw node widths give +-5 m bed jumps (4267691: 172 steps > 3 m)
       bathymetry_handover_m: 5000   # river bed blends linearly into GEBCO bathymetry (wide sea-class nodes) over this distance
-      q_min_m3s: 1.0                # at or below: depth from the width-depth fit of the other nodes
       bathymetry_margin_m: 0.1      # a water-body node is GEBCO bathymetry where the DEM lies this far below GEBCO's shallowest clamp
       froude_cap: 0.95              # GVF forward solve: depth held where the Froude number would exceed this (src.gvf_solver)
       gvf_max_step_m: 50            # GVF forward solve: largest RK4 substep along the channel
       bed_method: manning           # manning | manning_sea_inversion: on unresolved nodes that reach the sea, h = c * W^b with c set so the GVF level from the sea meets the surface
       slope_resolved_min: 3.0e-5    # manning_sea_inversion: surface slope above which the Manning depth is used
       inversion_width_exponent_fallback: 0.4  # manning_sea_inversion: b in h = c * W^b when fewer than 3 resolved nodes fit it
-    # Rounds 1-2 run ramp_hr + T_walled + calibration_margin_hr: T_walled is the slowest
-    # walled (no overtopping) travel time at the calibration discharge from a forcing point to
-    # its network end (src.river_profile.walled_travel_time): per node the gravity speed
-    # u + sqrt(g h) where friction acts slower than the ramp, else the kinematic 5/3 u.
-    calibration_margin_hr: 12       # SFINCS round 1 reached steady state up to 4 h after ramp + T_walled (2433835)
-    wave_regime_rT: [0.3, 3.0]      # r * ramp_hr with r = g n^2 u / h^(4/3): below the first, inertial (gravity speed; wide, deep,
-                                    # slow reaches, 1248635 Meuse ~0.15); from the first, kinematic (above the second frictional,
-                                    # in between a transition taking the slower, kinematic speed; 1248635 Waal/Lek ~12)
-    run_length:                     # walled: ramp_hr + T_walled + margin; settle: T_walled replaced by max(T_walled,
-      method: settle                # settle_factor x L^2/D), D = Q / (2 W S) the median hydraulic diffusivity on each
-      settle_factor: 1.75           # crossing's mainstem, S its walled surface slope floored at settle_slope_floor
-      settle_slope_floor: 1.0e-5    # (src.river_profile.settle_time_hr)
-    calibration_max_days: 10        # longer runs fail: raise it or check the bed
-    steady_check: {window_hr: 12, tol_m: 0.05, fail: false}  # centreline cells whose window_hr mean rose more than tol_m over the run's last
-                                    # window_hr: a warning, or an error with fail: true; numbers in round{i}/steady_check.csv
+    calibration_run: {first_hr: 36, chunk_hr: 48, max_days: 30}  # rounds 1-2: ramp_hr + first_hr (at least 3 x steady_check.window_hr), then
+                                    # restarts of chunk_hr each until steady_check passes, at most max_days in all (the spin-up has spinup.max_days)
+    wave_regime_rT: [0.3, 3.0]      # r * T with r = g n^2 u / h^(4/3), T the rise time (rule event_timing, analysis/travel_time.py): below the
+                                    # first, inertial (gravity speed; wide, deep, slow reaches, 1248635 Meuse ~0.15); from the first, kinematic
+                                    # (above the second frictional, in between a transition taking the slower, kinematic speed; 1248635 Waal/Lek ~12)
+    steady_check: {window_hr: 12, tol_m: 0.05, ratio_max: 0.9, fail: false}  # rule 11: centreline cells whose rise still to come, extrapolated from the
+                                    # last three window_hr means (ratio of the last two rises, capped at ratio_max), exceeds tol_m: the round continues
+                                    # for another calibration_run.chunk_hr; still not steady at calibration_run.max_days: a warning, or an error with
+                                    # fail: true; numbers in round{i}/steady_check.csv. Spin-up (13a): window_hr mean change over tol_m
+    side_arm_cap: {tol_m: 0.5, max_iterations: 8}  # round 0: a side arm (not the widest arm with a share) whose deepest reach down to the next junction is more than tol_m deeper than
+                                    # its parent (median depth below rule 10's surface per reach) gets its share scaled by (h_parent / h_arm)**(5/3), the rest to
+                                    # the widest arm; routing and bed redone until none is
+    crest_source: round1            # river weir crests from round 1's SFINCS water level (round1) or from the 1D GVF (gvf: round 1 is built but not run)
+    gvf_crest_buffer_m: 0.05        # crest_source gvf: added to the GVF level on a river edge's water side
+    coastal_crest_stations: 3       # crest_source gvf: coastal crest = inverse-distance mean of the storm tide at the FLOPROS RP of this many nearest stations
     verify_crests: false            # run round 2 (production crests, reports overtopped edges); false: round 1 only
     depth_scale: 1.0                # sensitivity only: the burned depth below rule 10's surface is multiplied by this (1.0 = the estimated bed)
-    bifurcation_check:              # round 1 (walled, steady): SFINCS cross-sections across each arm of every bifurcation on the seeds' widest paths; end-of-run
-                                    # discharge share per arm against the routed share, in round1/bifurcation_split.csv
-      max_share_error: 0.05         # larger |SFINCS share - routed share| stops rule 11: fix the river network (arm alignment, widths), or set river_processing.split_override
-      accepted: []                  # parent reaches whose mismatch is known and accepted until the network is revised
     ramp_hr: 6.0                    # half-cosine ramp, then held to the run end: every crossing from its mean discharge (the flow that holds zsini's river level, src.river_bed mean_level_m) to the calibration discharge, and every sea station from the calm level (where the sea starts) to its storm tide at the coastal protection RP. A step to the full (often many-times-bankfull) discharge sends a front that can oscillate for the whole run.
     weir_crest_m: 1000.0            # confinement weir crest (m) for round 1 -- effectively never overtopped
     # ── weir-building params (used by modelled_depth_estimation every round)
@@ -166,7 +174,7 @@ river_processing:
     unprotected_ocean_wetlands: false # true: wetland/lagoon patches (80 = permanent water/tidal flats, 90 = herbaceous wetland, and 95 = mangroves under ESA WorldCover; src.landuse.OCEAN_WETLAND_CLASSES) sharing a cell edge with the open sea are left on the SEAWARD side of the coastal dike -- the dike runs along their landward edge and they flood freely (still counted as land in flood metrics). false: the dike follows the open-sea (200) boundary.
     weir_par1: 0.6                    # SFINCS weir discharge coefficient Cd (0.6 = SFINCS's own recommended value). Per metre of weir, with h1/h2 = water level above crest on the high/low side: free flow q = Cd * 1.7049 * h1^1.5 (1.7049 = (2/3)^1.5 * sqrt(g)); submerged (h2 > 2/3 h1) q = Cd * h2 * sqrt(2g (h1 - h2)). No flow while both sides are below the crest. Scales overtopping discharge directly; lower = more throttled flow for the same exceedance
     pocket_cap:                       # cells beside the weir with little wet area just above the crest: SFINCS's explicit weir flux makes their level overshoot every time step once overtopped, at any alpha; their subgrid pixels above crest - below_crest_m are lowered to that level (src.protection_weir.cap_pocket_cells)
-      max_wet_area_m2: 3000           # a cell is a pocket if some but less than this of its 10,000 m2 is wet ...
+      max_wet_fraction: 0.3           # a cell is a pocket if some but less than this fraction of its area is wet ...
       overtopping_m: [0.02, 0.5]      # ... at some level between crest + these two depths
       below_crest_m: 0.0              # pixels above crest - this are lowered to it; > 0 adds that depth times the cell area as storage below the crest
     freeboard_m: 0.0                  # margin added on top of every production weir crest: crest(edge) = max(round-1 water level on the edge's own water side, coastal protection crest) + freeboard_m, rounded UP to the next centimetre (src.surge.ceil_crest). The only margin -- round 1 is still confined by 1000 m walls, so its water level already holds the calibration discharge exactly (the round-up adds 0-0.1 m on top).
@@ -334,19 +342,33 @@ sfincs:
     resolution_m: 100            # main-grid cell size dx (m) for every basin. The subgrid pixel is
                                  # dx / subgrid.nr_subgrid_pixels (10 m at the defaults); channels
                                  # narrower than a cell are carried by the subgrid tables.
-    resolution_overrides_m:      # optional per-basin dx (m), keyed by basin id -- e.g. to keep a
-      4267691: 150               # very large delta within the memory of the machine it is built on
+    resolution_overrides_m: {}   # optional per-basin dx (m), keyed by basin id; a coarser frame gives
+                                 # finer mesh levels (cells are frame x powers of two, src.mesh_build)
     active_mask:  # rules 11 and 12a: exclude cells far above anything the river itself ever reaches
       enabled: true
       elevation_buffer_m: 20.0  # active-cell elevation ceiling = river_elevation_max.json's own
                                  # river_elevation_max_m (rule river_surface, 10, max conditioned centerline
                                  # elevation, always attained at a seed reach) + this buffer
-  advection: 0                   # SFINCS momentum advection (0 off, 1 on); rules 11 and 12a, so calibration
+    mesh:  # quadtree mesh built on the resolution_m frame (src.mesh_build); each size is a target, the
+           # base is the frame cell times the nearest power of two and finer levels halve it until <= target
+      base_cell_m: 400             # coarsest cell, far from channels and coast
+      channel_cell_m: 50           # cells over the burned river channels and their bank buffer
+      channel_bank_buffer_m: 25    # channel refinement reaches this far beyond the burned pixels
+      coast_cell_m: 100            # cells within the coast band
+      coast_band_half_width_m: 500 # coast band = sea/land boundary inside the domain, buffered by this
+      refinement_tile_m: 2000      # channel polygons split into tiles of this size (faster refinement)
+      active_fraction_min: 0.5     # a mesh cell is active when this fraction of its area is active frame cells
+  advection: 0                  # SFINCS momentum advection (0 off, 1 on); rules 11 and 12a, so calibration
                                  # and events match. On, steady channel levels stand up to 7 m above a 1D GVF
                                  # profile along deep sub-cell trenches (Chao Phraya); off, the gap median is
                                  # 0.19 m (Ebro) and 0.25 m (Chao Phraya). Off is also what the rule-11 GVF
                                  # reproduces (no velocity head); see docs/river_depth_gvf.md
-  alpha: 0.5                     # SFINCS time-step factor (fraction of the CFL limit) of every run of a basin (rules 11
+  viscosity: 0                  # SFINCS horizontal viscosity (0 off, 1 on); rules 11 and 12a. On, steady Ebro channel
+                                 # levels at protection Q stand a mean 4.7 cm above the 1D GVF, against 1.9 cm off
+  friction2d: 0                 # SFINCS 2D friction component in the momentum equation (0 off, 1 on); rules 11 and 12a.
+                                 # On, non-aligned subgrid channels stand 4-8 cm above uniform flow (synthetic test)
+                                 # and Chao Phraya levels rise 38 cm on average; off, within 1 cm
+  alpha: 0.5                    # SFINCS time-step factor (fraction of the CFL limit) of every run of a basin (rules 11
                                  # and 12a; spin-up, events and adaptation inherit it from the skeleton)
   alpha_overrides: {}            # per basin id, only where the cause of an instability cannot be fixed
   alpha_reversal_max_m: 1.0      # unstable: a river-network cell's hourly level goes up-down-up or down-up-down with all
@@ -364,6 +386,8 @@ sfincs:
     water_level_jump_min_m: 0.05   # smaller hourly steps are never jumps
   subgrid:                       # always built -- the model relies on it for channels narrower than a cell
     nr_subgrid_pixels: 10        # subgrid pixels per grid cell (must be multiple of 2)
+    pixel_max_m: 10              # rule 11's mesh: each level gets the fewest even pixels per cell side no larger
+                                 # than this (400 m cells 40 x 10 m, 50 m cells 6 x 8.3 m)
     nr_levels: 20                 # water-level bins for subgrid tables; memory scales linearly with this (default: 20)
     nrmax: 2000                  # tile size for subgrid computation (default 2000)
   observation_points:
@@ -408,6 +432,10 @@ metrics:
 
 # ── Snakemake threads per rule (rule_threads, 00_common.smk) ──
 # all = the whole --cores budget; SFINCS rules pass their threads to OMP_NUM_THREADS.
+# SFINCS stops scaling at ~6 threads (docs/running.md, "SFINCS threads and run time"):
+# event runs take 4 each so several run side by side; give --cores in multiples of 4.
+# Rule 11 (calibration runs, subgrid tables), the spin-up and rule 17b (adapted subgrid
+# tables) gate the event runs of a basin or strategy, so they take the whole budget.
 resources:
   threads:
     determine_model_domain:               1
@@ -434,12 +462,12 @@ resources:
     analysis_preprocess:                  1
     analysis_calibration:                 1
     analysis_run_event:                   1
-    run_event:                            all
+    run_event:                            4
     compute_flood_metrics:                1
     attribution_mask:                     1
-    adapt_apply_pre:                      1
+    adapt_apply_pre:                      all
     adapt_build_forcing_pre:              1
-    adapt_run_event_pre:                  all
+    adapt_run_event_pre:                  4
     adapt_flood_metrics_pre:              1
     adapt_metrics_post:                   1
     adapt_compare:                        1

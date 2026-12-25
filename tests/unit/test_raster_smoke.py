@@ -210,3 +210,26 @@ def test_float_raster_roundtrip_keeps_nan_and_grid(tmp_path):
     assert np.array_equal(np.isnan(back), np.isnan(arr))
     assert np.allclose(back[~np.isnan(back)], arr[~np.isnan(arr)])
     assert t == transform and crs.to_epsg() == 32631
+
+
+@pytest.mark.parametrize("dtype", ["float32", "uint8", "int16"])
+def test_gtiff_options_round_trip_is_lossless(tmp_path, dtype):
+    from src.raster import gtiff_options
+
+    rng = np.random.default_rng(0)
+    arr = (rng.random((300, 280)) * 100).astype(dtype)
+    path = tmp_path / f"{dtype}.tif"
+    profile = dict(
+        driver="GTiff",
+        width=280,
+        height=300,
+        count=1,
+        dtype=dtype,
+        crs="EPSG:32631",
+        transform=from_origin(0, 3000, 10, 10),
+    )
+    with rasterio.open(path, "w", **profile, **gtiff_options(dtype)) as dst:
+        dst.write(arr, 1)
+    with rasterio.open(path) as src_ds:
+        assert src_ds.compression is not None
+        np.testing.assert_array_equal(src_ds.read(1), arr)

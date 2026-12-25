@@ -12,7 +12,7 @@ from src.mesh_model import (
     QTR_FILE,
     QuadtreeTwin,
     copy_subgrid_table,
-    regular_grid_data,
+    mesh_grid_data,
     regular_mask,
     write_quadtree_inp,
 )
@@ -161,11 +161,11 @@ def test_quadtree_inp_drops_the_regular_grid_files(tmp_path):
     assert np.array_equal(regular_mask(mesh).values, mask)
 
 
-def test_regular_grid_data_returns_mask_and_active_elevation(tmp_path):
+def test_mesh_grid_data_of_a_one_level_mesh_is_its_regular_grid(tmp_path):
     sf, mask = _model(tmp_path)
     sf.write()
     QuadtreeTwin(sf).write(tmp_path / "m", table=False)
-    data = regular_grid_data(tmp_path / "m")
+    data = mesh_grid_data(tmp_path / "m")
     assert np.array_equal(data["mask"].values, mask)
     assert data["dep"].raster.transform == sf.grid.mask.raster.transform
     active = mask > 0

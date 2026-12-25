@@ -48,12 +48,18 @@ def critical_depth(q: float, w: float, fr: float = 1.0) -> float:
 
 
 def normal_depth(q: float, w: float, n: float, s: float) -> float:
-    """Depth at which the Manning friction slope equals ``s``."""
+    """Depth at which the Manning friction slope equals ``s``.
+
+    A discharge too small to reach 0.1 mm depth (flow-accumulation round-off,
+    e.g. 3e-10 m3/s) returns 0.1 mm.
+    """
     if q <= 0:
         return 0.0
     s = max(s, 1e-12)
     f = lambda h: friction_slope(q, w, h, n) - s  # noqa: E731
     lo, hi = 1e-4, 1.0
+    if f(lo) <= 0:
+        return lo
     while f(hi) > 0:
         hi *= 2.0
         if hi > 1e5:

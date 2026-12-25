@@ -29,6 +29,16 @@ FLOAT_GTIFF_COMPRESSION = {
 }
 
 
+def gtiff_options(dtype) -> dict:
+    """Lossless, tiled GeoTIFF creation options for a raster of ``dtype``."""
+    floating = np.issubdtype(np.dtype(dtype), np.floating)
+    return {
+        **FLOAT_GTIFF_COMPRESSION,
+        "predictor": 3 if floating else 2,
+        "BIGTIFF": "IF_SAFER",
+    }
+
+
 def write_float_raster(path: str | Path, arr: np.ndarray, transform, crs) -> None:
     """Write a 2-D array as a float32 GeoTIFF, NaN as FLOAT_NODATA."""
     Path(path).parent.mkdir(parents=True, exist_ok=True)

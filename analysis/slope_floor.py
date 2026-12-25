@@ -3,7 +3,7 @@
 Share of nodes with on_floor in the stored node table (rule 11), then the bed
 re-estimated (rule 11 round 0, design_discharge as configured) at slope_floor
 5e-6, 1e-5 and 2e-5: floor share and the median depth change relative to 1e-5
-over flowing nodes (q > q_min_m3s), and over the flowing nodes on the
+over flowing nodes (q > 0), and over the flowing nodes on the
 floor at either value (the only ones whose depth changes).
 
 Writes slope_floor_summary.csv to <results_dir>/figures/analysis/.
@@ -30,10 +30,9 @@ REFERENCE_FLOOR = 1e-5
 
 def floor_basin(basin_id: str, cfg: dict) -> list[dict]:
     stored = pd.read_csv(basin_paths(basin_id)["node_table"])
-    q_min = float(cfg["river_processing"]["river_depth_modelling"]["bed"]["q_min_m3s"])
     beds = {f: round0(basin_id, cfg, slope_floor=f)[0] for f in FLOORS}
     ref = beds[REFERENCE_FLOOR]
-    flowing = ref.q_m3s > q_min
+    flowing = ref.q_m3s > 0
     rows = []
     for f, bed in beds.items():
         d = bed.depth_m - ref.depth_m

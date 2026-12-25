@@ -140,3 +140,10 @@ def test_build_revision_rejects_a_missing_binary_and_one_without_revision(tmp_pa
     plain.write_bytes(b"MZ\x90\x00no revision here\x00")
     with pytest.raises(ValueError, match="build revision"):
         src.io.sfincs_build_revision(plain)
+
+
+def test_fresh_path_removes_file_and_creates_parent(tmp_path):
+    old = tmp_path / "a.bin"
+    old.write_bytes(b"old")
+    assert not src.io.fresh_path(old).exists()
+    assert src.io.fresh_path(tmp_path / "sub" / "b.bin").parent.is_dir()

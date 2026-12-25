@@ -6,10 +6,12 @@ roughness, subgrid table, observation points and the default zsini.tif.
 
 The skeleton sfincs.inp has no forcing and no tref/tstart/tstop, so it is not
 runnable; build_sfincs and run_spinup reference its geometry files by relative
-path. Every grid input is already on this model's grid (resampled once
-upstream), so nothing is reprojected here; zsini is built from
-zsini_sea_cells_on_grid.tif (sea = calm_sea_level_m) and rule 11's steady
-mean-discharge level on the bed (river channel cells); land = nodata.
+path. The mesh, its cell elevation and the subgrid table are rule 11's
+production ones. The regular grid (resampled once upstream, nothing is
+reprojected here) is the raster frame for the masks, observation points and
+figures. zsini is set per mesh cell on the mesh painted at its finest cell
+size: zsini_sea_cells_on_grid.tif at calm_sea_level_m, river channel pixels at
+rule 11's steady mean-discharge level on the bed, land dry.
 """
 
 import json
@@ -26,12 +28,11 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 import yaml
-from rasterio.transform import Affine
 from shapely.geometry import Polygon
 from hydromt_sfincs import SfincsModel
 
 from src.grid import create_model_grid, load_grid_def
-from src.mesh_model import QuadtreeTwin, copy_subgrid_table
+from src.mesh_model import QTR_FILE, QuadtreeTwin, copy_subgrid_table, mesh_grid_data
 from src.mesh_paint import PaintGrid
 from src.hydromt_sfincs_patch import (
     patch_nearest_extrapolation,
@@ -46,8 +47,8 @@ from src.sfincs_run import (
     write_weir_file,
 )
 from src.plots import plot_initial_water_level, plot_skeleton_maps
-from src.raster import FLOAT_NODATA, dry_isolated_sea_cells, read_on_grid
-from src.river_burn import build_channel_mask_regular
+from src.raster import FLOAT_NODATA, read_on_grid
+from src.river_burn import channel_cells_on_mesh
 from src.observation_points import (
     downstream_reaches,
     nearest_node_distance,
@@ -61,7 +62,7 @@ from src.river_network import (
 )
 from src.surge import read_calm_sea_level_m
 from src.river_depth_calibration import mouth_sections
-from src.water_surface import read_water_surface, river_cells_at_surface
+from src.water_surface import initial_levels_on_mesh, read_water_surface
 
 plt.ioff()
 
@@ -79,10 +80,6 @@ for _name in ("hydromt", "hydromt_sfincs"):
 # ── paths & params ──
 domain_path = Path(snakemake.input.domain_gpkg)
 # Native-resolution conditioned (post-monotonicity) elevation.
-elevation_conditioned_path = Path(snakemake.input.elevation_conditioned)
-# Native resolution, subgrid table only; the regular-grid manning field and
-# weir diagnostics use the grid-aligned rasters (rule grid_align_landuse).
-roughness_path = Path(snakemake.input.roughness)
 roughness_on_grid_path = Path(snakemake.input.roughness_on_grid)
 landuse_on_grid_path = Path(snakemake.input.landuse_on_grid)
 # Plot background only.
@@ -93,8 +90,6 @@ delta_outflow_points_path = Path(snakemake.input.delta_outflow_points)
 zsini_sea_cells_path = Path(snakemake.input.zsini_sea_cells)
 surge_forcing_path = Path(snakemake.input.surge_forcing)
 river_forcing_path = Path(snakemake.input.river_forcing)
-river_burned_subgrid_path = Path(snakemake.input.river_burned_subgrid)
-pocket_cap_subgrid_path = Path(snakemake.input.pocket_cap_subgrid)
 river_burned_dem_sfincs_grid_path = Path(snakemake.input.river_burned_dem_sfincs_grid)
 elevation_conditioned_sfincs_grid_path = Path(
     snakemake.input.elevation_conditioned_sfincs_grid
@@ -102,14 +97,12 @@ elevation_conditioned_sfincs_grid_path = Path(
 river_elevation_max_path = Path(snakemake.input.river_elevation_max)
 coastal_protection_weir_path = Path(snakemake.input.coastal_protection_weir)
 calibration_root = Path(snakemake.input.calibration_subgrid[0]).parent
-
 inputs_dir = Path(snakemake.params.inputs_dir)
 skeleton_root = Path(snakemake.params.skeleton_root)
 resolution_m = snakemake.params.resolution_m
-nr_subgrid_pixels = snakemake.params.nr_subgrid_pixels
-nr_levels = snakemake.params.nr_levels
-nrmax = snakemake.params.nrmax
 advection = int(snakemake.params.advection)
+viscosity = int(snakemake.params.viscosity)
+friction2d = int(snakemake.params.friction2d)
 alpha = float(snakemake.params.alpha)
 active_mask_enabled = snakemake.params.active_mask_enabled
 active_mask_elevation_buffer_m = float(snakemake.params.active_mask_elevation_buffer_m)
@@ -147,9 +140,6 @@ log.info(f"Delta-outline outflow points: {len(delta_outflow_gdf)}")
 local_catalog_path = skeleton_root / "data_catalog_local.yml"
 local_catalog = {
     "meta": {"root": str(inputs_dir)},
-    "local_elevation_conditioned": raster_catalog_entry(elevation_conditioned_path),
-    "local_river_burned_subgrid": raster_catalog_entry(river_burned_subgrid_path),
-    "local_pocket_cap_subgrid": raster_catalog_entry(pocket_cap_subgrid_path),
     "local_river_burned_sfincs_grid": raster_catalog_entry(
         river_burned_dem_sfincs_grid_path
     ),
@@ -158,8 +148,6 @@ local_catalog = {
     ),
     # On the model grid; regular-grid "manning" field only, never subgrid.
     "local_roughness": raster_catalog_entry(roughness_on_grid_path),
-    # Native resolution: the subgrid table needs sub-cell roughness detail.
-    "local_roughness_native": raster_catalog_entry(roughness_path),
     **(
         {
             "local_delta_outflow_points": {
@@ -177,20 +165,12 @@ with open(local_catalog_path, "w") as fh:
 log.info(f"Data catalog written: {local_catalog_path}")
 
 # First source wins, later sources fill gaps: the burned channel (rule
-# modelled_depth_estimation) over the conditioned DEM, at each consumer's
-# resolution so nothing is reprojected. Main "dep": per-cell mean of the burned
-# subgrid pixels over rule 10's grid-resolution DEM, the same dep the
-# calibration rounds 1-2 ran on. Subgrid: rule 11's production sources, on this
-# model's subgrid pixel grid (checked below): the pocket cap, then the burned
-# channel, over the native DEM.
+# modelled_depth_estimation) over the conditioned DEM. Main "dep": per-cell mean
+# of the burned subgrid pixels over rule 10's grid-resolution DEM, the frame's
+# elevation for the masks and observation points.
 elevation_list_main = [
     {"elevation": "local_river_burned_sfincs_grid"},
     {"elevation": "local_elevation_conditioned_sfincs_grid"},
-]
-elevation_list_subgrid = [
-    {"elevation": "local_pocket_cap_subgrid"},
-    {"elevation": "local_river_burned_subgrid"},
-    {"elevation": "local_elevation_conditioned"},
 ]
 
 # ── domain boundary ──
@@ -208,8 +188,10 @@ log.info("SfincsModel initialised")
 
 # ── 1. Grid ──
 create_model_grid(sf, load_grid_def(snakemake.input.sfincs_grid))
-twin = QuadtreeTwin(sf)  # the skeleton is written as a one-level quadtree mesh
 log.info(f"Grid created from the shared grid definition: {resolution_m} m")
+twin = QuadtreeTwin(sf)
+mesh = twin.adopt_mesh_file(calibration_root / QTR_FILE)
+log.info(f"Mesh and cell elevation from rule 11: {mesh.n_cells:,} active cell(s)")
 
 # ── 2. Elevation ──
 elevation_component = sf.elevation
@@ -217,27 +199,6 @@ elevation_component.create(
     elevation_list=elevation_list_main,
 )
 log.info(f"Elevation set from {[e['elevation'] for e in elevation_list_main]}")
-
-# river_burned_subgrid.tif must be exactly this model's subgrid pixel grid so
-# sf.subgrid.create() reads it without resampling and the channel matches the
-# calibrated one.
-_expected_transform = sf.grid.data["dep"].raster.transform * Affine.scale(
-    1.0 / nr_subgrid_pixels
-)
-_expected_shape = tuple(
-    int(n) * int(nr_subgrid_pixels) for n in sf.grid.data["dep"].shape
-)
-with rasterio.open(river_burned_subgrid_path) as _src:
-    _burn_transform, _burn_shape = _src.transform, (_src.height, _src.width)
-if _burn_shape != _expected_shape or not _burn_transform.almost_equals(
-    _expected_transform, precision=1e-6
-):
-    raise ValueError(
-        f"{river_burned_subgrid_path.name} is not on this model's own subgrid pixel grid: "
-        f"shape {_burn_shape} vs expected {_expected_shape}, transform {tuple(_burn_transform)[:6]} "
-        f"vs expected {tuple(_expected_transform)[:6]} -- rerun rule modelled_depth_estimation "
-        f"(same grid resolution and nr_subgrid_pixels as this rule)"
-    )
 
 # ── 3. Mask: active cells ──
 river_elevation_max_m = None
@@ -281,19 +242,11 @@ else:
     log.info(
         "Coastal protection weir: rule 11's own file has no segments -- sf.weirs left empty"
     )
-river_channel_mask = build_channel_mask_regular(
-    rivers_utm, "width", sf.grid.data["dep"].shape, sf.grid.data["dep"].raster.transform
-)
+channel_pixels = paint.paint(channel_cells_on_mesh(rivers_utm, "width", paint), False)
 weir_landuse = paint.paint(paint.sample_raster(landuse_on_grid_path, "mode"), 0)
 weir_diagnostics = {
     "ocean_mask": weir_landuse == LANDUSE_SEA_CODE,
-    "river_channel_mask": paint.paint(
-        paint.per_cell(
-            build_channel_mask_regular(rivers_utm, "width", paint.shape, paint.transform),
-            "any",
-        ),
-        False,
-    ),
+    "river_channel_mask": channel_pixels,
     "weir_lines": list(weir_gdf.geometry),
     "crest_elevation_m": coastal_protection_crest_m,
 }
@@ -319,100 +272,52 @@ plot_coastal_protection_weir(
 )
 
 # ── 5. Initial conditions (default; river_only skips the inifile) ──
-# "ini" is part of the grid Dataset and is written by sf.write(), so
-# build_sfincs forwards it as "inifile" like any geometry file. A DataArray on
-# sf.grid.data["dep"]'s own coords makes .create()'s reproject_like a no-op;
-# resampling the native-resolution sea mask instead leaves coastal-fringe
-# cells wet (two nearest-neighbour passes do not invert each other).
-initial_conditions_component = sf.initial_conditions
-# Same domain_gpkg + grid resolution feed both rules, so the grids match.
-_sea_cells_on_grid = read_on_grid(zsini_sea_cells_path, sf.grid.data["dep"].shape)
-# Dry cells are np.nan, not -9999: xarray ops such as .where() do not
-# reliably preserve rio/nodata attrs across versions.
-_ini_coarse = np.where(
-    _sea_cells_on_grid == np.float32(1.0), np.float32(calm_sea_level_m), np.nan
-)
-
-# ── dry out isolated sea cells ──
-# Sea pockets not connected to the open ocean (shallow links dried by a
-# negative calm_sea_level_m, or inland lagoons at any calm_sea_level_m) would hold trapped
-# water. Weir-protected pockets are already excluded upstream. Isolated wet
-# cells (dep < calm_sea_level_m) start dry at bed level.
-_ini_coarse, _n_fix_coarse = dry_isolated_sea_cells(
-    _ini_coarse,
-    sf.grid.data["dep"].values,
-    sf.grid.data["dep"].rio.nodata or FLOAT_NODATA,
-    calm_sea_level_m,
-)
-if _n_fix_coarse > 0:
-    log.info(
-        f"zsini connectivity fix: {_n_fix_coarse} isolated wet sea-cell(s) set to dep "
-        f"(not reachable from domain boundary at calm_sea_level_m={calm_sea_level_m:+.4f} m)"
-    )
-else:
-    log.info("zsini connectivity fix: no isolated wet sea cells found")
-
-# River channel cells start at rule 11's steady mean-discharge level on the
-# bed, the level the spin-up's mean river flow holds, instead of dry. The node
-# table is in the model CRS (rule 11 shares this grid definition).
+# Sea pixels from rule 11's sea classification on the same paint grid; sea
+# pockets not connected to the open ocean (shallow links dried by a negative
+# calm_sea_level_m, or inland lagoons) start dry at the bed. River channel
+# pixels start at rule 11's steady mean-discharge level on the bed, the level
+# the spin-up's mean river flow holds. The node table is in the model CRS
+# (rule 11 shares this grid definition).
+_sea_pixels = read_on_grid(zsini_sea_cells_path, paint.shape, paint.transform) == np.float32(1.0)
 _bed_nodes = pd.read_csv(
     snakemake.input.river_bed_nodes, usecols=["x", "y", "mean_level_m"]
 )
 _bed_nodes = _bed_nodes[np.isfinite(_bed_nodes["mean_level_m"])]
-_ini_coarse, _n_river_coarse = river_cells_at_surface(
-    _ini_coarse,
+twin.zsini, _n_dried, _n_river = initial_levels_on_mesh(
+    paint,
+    twin.cell_elevation(),
+    _sea_pixels,
+    calm_sea_level_m,
     gpd.GeoDataFrame(
         {"level_m": _bed_nodes["mean_level_m"].to_numpy()},
         geometry=gpd.points_from_xy(_bed_nodes["x"], _bed_nodes["y"]),
         crs=sf.crs,
     ),
-    river_channel_mask,
-    sf.grid.data["dep"].raster.transform,
+    channel_pixels,
 )
-
-# "nearest", not the default "average": zsini is near-binary (calm_sea_level_m at
-# sea, NaN on land); grids are identical, so the resample is a no-op anyway.
-_da_ini_coarse = xr.DataArray(
-    _ini_coarse,
-    dims=sf.grid.data["dep"].dims,
-    coords=sf.grid.data["dep"].coords,
-)
-_da_ini_coarse = _da_ini_coarse.rio.write_crs(sf.grid.data["dep"].rio.crs)
-_da_ini_coarse = _da_ini_coarse.rio.write_transform(
-    sf.grid.data["dep"].raster.transform
-)
-_da_ini_coarse.raster.set_nodata(np.nan)
-
-initial_conditions_component.create(zsini=_da_ini_coarse, reproj_method="nearest")
-_n_wet_coarse = int((sf.grid.data["zs"].values > -9998.0).sum())
 log.info(
-    f"Default initial conditions set: sea = {calm_sea_level_m:+.4f} m, {_n_river_coarse:,} river channel "
-    f"cell(s) at the mean-discharge level, land = -9999 (bed level / dry) "
-    f"-- {_n_wet_coarse:,} wet cell(s) at this model's own grid resolution"
+    f"Initial conditions: sea = {calm_sea_level_m:+.4f} m ({_n_dried:,} isolated sea pixel(s) "
+    f"dry), {_n_river:,} river channel pixel(s) at the mean-discharge level, land dry -- "
+    f"{int(np.isfinite(twin.zsini).sum()):,} wet mesh cell(s)"
 )
 
-# zsini.tif mirrors sf.grid.data["zs"] exactly.
-_zsini_meta_coarse = {
-    "driver": "GTiff",
-    "dtype": "float32",
-    "count": 1,
-    "height": _ini_coarse.shape[0],
-    "width": _ini_coarse.shape[1],
-    "transform": sf.grid.data["dep"].raster.transform,
-    "crs": sf.grid.data["dep"].rio.crs,
-    "nodata": np.float32(FLOAT_NODATA),
-    "compress": "deflate",
-}
-with rasterio.open(_zsini_out, "w", **_zsini_meta_coarse) as _dst:
-    _dst.write(
-        np.where(np.isnan(_ini_coarse), np.float32(FLOAT_NODATA), _ini_coarse).astype(
-            np.float32
-        ),
-        1,
-    )
-log.info(
-    f"zsini written: {_zsini_out} (sea cells = {calm_sea_level_m:+.4f} m, river channel cells = water surface)"
-)
+# zsini.tif: the per-cell level on the paint grid, for figures.
+_ini_paint = paint.paint(twin.zsini, np.float32(np.nan))
+with rasterio.open(
+    _zsini_out,
+    "w",
+    driver="GTiff",
+    dtype="float32",
+    count=1,
+    height=paint.shape[0],
+    width=paint.shape[1],
+    transform=paint.transform,
+    crs=sf.crs,
+    nodata=np.float32(FLOAT_NODATA),
+    compress="deflate",
+) as _dst:
+    _dst.write(np.where(np.isnan(_ini_paint), np.float32(FLOAT_NODATA), _ini_paint), 1)
+log.info(f"zsini written: {_zsini_out}")
 
 # ── 6. Roughness ──
 roughness_component = sf.roughness
@@ -421,47 +326,14 @@ roughness_component.create(
 )
 log.info("Manning roughness set from 'local_roughness'")
 
-# ── 7. Subgrid table ──
-rivers["rivwth"] = rivers["width"].fillna(1.0).astype(float)
-rivers["river_depth_m"] = rivers["river_depth_m"].clip(lower=0.0).astype(float)
-river_list = []
-
-subgrid_dir = skeleton_root / "subgrid"
-if subgrid_dir.exists():
-    for _stale in subgrid_dir.glob("*subgrid*.tif"):
-        _stale.unlink()
-
-log.info(
-    f"River network for subgrid: {len(rivers)} reaches, "
-    f"rivwth [{rivers['rivwth'].min():.1f}–{rivers['rivwth'].max():.1f} m], "
-    f"river_depth_m [{rivers['river_depth_m'].min():.2f}–{rivers['river_depth_m'].max():.2f} m]"
-)
-# Rule 11 built its production table from the same elevation sources; it is
-# copied after the skeleton is written once the meshes can be compared, and built only
-# if they differ.
+# ── 7. Subgrid table: rule 11's production table, copied after the write ──
 sf.config.set("sbgfile", "sfincs_subgrid.nc")
-# Spin-up, event and adaptation runs inherit both from the skeleton's sfincs.inp.
+# Spin-up, event and adaptation runs inherit these from the skeleton's sfincs.inp.
 sf.config.set("advection", advection)
+sf.config.set("viscosity", viscosity)
+sf.config.set("friction2d", friction2d)
 sf.config.set("alpha", alpha)
 log.info(f"alpha {alpha:g} (sfincs.alpha, or the basin's sfincs.alpha_overrides)")
-
-
-def _create_subgrid() -> None:
-    twin.create_subgrid(
-        elevation_list=elevation_list_subgrid,
-        # The channel's channel_manning_n is already in roughness.tif (rule 09).
-        roughness_list=[{"manning": "local_roughness_native"}],
-        river_list=river_list,
-        nr_subgrid_pixels=nr_subgrid_pixels,
-        nr_levels=nr_levels,
-        write_dep_tif=True,
-        write_man_tif=True,
-        nrmax=nrmax,
-    )
-    log.info(
-        f"Subgrid table created: {nr_subgrid_pixels} px/cell → "
-        f"{resolution_m / nr_subgrid_pixels:.0f} m effective resolution"
-    )
 
 
 # ── 8. Observation points ──
@@ -554,11 +426,10 @@ twin.write(skeleton_root, table=False)
 log.info(f"Skeleton written to {skeleton_root}")
 
 if not copy_subgrid_table(calibration_root, skeleton_root):
-    log.warning(
-        f"Mesh differs from rule 11's ({calibration_root}): building the subgrid table"
+    raise RuntimeError(
+        f"the skeleton's mesh differs from rule 11's ({calibration_root}): "
+        "its production subgrid table does not fit"
     )
-    _create_subgrid()
-    twin.write_table(skeleton_root)
 
 weir_path = Path(snakemake.output.sfincs_weir)
 if not weir_path.exists():
@@ -568,7 +439,8 @@ if not weir_path.exists():
 # ── diagnostic plots ──
 # Elevation (with the observation points), mask (with the grid outline), roughness.
 plot_skeleton_maps(
-    sf.grid.data,
+    mesh_grid_data(skeleton_root),
+    mesh,
     obs_gdf,
     _domain_poly_4326,
     str(land_mask_path),
@@ -586,5 +458,5 @@ plot_initial_water_level(
     snakemake.output.plot_zsini,
     calm_sea_level_m,
     basin_id=skeleton_root.parent.name,
-    active_mask=sf.grid.data["mask"].values > 0,
+    active_mask=paint.cell >= 0,
 )

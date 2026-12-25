@@ -59,6 +59,10 @@ def basin_paths(basin_id: str) -> dict[str, Path]:
         / "11_calibration"
         / "river_bed"
         / f"{basin_id}_river_bed_nodes.csv",
+        "split_override": prep
+        / "depth_crest_calibration"
+        / "round0"
+        / "split_override.json",
         "round1": prep / "depth_crest_calibration" / "round1",
         "calibration_rounds": prep
         / "diagnostics"
@@ -80,6 +84,14 @@ def spinup_dir(basin_id: str, scenario: str) -> Path:
         )
         slr_m = float(scenarios[scenario]["slr_m"])
     return site_path("results_dir") / basin_id / "spin_up" / f"slr_{slr_m:g}"
+
+
+def split_override(basin_id: str, cfg: dict) -> dict[str, dict[str, float]]:
+    """Return the bifurcation shares rule 11 routes with: its side-arm-capped override, else the config's."""
+    path = basin_paths(basin_id)["split_override"]
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8"))
+    return dict(cfg["river_processing"]["split_override"] or {})
 
 
 def calm_sea_level_m(basin_id: str) -> float:
@@ -131,8 +143,9 @@ def round0(basin_id: str, cfg: dict, water_surface=None, **bed_overrides):
         manning_n=rp["channel_manning_n"],
         surface_cfg=rp["water_surface"],
         cfg=bed_cfg,
-        share_override=rp["split_override"],
+        share_override=split_override(basin_id, cfg),
         grid_def=grid_def,
+        split_width_exponent=float(rp["split_width_exponent"]),
     )
     return bed, rivers, q_design, q_mean
 
@@ -219,16 +232,17 @@ def calibration_sea_level_m(basin_id: str) -> float:
 
 
 def map_cells(map_path) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Return (x, y, zs[time, cell], time_s) of a regular SFINCS sfincs_map.nc, cells flattened."""
-    import xarray as xr
+    """Return (x, y, zs[time, cell], time_s) of a SFINCS sfincs_map.nc, per active mesh cell."""
+    from src.sfincs_map import model_mesh, read_map
 
-    with xr.open_dataset(map_path, decode_times=False) as ds:
-        x = ds["x"].values.ravel()
-        y = ds["y"].values.ravel()
-        zs = ds["zs"].values.reshape(ds["zs"].shape[0], -1).astype(float)
-        t = ds["time"].values.astype(float)
-    zs[zs < -1000.0] = np.nan  # SFINCS fill value of inactive cells
-    return x, y, zs, t
+    cells = np.flatnonzero(model_mesh(Path(map_path).parent).active)
+    zs = read_map(map_path, "zs", cells, decode_times=False)
+    return (
+        zs["x"].values,
+        zs["y"].values,
+        zs.values.astype(float),
+        zs[zs.dims[0]].values.astype(float),
+    )
 
 
 def raster_at(path, x: np.ndarray, y: np.ndarray, crs=None) -> np.ndarray:

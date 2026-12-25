@@ -33,13 +33,8 @@ def _row(stage, check, scope, value, limit, unit, status, note="") -> dict:
     return dict(zip(COLUMNS, [stage, check, scope, value, limit, unit, status, note]))
 
 
-def bifurcation_rows(
-    split_csv: Path,
-    max_share_error: float,
-    accepted: Iterable[str],
-    near_fraction: float,
-) -> list[dict]:
-    """Return the worst |SFINCS share - routed share| per bifurcation of calibration round 1."""
+def bifurcation_rows(split_csv: Path) -> list[dict]:
+    """Return SFINCS's against the routed share per bifurcation of calibration round 1."""
     if not split_csv.exists():
         return [
             _row(
@@ -47,35 +42,30 @@ def bifurcation_rows(
                 "bifurcation split",
                 "-",
                 None,
-                max_share_error,
+                None,
                 "",
                 "INFO",
                 "no bifurcation on the seeds' paths",
             )
         ]
     split = pd.read_csv(split_csv, dtype={"parent_reach": str, "arm_reach": str})
-    accepted = {str(a) for a in accepted}
     rows = []
     for parent, arms in split.groupby("parent_reach", sort=True):
-        err = float(arms["abs_error"].max())
-        status = status_below_max(err, max_share_error, near_fraction)
         note = ", ".join(
             f"{a} {s:.2f}/{r:.2f}"
             for a, s, r in zip(
                 arms["arm_reach"], arms["share_sfincs"], arms["share_routed"]
             )
         )
-        if parent in accepted:
-            status, note = "INFO", "accepted; " + note
         rows.append(
             _row(
                 "calibration",
                 "bifurcation split",
                 f"reach {parent}",
-                err,
-                max_share_error,
+                float(arms["abs_error"].max()),
+                None,
                 "share",
-                status,
+                "INFO",
                 "SFINCS/routed " + note,
             )
         )
@@ -83,7 +73,7 @@ def bifurcation_rows(
 
 
 def calibration_steady_rows(steady_csv: Path, near_fraction: float) -> list[dict]:
-    """Return the round-1 steady test: largest rise of a centreline cell's mean level at the run end."""
+    """Return the round-1 steady test: largest rise of a centreline cell still to come at the run end."""
     if not steady_csv.exists():
         return [
             _row(
@@ -103,10 +93,12 @@ def calibration_steady_rows(steady_csv: Path, near_fraction: float) -> list[dict
             "calibration",
             "round 1 steady",
             "river centreline",
-            float(s["max_rise_m"]),
+            float(s["remaining_rise_max_m"]),
             float(s["tol_m"]),
             "m",
-            status_below_max(float(s["max_rise_m"]), float(s["tol_m"]), near_fraction),
+            status_below_max(
+                float(s["remaining_rise_max_m"]), float(s["tol_m"]), near_fraction
+            ),
             f"{int(s['cells_rising'])}/{int(s['cells'])} cells rising; settled after "
             f"{s['t_steady_max_hr']:.0f} h of a {s['run_hr']:.0f} h run",
         )

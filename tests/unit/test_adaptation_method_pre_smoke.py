@@ -126,7 +126,7 @@ def test_subgrid_rebuild_uses_the_baseline_table_settings(monkeypatch):
 
     calls, catalog = [], {}
     mod = SimpleNamespace(data_catalog=SimpleNamespace(from_dict=catalog.update))
-    twin = SimpleNamespace(create_subgrid=lambda **kw: calls.append(kw))
+    twin = SimpleNamespace(refined=False, create_subgrid=lambda **kw: calls.append(kw))
     monkeypatch.setattr(adaptation_method_pre.QuadtreeTwin, "of", lambda m: twin)
     _rebuild_subgrid(
         mod, "dep.tif", "man.tif", None, 10, {"nr_levels": 20, "nrmax": 2000}
@@ -146,7 +146,7 @@ def test_subgrid_rebuild_opens_path_inputs_in_chunks_and_passes_arrays_through(
 
     calls, catalog = [], {}
     mod = SimpleNamespace(data_catalog=SimpleNamespace(from_dict=catalog.update))
-    twin = SimpleNamespace(create_subgrid=lambda **kw: calls.append(kw))
+    twin = SimpleNamespace(refined=False, create_subgrid=lambda **kw: calls.append(kw))
     monkeypatch.setattr(adaptation_method_pre.QuadtreeTwin, "of", lambda m: twin)
     dep_new = xr.DataArray(np.zeros((2, 2)), dims=("y", "x"))
     _rebuild_subgrid(

@@ -26,6 +26,7 @@ Usage: python analysis/surge_reach.py [basin_id ...] [--scenario coast_100_03SLR
 
 import logging
 import sys
+from pathlib import Path
 
 import matplotlib
 
@@ -34,7 +35,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import xarray as xr
-from _basin_inputs import spinup_dir
+from _basin_inputs import spinup_dir, split_override
 from _common import REPO_ROOT, analysis_dir, analysis_path, script_parser, site_path
 from _upstream_profile import (
     boundary_verdict,
@@ -45,9 +46,9 @@ from _upstream_profile import (
 )
 from check_river_bed import _config, _git_hash, run_round0
 from check_upstream_boundary import forcing_points
-from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(REPO_ROOT / "workflow"))
+from src.sfincs_map import model_mesh, nearest_active_cells, read_map  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -61,23 +62,9 @@ def _hours(ds: xr.Dataset, dim: str) -> np.ndarray:
 
 def sample_frames(map_path, x: np.ndarray, y: np.ndarray, var: str):
     """Return ``var`` (time, point) at the active cell nearest each point, its hours from tref and the cell distance."""
-    with xr.open_dataset(map_path) as ds:
-        active = ds["msk"].values > 0
-        n_idx, m_idx = np.nonzero(active)
-        dist, k = cKDTree(np.c_[ds["x"].values[active], ds["y"].values[active]]).query(
-            np.c_[x, y]
-        )
-        n_sel, m_sel = n_idx[k], m_idx[k]
-        da = ds[var]
-        tdim = [d for d in da.dims if d not in ("n", "m")][0]
-        # one frame at a time: pointwise indexing of the compressed array is slow
-        out = np.vstack(
-            [
-                np.asarray(da.isel({tdim: i}).values)[n_sel, m_sel]
-                for i in range(da.sizes[tdim])
-            ]
-        )
-        return out, _hours(ds, tdim), dist
+    cells, dist = nearest_active_cells(model_mesh(Path(map_path).parent), x, y)
+    da = read_map(map_path, var, cells)
+    return da.values, _hours(da.to_dataset(), da.dims[0]), dist
 
 
 def reach_basin(basin_id: str, scenario: str) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -94,7 +81,12 @@ def reach_basin(basin_id: str, scenario: str) -> tuple[pd.DataFrame, pd.DataFram
         basin_id, cfg, analysis_dir(basin_id)
     )
     net = bed.net
-    q_bf = routed_discharge(rivers, frc / "river_forcing.nc", "bankfull_discharge_m3s")
+    q_bf = routed_discharge(
+        rivers,
+        frc / "river_forcing.nc",
+        "bankfull_discharge_m3s",
+        split_override(basin_id, cfg),
+    )
 
     bzs = np.loadtxt(run / "sfincs.bzs")
     # bzs times are seconds from tref
@@ -122,14 +114,8 @@ def reach_basin(basin_id: str, scenario: str) -> tuple[pd.DataFrame, pd.DataFram
         spinup_dir(basin_id, scenario) / "sfincs_map.nc", nx, ny, "zs"
     )
     ref = zs_spin[-1]
-    with xr.open_dataset(run / "sfincs_map.nc") as ds:
-        zsmax_all = ds["zsmax"].max(dim=ds["zsmax"].dims[0]).values
-        active = ds["msk"].values > 0
-        n_idx, m_idx = np.nonzero(active)
-        _, k = cKDTree(np.c_[ds["x"].values[active], ds["y"].values[active]]).query(
-            np.c_[nx, ny]
-        )
-        zsmax = zsmax_all[n_idx[k], m_idx[k]]
+    cells, _ = nearest_active_cells(model_mesh(run), nx, ny)
+    zsmax = np.nanmax(read_map(run / "sfincs_map.nc", "zsmax", cells).values, axis=0)
     dz_all = zsmax - ref
     t_peak = t_hr[np.nanargmax(np.where(np.isfinite(zs), zs, -np.inf), axis=0)]
     pos = {int(n): i for i, n in enumerate(nodes)}

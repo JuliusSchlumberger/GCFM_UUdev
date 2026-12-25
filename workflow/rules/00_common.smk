@@ -127,7 +127,21 @@ def run_label(scenario=None, method=None, strategy=None):
     return f"{scenario}__{method}_{strategy}"
 
 
-CALIB_ROUNDS = [1, 2] if config["river_processing"]["river_depth_modelling"]["verify_crests"] else [1]
+_depth_cfg = config["river_processing"]["river_depth_modelling"]
+if _depth_cfg["crest_source"] not in ("round1", "gvf"):
+    raise ValueError(f"river_depth_modelling.crest_source must be round1 or gvf, not {_depth_cfg['crest_source']!r}")
+# The calibration rounds rule 11 runs SFINCS for; crest_source gvf does not run round 1.
+CALIB_ROUNDS = [1] * (_depth_cfg["crest_source"] == "round1") + [2] * bool(_depth_cfg["verify_crests"])
+
+
+def calibration_reference_root(basin_id):
+    """Return the last SFINCS calibration round's folder (rule 17a's class-4 reference flood)."""
+    if not CALIB_ROUNDS:
+        raise ValueError(
+            "Flood attribution needs a SFINCS calibration round: crest_source gvf runs none "
+            "unless river_depth_modelling.verify_crests is true"
+        )
+    return results_path(f"{basin_id}/preprocessing_inputs/depth_crest_calibration/round{CALIB_ROUNDS[-1]}")
 
 def calibration_round_figures():
     """Return rule 11's outputs of each SFINCS round (calib_r1, calib_r2 with verify_crests).
@@ -164,8 +178,8 @@ def rule_threads(rule):
 
 
 # ── SFINCS main-grid resolution ──
-# dx (m) per basin: sfincs.grid.resolution_m, or resolution_overrides_m (e.g.
-# to fit a large delta in memory). Subgrid pixel = dx / nr_subgrid_pixels.
+# dx (m) per basin: sfincs.grid.resolution_m, or resolution_overrides_m.
+# Subgrid pixel = dx / nr_subgrid_pixels.
 _GRID_CFG = config["sfincs"]["grid"]
 _GRID_RES_OVERRIDES = {
     int(_b): _r for _b, _r in (_GRID_CFG.get("resolution_overrides_m") or {}).items()

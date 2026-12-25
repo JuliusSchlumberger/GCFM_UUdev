@@ -5,6 +5,7 @@ from pathlib import Path
 import geopandas as gpd
 import numpy as np
 import pytest
+import shapely
 from affine import Affine
 from shapely.geometry import LineString, box
 from src.grid import Mesh
@@ -73,6 +74,12 @@ def test_refined_cells_paint_their_whole_footprint_and_aggregate_back(tmp_path):
     flags = values == 3
     assert np.array_equal(paint.per_cell(paint.paint(flags, False), "any"), flags)
     assert np.array_equal(paint.per_cell(paint.paint(flags, False), "majority"), flags)
+    field = paint.paint(values.astype(float), np.nan)
+    field[0, 0] = 99.0  # one pixel of a cell above the rest sets that cell's max
+    field[paint.cell == paint.cell[-1, -1]] = np.nan
+    cell_max = paint.per_cell(field, "max")
+    assert cell_max[paint.cell[0, 0]] == 99.0
+    assert np.isnan(cell_max[paint.cell[-1, -1]]), "an all-NaN cell stays NaN"
 
 
 def test_painted_faces_carry_their_value_along_the_whole_face(tmp_path):
@@ -144,7 +151,7 @@ def test_to_faces_rejects_mixed_values_on_one_face_and_edges_inside_a_cell(tmp_p
         paint.to_faces(gpd.GeoDataFrame(geometry=[inside], crs=EPSG))
 
 
-def test_pocket_cap_reads_each_cell_on_its_own_level(tmp_path):
+def test_pocket_cap_lowers_only_the_fine_cell_block_it_reads(tmp_path):
     mesh = _refined_mesh(tmp_path)
     paint = PaintGrid(mesh)
     n_px = 2
@@ -157,31 +164,20 @@ def test_pocket_cap_reads_each_cell_on_its_own_level(tmp_path):
         geometry=[LineString([(x1, yb), (x1, yb + size)])],
         crs=EPSG,
     )
-    levels = {
-        lev: np.full(
-            (NMAX * 2 ** (lev - 1) * n_px, MMAX * 2 ** (lev - 1) * n_px),
-            20.0,
-            np.float32,
-        )
-        for lev in (1, 2, 3)
-    }
-    r, c = (int(mesh.n[fine]) - 1) * n_px, (int(mesh.m[fine]) - 1) * n_px
-    levels[3][r, c] = 5.0  # one pixel below the crest: 50 m x 50 m
-    overlay, pocket = cap_pocket_cells(
+    blocks = {i: np.full((n_px, n_px), 20.0, np.float32) for i in range(mesh.n_cells)}
+    blocks[fine][0, 0] = 5.0  # one pixel below the crest: 50 m x 50 m
+    overlay, cap_m = cap_pocket_cells(
         weir,
-        levels,
+        blocks.__getitem__,
         paint,
-        n_px,
-        max_wet_area_m2=3000.0,
+        max_wet_fraction=0.3,
         overtopping_m=(0.02, 0.5),
         below_crest_m=0.0,
     )
-    assert pocket[fine] and pocket.sum() == 1
-    block = overlay[3][r : r + n_px, c : c + n_px]
+    assert np.isfinite(cap_m[fine]) and np.isfinite(cap_m).sum() == 1
+    assert list(overlay) == [fine]
+    block = overlay[fine]
     assert np.isnan(block[0, 0]) and np.all(block.ravel()[1:] == 10.0)
-    assert all(np.isnan(overlay[lev]).all() for lev in (1, 2))
-    with pytest.raises(ValueError, match="without subgrid elevation"):
-        cap_pocket_cells(weir, {1: levels[1]}, paint, n_px, 1000.0, (0.02, 0.5), 0.0)
 
 
 def test_grid_arrays_mark_inactive_and_missing_elevation_invalid():
@@ -197,3 +193,34 @@ def test_grid_arrays_mark_inactive_and_missing_elevation_invalid():
         and not grid.valid_mask[0, 0]
         and grid.valid_mask.sum() == NMAX * MMAX - 2
     )
+
+
+def test_line_through_coarse_cells_is_routed_along_their_faces(tmp_path):
+    paint = PaintGrid(_refined_mesh(tmp_path))
+    through = LineString(
+        [(X0 + 1600, Y0 + 200), (X0 + 2400, Y0 + 200)]
+    )  # inside two 400 m cells
+    gdf = gpd.GeoDataFrame(geometry=[through], crs=EPSG)
+    with pytest.raises(ValueError, match="inside mesh cell"):
+        paint.to_faces(gdf.iloc[:1])
+    routed = paint.route_along_faces(gdf.iloc[:1])
+    coords = list(shapely.line_merge(routed.geometry.union_all()).coords)
+    assert coords[0] == (X0 + 1600, Y0 + 200) and coords[-1] == (X0 + 2400, Y0 + 200)
+    # Down the west face, along the south edge of both cells, up the east edge; no spike on their shared face.
+    assert len(paint.to_faces(routed)) == 4
+    assert min(y for _, y in coords) == Y0 and max(y for _, y in coords) == Y0 + 200
+    cut = paint.route_along_faces(
+        gpd.GeoDataFrame(
+            geometry=[
+                LineString(
+                    [
+                        (X0 + 1600, Y0 + 1700),
+                        (X0 + 1700, Y0 + 1700),
+                        (X0 + 1700, Y0 + 2000),
+                    ]
+                )
+            ],
+            crs=EPSG,
+        )
+    )
+    paint.to_faces(cut)

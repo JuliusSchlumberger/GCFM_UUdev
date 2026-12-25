@@ -49,7 +49,9 @@ from src.postprocessing import compute_max_inundation, read_land_bed_level
 from src.mesh_model import set_regular_grid
 from src.river_burn import build_centerline_cells_regular
 from src.sfincs_map import model_mesh
+from src.grid import load_grid_def
 from src.sfincs_run import (
+    source_water_cells,
     FORCING_FILE_KEYS,
     alpha_remedy,
     check_forcing_smoothness,
@@ -104,7 +106,9 @@ domain_poly = cast(
 sf = SfincsModel(root=str(skeleton_root), mode="r")
 sf.read()
 sf.root.set(spin_up_root, mode="w+")
-set_regular_grid(sf, model_mesh(skeleton_root))  # regular raster template of the one-level mesh
+skeleton_mesh = model_mesh(skeleton_root)
+# The regular frame: raster template for the centreline cells and the region.
+set_regular_grid(sf, skeleton_mesh, load_grid_def(snakemake.input.sfincs_grid))
 skeleton_mask = sf.grid.mask
 log.info(f"Skeleton loaded from {skeleton_root}, writes redirected to {spin_up_root}")
 
@@ -211,6 +215,10 @@ else:
         inside_reach_ids,
         resolution_m,
         rivers_utm,
+        mesh_water=(
+            skeleton_mesh,
+            source_water_cells(skeleton_mesh, rivers_utm, snakemake.input.landuse_on_grid),
+        ),
     )
     log.info(
         f"Discharge forcing: {len(crossings_filt)}/{n_active} source point(s) at mean discharge, held constant"

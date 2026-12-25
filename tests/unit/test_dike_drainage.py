@@ -7,30 +7,55 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
 import dike_drainage as dd  # noqa: E402
+from src.grid import Mesh  # noqa: E402
+
+
+def _mesh(nmax, mmax):
+    return Mesh.from_grid_def(
+        {
+            "x0": 0.0,
+            "y0": 0.0,
+            "dx": 100.0,
+            "nmax": nmax,
+            "mmax": mmax,
+            "epsg": 32631,
+            "rotation": 0.0,
+        }
+    )
+
+
+def _cell(mesh, n, m):
+    return int(np.flatnonzero((mesh.n - 1 == n) & (mesh.m - 1 == m))[0])
 
 
 def test_weir_faces_gives_both_cells_of_every_100m_segment(tmp_path):
+    mesh = _mesh(3, 3)
     weir = tmp_path / "sfincs.weir"
     # One vertical polyline of two segments (x = 100, y 0-200) and one horizontal segment (y = 100, x 0-100).
     weir.write_text(
         "w1\n3 4\n100.0 0.0 1.0 0.6\n100.0 100.0 1.0 0.6\n100.0 200.0 1.0 0.6\nw2\n2 4\n0.0 100.0 1.0 0.6\n100.0 100.0 1.0 0.6\n"
     )
-    faces = dd.weir_faces(weir, 0.0, 0.0, 100.0, (3, 3))
-    assert faces == [((0, 0), (0, 1)), ((1, 0), (1, 1)), ((0, 0), (1, 0))]
+    c = lambda n, m: _cell(mesh, n, m)  # noqa: E731
+    assert dd.weir_faces(weir, mesh) == [
+        (c(0, 0), c(0, 1)),
+        (c(1, 0), c(1, 1)),
+        (c(0, 0), c(1, 0)),
+    ]
 
 
 def test_coastal_weir_keeps_only_polylines_beside_sea(tmp_path):
+    mesh = _mesh(2, 2)
     weir = tmp_path / "sfincs.weir"
     # w1 separates cells (0,0)|(0,1), w2 separates (1,0)|(1,1); only (0,0) is sea.
     weir.write_text(
         "w1\n2 4\n100.0 0.0 1.0 0.6\n100.0 100.0 1.0 0.6\nw2\n2 4\n100.0 100.0 2.0 0.6\n100.0 200.0 2.0 0.6\n"
     )
-    sea = np.zeros((2, 2), bool)
-    sea[0, 0] = True
-    info = dd.coastal_weir(weir, tmp_path / "out.weir", sea, 0.0, 0.0, 100.0)
+    sea = np.zeros(mesh.n_cells, bool)
+    sea[_cell(mesh, 0, 0)] = True
+    info = dd.coastal_weir(weir, tmp_path / "out.weir", sea, mesh)
     assert info == {"coastal_polylines": 1, "river_polylines_removed": 1}
-    assert dd.weir_faces(tmp_path / "out.weir", 0.0, 0.0, 100.0, (2, 2)) == [
-        ((0, 0), (0, 1))
+    assert dd.weir_faces(tmp_path / "out.weir", mesh) == [
+        (_cell(mesh, 0, 0), _cell(mesh, 0, 1))
     ]
 
 
@@ -39,11 +64,21 @@ def test_check_valves_follow_the_given_weir_file(tmp_path, monkeypatch):
 
     sp = tmp_path / "spin"
     sp.mkdir()
-    (sp / "sfincs.inp").write_text("x0 = 0\ny0 = 0\ndx = 100\n")
+    (sp / "sfincs.inp").write_text(
+        "x0 = 0\ny0 = 0\ndx = 100\ndy = 100\nnmax = 2\nmmax = 2\nepsg = 32631\n"
+        "mskfile = sfincs.msk\nindexfile = sfincs.ind\n"
+    )
+    np.r_[4, 1, 2, 3, 4].astype("<i4").tofile(sp / "sfincs.ind")
+    np.ones(4, "u1").tofile(sp / "sfincs.msk")
     # Column 0 dry land, column 1 water; all cells active.
     zs = np.array([[[np.nan, 1.0], [np.nan, 1.0]]])
+    n, m = np.meshgrid(np.arange(2), np.arange(2), indexing="ij")
     xr.Dataset(
-        {"zs": (("time", "n", "m"), zs), "zb": (("n", "m"), np.zeros((2, 2)))}
+        {"zs": (("time", "n", "m"), zs), "zb": (("n", "m"), np.zeros((2, 2)))},
+        coords={
+            "x": (("n", "m"), (m + 0.5) * 100.0),
+            "y": (("n", "m"), (n + 0.5) * 100.0),
+        },
     ).to_netcdf(sp / "sfincs_map.nc")
     monkeypatch.setattr(dd, "production_spinup", lambda b: sp)
     weir = tmp_path / "coastal.weir"

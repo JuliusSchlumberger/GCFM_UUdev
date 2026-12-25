@@ -8,7 +8,9 @@ from src.river_network import accumulate_discharge, build_downstream_adjacency
 
 
 def _accumulate(net, seeds):
-    q = accumulate_discharge(net, seeds, build_downstream_adjacency(net))
+    q = accumulate_discharge(
+        net, seeds, build_downstream_adjacency(net), width_exponent=1.0
+    )
     return dict(zip(net["reach_id"], q))
 
 
@@ -48,6 +50,7 @@ def test_share_override_replaces_width_share_and_conserves_mass(network):
         {"1": 100.0},
         build_downstream_adjacency(net),
         share_override={"1": {"2": 0.4, "3": 0.6}},
+        width_exponent=1.0,
     )
     q = dict(zip(net["reach_id"], q))
     assert q["2"] == pytest.approx(40.0)
@@ -69,7 +72,11 @@ def test_share_override_rejects_invalid_entries(network, override):
     )
     with pytest.raises(ValueError, match="share_override"):
         accumulate_discharge(
-            net, {"1": 100.0}, build_downstream_adjacency(net), share_override=override
+            net,
+            {"1": 100.0},
+            build_downstream_adjacency(net),
+            share_override=override,
+            width_exponent=1.0,
         )
 
 
@@ -82,6 +89,7 @@ def test_share_override_for_another_basin_is_skipped(network):
         {"1": 100.0},
         build_downstream_adjacency(net),
         share_override={"9": {"7": 0.5, "8": 0.5}},
+        width_exponent=1.0,
     )
     assert dict(zip(net["reach_id"], q))["2"] == pytest.approx(75.0)
 
@@ -165,3 +173,19 @@ def test_directed_cycle_is_reported_not_fatal(network, caplog):
         q = _accumulate(net, {"1": 10.0})
     assert np.isfinite(list(q.values())).all()
     assert any("directed cycle" in m for m in caplog.messages)
+
+
+def test_bifurcation_splits_by_width_to_the_exponent(network):
+    net = network(
+        {"1": {"dn": ["2", "3"]}, "2": {"width": 100.0}, "3": {"width": 50.0}}
+    )
+    q = dict(
+        zip(
+            net["reach_id"],
+            accumulate_discharge(
+                net, {"1": 100.0}, build_downstream_adjacency(net), width_exponent=1.67
+            ),
+        )
+    )
+    assert q["2"] == pytest.approx(100.0 / (1.0 + 0.5**1.67))
+    assert q["2"] + q["3"] == pytest.approx(100.0)

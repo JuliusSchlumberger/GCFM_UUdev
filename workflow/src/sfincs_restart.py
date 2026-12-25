@@ -91,26 +91,22 @@ def patch_restart_zs(
     src_rst_path: Path,
     dst_rst_path: Path,
     mesh: Mesh,
-    active_cell_mask: np.ndarray,
+    cells: np.ndarray,
     dz: np.ndarray | float,
 ) -> int:
-    """Write a copy of `src_rst_path` with zs shifted by `dz` where the mask is True.
+    """Write a copy of `src_rst_path` with zs shifted by `dz` in the selected mesh cells.
 
     Everything but zs is byte-identical; `src_rst_path` is never modified in place.
-    `mesh` is the one-level mesh of the model the restart belongs to.
-    `active_cell_mask` is an (nmax, mmax) bool array (rows as mod.grid.mask), True
-    where zs is shifted. `dz` is a scalar or (nmax, mmax) array in metres added to
-    zs (negative to follow a DEM lowering). Returns the number of active cells patched.
+    `cells` (bool) and `dz` (m, added to zs; negative to follow a DEM lowering;
+    or a scalar) are per cell of `mesh`, the mesh of the model the restart
+    belongs to. Returns the number of active cells patched.
     """
-    grid_shape = (mesh.nmax, mesh.mmax)
-    if active_cell_mask.shape != grid_shape:
-        raise ValueError(
-            f"active_cell_mask shape {active_cell_mask.shape} != mesh (nmax, mmax) {grid_shape}"
-        )
-    rows, cols = mesh.n - 1, mesh.m - 1
+    cells = np.asarray(cells, dtype=bool)
+    if cells.shape != (mesh.n_cells,):
+        raise ValueError(f"cells: {cells.shape}, the mesh has {mesh.n_cells} cells")
     zs = read_restart_zs(src_rst_path, mesh).astype(np.float64)
-    select = active_cell_mask[rows, cols] & mesh.active
-    zs[select] += dz if np.isscalar(dz) else np.asarray(dz)[rows, cols][select]
+    select = cells & mesh.active
+    zs[select] += dz if np.isscalar(dz) else np.asarray(dz)[select]
     write_restart_zs(src_rst_path, dst_rst_path, mesh, zs)
     return int(select.sum())
 

@@ -13,10 +13,10 @@ in peak_lag.py), times after the inflow peak of:
   configured: the river travel implied by the configured compound lag,
     surge travel - lag.
 
-Parametric (src.river_profile.walled_travel_time from each crossing to its
-network end, the slowest crossing as rule 11 takes it, on rule 11's bed and
-calibration sea level): at the calibration discharge (rule 11's walled_travel.csv)
-and at the routed bankfull discharge.
+Parametric (src.river_profile.walled_travel_time from each crossing of rule 11's
+calibration discharge points to its network end, the slowest crossing, on
+rule 11's bed, sea at round 1's highest held storm tide): at the calibration
+discharge (q_calib) and at the routed bankfull discharge.
 
 Writes summary.csv and travel_time.png (with travel_time.txt, its description) to
 <results_dir>/figures/analysis/travel_time/.
@@ -33,7 +33,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from _basin_inputs import basin_paths, load_config
+from _basin_inputs import basin_paths, load_config, split_override
 from _common import REPO_ROOT, script_parser, site_path
 from _upstream_profile import routed_discharge
 from lag_plateau import plateau_basin
@@ -64,41 +64,60 @@ def half_rise_hr(t: np.ndarray, q: np.ndarray) -> float:
 
 
 def walled_times(basin_id: str) -> dict[str, float]:
-    from src.river_network import normalize_reach_id
+    import geopandas as gpd
+    from src.river_network import build_downstream_adjacency, normalize_reach_id
     from src.river_profile import mainstem_profile, walled_travel_time
 
     cfg = load_config()
     rdm = cfg["river_processing"]["river_depth_modelling"]
     p = basin_paths(basin_id)
-    bed_dir = p["node_table"].parent
-    walled = pd.read_csv(
-        bed_dir / f"{basin_id}_walled_travel.csv", dtype={"crossing_reach_id": str}
-    )
     nodes = pd.read_csv(p["node_table"])
     nodes["reach_id"] = nodes["reach_id"].map(normalize_reach_id)
-    import geopandas as gpd
-    from src.river_network import build_downstream_adjacency
-
     rivers = gpd.read_file(p["rivers_depth"])
     downstream = build_downstream_adjacency(rivers)
-    q_bf = routed_discharge(rivers, p["river_forcing"], "bankfull_discharge_m3s")
-    t_cal, t_bf = [], []
-    for reach, w in walled.groupby("crossing_reach_id", sort=True):
-        reach = normalize_reach_id(reach)
-        prof = mainstem_profile(nodes, downstream, reach, reach_q=q_bf)
-        q = prof["reach_id"].map(q_bf).to_numpy(float)
-        t = walled_travel_time(
-            prof,
-            q,
-            float(w["level_m"].iloc[-1]),
-            float(cfg["river_processing"]["channel_manning_n"]),
-            forcing_hr=float(rdm["ramp_hr"]),
-            froude_cap=float(rdm["bed"]["froude_cap"]),
-            regime_rT=tuple(rdm["wave_regime_rT"]),
+    q_cal = dict(
+        zip(
+            rivers["reach_id"].map(normalize_reach_id),
+            rivers["q_calib"].to_numpy(float),
         )
-        t_cal.append(float(w["t_wave_hr"].iloc[-1]))
-        t_bf.append(float(t["t_wave_hr"].iloc[-1]))
-    return {"walled_calibration": max(t_cal), "walled_bankfull": max(t_bf)}
+    )
+    q_bf = routed_discharge(
+        rivers,
+        p["river_forcing"],
+        "bankfull_discharge_m3s",
+        split_override(basin_id, cfg),
+    )
+    # Round 1 holds every sea station at its storm tide; the walled profile
+    # takes the highest, as the slowest (deepest) case.
+    sea_level_m = float(np.loadtxt(p["round1"] / "sfincs.bzs", ndmin=2)[:, 1:].max())
+    points = gpd.read_file(
+        p["diagnostics"] / f"{basin_id}_calibration_discharge_points.gpkg"
+    )
+    reaches = sorted(
+        {normalize_reach_id(r) for r in points["snapped_reach_id"]}
+        & set(nodes["reach_id"])
+    )
+    if not reaches:
+        raise ValueError(
+            f"{basin_id}: no calibration discharge point on a river-bed node reach"
+        )
+    out = {}
+    for label, q_by_reach in (("walled_calibration", q_cal), ("walled_bankfull", q_bf)):
+        t_end = []
+        for reach in reaches:
+            prof = mainstem_profile(nodes, downstream, reach, reach_q=q_by_reach)
+            t = walled_travel_time(
+                prof,
+                prof["reach_id"].map(q_by_reach).to_numpy(float),
+                sea_level_m,
+                float(cfg["river_processing"]["channel_manning_n"]),
+                forcing_hr=float(rdm["ramp_hr"]),
+                froude_cap=float(rdm["bed"]["froude_cap"]),
+                regime_rT=tuple(rdm["wave_regime_rT"]),
+            )
+            t_end.append(float(t["t_wave_hr"].iloc[-1]))
+        out[label] = max(t_end)
+    return out
 
 
 def basin_times(basin_id: str, coast: str, river: str, frac: float) -> dict:

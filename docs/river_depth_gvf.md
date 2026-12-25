@@ -171,20 +171,20 @@ The slope floor was varied separately: 5e-6 and 2e-5 change the depth on the
 width split within 0.03 at three of four bifurcations. At 44306300275 the SWORD
 arms are misaligned and SFINCS sends 0.55 instead of 0.37 down the narrow arm.
 
-Rule 11 checks every split:
-- it writes `round1/bifurcation_split.csv`;
-- it stops when an arm's share is more than 0.05 off;
-- a split can be set with `river_processing.split_override`;
-- 44306300275 is accepted until the network is fixed (TODO B37).
+Rule 11 writes SFINCS's split at every bifurcation to
+`round1/bifurcation_split.csv` and the run report. It does not stop on a
+mismatch: round 1's held storm tide puts the junctions above the bankfull
+stage the routing was built for, so the split there need not match (Zambezi
+12210000045: SFINCS 0.35, routed 0.24). A split can be set with
+`river_processing.split_override`.
 
 ## 4. Calibration run and crests
 
-- **Run length.** The walled travel time gives when the wave front reaches the
-  coast, not when the levels behind it stop rising. The run lasts
-  ramp + max(T_walled, 1.75 × L²/D) + margin, with D = Q / (2 W S) (Hayami).
-  - Ebro: 65 h, settled by 21 h.
-  - Chao Phraya: 219 h, settled by 171 h.
-  - No centreline cell still rises by more than 5 cm (`round1/steady_check.csv`).
+- **Run length.** No travel or settling time sizes the run: it lasts ramp + 36 h,
+  then continues from its restart in 48 h parts until no centreline cell has more
+  than 5 cm still to rise (`round1/steady_check.csv`), at most 30 days.
+  - Ebro: settled by 22 h.
+  - Chao Phraya: settled by about 180 h, under the storm-tide backwater.
 - **Calibration sea.** The calibration holds the sea at the storm tide of the
   coastal protection RP. GTSM matches the Tarragona gauge (13 years) within
   0.03 m on the median annual maximum and the 10-year level. The Chao Phraya

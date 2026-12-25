@@ -15,6 +15,7 @@ dependencies:
   - xarray=2026.4
   - dask=2026.3
   - scipy=1.17
+  - numba=0.68
   - geopandas=1.1
   - shapely=2.1
   - pyogrio=0.12

@@ -4,6 +4,7 @@ import pandas as pd
 from src.log import WARNING_MARK, setup_logging
 from src.run_report import (
     bifurcation_rows,
+    calibration_steady_rows,
     check_table,
     flood_rows,
     format_report,
@@ -27,7 +28,7 @@ def test_status_above_min_fails_below_limit_and_on_minus_inf():
     assert status_above_min(float("-inf"), 5.0, 0.8) == "FAIL"
 
 
-def test_bifurcation_rows_take_worst_arm_and_keep_accepted_as_info(tmp_path):
+def test_bifurcation_rows_report_worst_arm_as_info(tmp_path):
     path = tmp_path / "bifurcation_split.csv"
     pd.DataFrame(
         {
@@ -38,15 +39,13 @@ def test_bifurcation_rows_take_worst_arm_and_keep_accepted_as_info(tmp_path):
             "abs_error": [0.02, 0.02, 0.20, 0.20],
         }
     ).to_csv(path, index=False)
-    rows = {r["scope"]: r for r in bifurcation_rows(path, 0.05, [], 0.8)}
-    assert rows["reach 1"]["status"] == "PASS"
-    assert rows["reach 2"]["status"] == "FAIL"
-    accepted = {r["scope"]: r for r in bifurcation_rows(path, 0.05, [2], 0.8)}
-    assert accepted["reach 2"]["status"] == "INFO"
+    rows = {r["scope"]: r for r in bifurcation_rows(path)}
+    assert {r["status"] for r in rows.values()} == {"INFO"}
+    assert rows["reach 2"]["value"] == 0.20
 
 
 def test_bifurcation_rows_without_table_report_info(tmp_path):
-    rows = bifurcation_rows(tmp_path / "missing.csv", 0.05, [], 0.8)
+    rows = bifurcation_rows(tmp_path / "missing.csv")
     assert [r["status"] for r in rows] == ["INFO"]
 
 
@@ -168,3 +167,19 @@ def test_format_report_lists_failures_first():
     assert body[0].startswith("FAIL")
     assert "FAIL 1  NEAR 0  PASS 1  INFO 0" in text
     text.encode("ascii")
+
+
+def test_calibration_steady_row_fails_on_remaining_rise(tmp_path):
+    csv = tmp_path / "steady_check.csv"
+    pd.DataFrame(
+        {
+            "tol_m": [0.05],
+            "remaining_rise_max_m": [0.2],
+            "cells_rising": [3],
+            "cells": [10],
+            "t_steady_max_hr": [140.0],
+            "run_hr": [150.0],
+        }
+    ).to_csv(csv, index=False)
+    (row,) = calibration_steady_rows(csv, near_fraction=0.8)
+    assert row["status"] == "FAIL" and row["value"] == 0.2

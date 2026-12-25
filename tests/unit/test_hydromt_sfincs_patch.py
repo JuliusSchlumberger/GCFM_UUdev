@@ -181,3 +181,42 @@ def test_nearest_extrapolation_patch_matches_griddata_nearest():
     assert np.isfinite(got).all()
     # identical except where two valid pixels are exactly equidistant
     assert np.mean(np.isclose(got, expected)) > 0.98
+
+
+_FILL_SCRIPT = """\
+import sys
+from pathlib import Path
+
+with open(sys.argv[2], "a") as fh:
+    fh.write("ran\\n")
+sys.path.insert(0, sys.argv[1])
+import numpy as np
+from src import hydromt_sfincs_patch as p
+
+rng = np.random.default_rng(0)
+image = rng.normal(size=(300, 300)).astype("float32")
+valid = rng.random((300, 300)) > 0.4
+local = p.fill_nodata(image.copy(), valid)
+p._FILL_POOL["active"] = p._fill_pool(2)
+pooled = p.fill_nodata(image.copy(), valid)
+p._FILL_POOL["pool"].shutdown()
+print("IDENTICAL", np.array_equal(local, pooled))
+"""
+
+
+def test_fill_pool_gives_the_in_process_fill_without_rerunning_main(tmp_path):
+    import subprocess
+    import sys
+
+    script, marker = tmp_path / "top_level.py", tmp_path / "runs.txt"
+    script.write_text(_FILL_SCRIPT)
+    workflow_dir = Path(hydromt_sfincs_patch.__file__).parents[1]
+    out = subprocess.run(
+        [sys.executable, str(script), str(workflow_dir), str(marker)],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=True,
+    )
+    assert "IDENTICAL True" in out.stdout
+    assert marker.read_text().count("ran") == 1

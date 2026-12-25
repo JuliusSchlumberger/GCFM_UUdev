@@ -18,6 +18,8 @@ rule get_protection_levels:
         default_rp_yr = config["flopros_range"]["default_rp_yr"],
         max_rp_yr     = config["flopros_range"]["max_rp_yr"],
     threads: rule_threads("get_protection_levels")
+    resources:
+        raw_io=1,
     log:
         "logs/{basin_id}/03_protection_levels.log"
     script:

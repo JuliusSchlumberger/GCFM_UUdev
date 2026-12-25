@@ -25,7 +25,7 @@ import shapely
 from shapely.geometry import LineString
 from src.geometry import snap_points_into_region
 from src.raster import restrict_water_level_boundary_to_sea
-from src.river_burn import snap_points_to_centerline_cells
+from src.river_burn import channel_cells_on_mesh, snap_points_to_centerline_cells
 from src.river_network import _as_linestring, normalize_reach_id
 
 if TYPE_CHECKING:
@@ -309,6 +309,42 @@ def full_width_source_cells(
     return best[0], best[1], best[2], False
 
 
+def source_water_cells(
+    mesh: Mesh, rivers: gpd.GeoDataFrame, landuse_on_grid: str | Path
+) -> np.ndarray:
+    """Per mesh cell: channel (any pixel under a ``rivers`` 'width' buffer) or sea (most frequent land use).
+
+    The cells a crossing's discharge may enter (``place_discharge_points``'s mesh_water).
+    """
+    from src.landuse import LANDUSE_SEA_CODE
+    from src.mesh_paint import PaintGrid
+
+    paint = PaintGrid(mesh)
+    sea = paint.sample_raster(landuse_on_grid, "mode") == LANDUSE_SEA_CODE
+    return channel_cells_on_mesh(rivers, "width", paint) | sea
+
+
+def _mesh_source_cells(
+    mesh: Mesh,
+    water: np.ndarray,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    cell_m: float,
+    index: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    half = 0.5 * cell_m
+    inside = np.zeros(mesh.n_cells, dtype=bool)
+    for x, y in zip(xs, ys):
+        inside |= (np.abs(mesh.x - x) < half) & (np.abs(mesh.y - y) < half)
+    cells = np.flatnonzero(inside & water & mesh.active)
+    if cells.size == 0:
+        raise RuntimeError(
+            f"crossing {index}: no water cell of the mesh under its source cells"
+        )
+    area = mesh.size[cells] ** 2
+    return mesh.x[cells], mesh.y[cells], area / area.sum()
+
+
 def place_discharge_points(
     sf,
     crossings: gpd.GeoDataFrame,
@@ -317,6 +353,7 @@ def place_discharge_points(
     reach_ids: Sequence[str | None],
     resolution_m: float,
     rivers: gpd.GeoDataFrame,
+    mesh_water: tuple[Mesh, np.ndarray] | None = None,
 ) -> gpd.GeoDataFrame:
     """Spread each river crossing's discharge over a full channel cross-section; add to ``sf``.
 
@@ -332,6 +369,10 @@ def place_discharge_points(
     read_discharge_by_crossing sums them back. Returns the kept crossings
     (EPSG:4326) at their cross-section centre, with 'n_source_cells' and
     'source_shift_m'; raises RuntimeError when none remain.
+    mesh_water (mesh, water flag per mesh cell): the crossing's discharge goes
+    instead to every water cell whose centre lies in one of its regular cells,
+    in proportion to cell area, so a refined channel gets the same footprint and
+    inflow per area and no source sits in a bank cell.
     """
     snapped = snap_points_to_centerline_cells(
         crossings.to_crs(sf.crs),
@@ -390,14 +431,23 @@ def place_discharge_points(
                 f"{len(cells)} active cell(s) at {shift_m:+.0f} m along the reach"
             )
         xs, ys = transform * (cells[:, 1] + 0.5, cells[:, 0] + 0.5)
-        for k, (x, y) in enumerate(zip(xs, ys)):
+        weights = np.full(len(xs), 1.0 / len(xs))
+        if mesh_water is not None:
+            xs, ys, weights = _mesh_source_cells(
+                *mesh_water,
+                np.asarray(xs),
+                np.asarray(ys),
+                float(resolution_m),
+                int(crossing["index"]),
+            )
+        for k, (x, y, w) in enumerate(zip(xs, ys, weights)):
             loc_rows.append(
                 {
                     "name": f"src{int(crossing['index'])}_{k}",
                     "geometry": shapely.Point(x, y),
                 }
             )
-            series.append(q_all[:, i] / len(cells))
+            series.append(q_all[:, i] * w)
         kept_rows.append(
             {
                 **crossing.drop(["geometry", "row", "col"]).to_dict(),
@@ -753,6 +803,57 @@ def river_network_stability(
         "y": float(mesh.y[cells[worst]]),
         "unstable": bool(cells_over > 0),
     }
+
+
+def remaining_rise_m(window_means_m: np.ndarray, ratio_max: float) -> np.ndarray:
+    """Return per cell the rise still to come after the last of three window means.
+
+    window_means_m: (3, cells), means over consecutive equal windows, oldest
+    first. The rise is taken to shrink geometrically: with the last two
+    increments d1, d2 and ratio r = d2 / d1, the rest is max(d2, 0) r / (1 - r).
+    r is clipped to [0, ratio_max], and set to ratio_max where d1 <= 0, so a
+    cell whose rise does not shrink counts at most ratio_max / (1 - ratio_max)
+    times its last increment. Falling cells give 0.
+    """
+    d2, r = _rise_ratio(window_means_m, ratio_max)
+    return np.where(np.isfinite(d2), np.maximum(d2, 0.0) * r / (1.0 - r), np.nan)
+
+
+def _rise_ratio(
+    window_means_m: np.ndarray, ratio_max: float
+) -> tuple[np.ndarray, np.ndarray]:
+    if not 0.0 < ratio_max < 1.0:
+        raise ValueError(f"ratio_max must lie in (0, 1), got {ratio_max}")
+    m = np.asarray(window_means_m, dtype=float)
+    if m.shape[0] != 3:
+        raise ValueError(f"expected 3 window means, got {m.shape[0]}")
+    d1, d2 = m[1] - m[0], m[2] - m[1]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r = np.where(d1 > 0, d2 / d1, ratio_max)
+    return d2, np.clip(r, 0.0, ratio_max)
+
+
+def update_sfincs_inp(
+    path: str | Path, updates: dict[str, object], drop: Sequence[str] = ()
+) -> None:
+    """Set keys of an existing sfincs.inp in place, remove those in drop, append new ones."""
+    path = Path(path)
+    todo = {k.lower(): v for k, v in updates.items()}
+    gone = {k.lower() for k in drop}
+    lines = []
+    for line in path.read_text().splitlines():
+        key = (
+            line.partition("=")[0].strip().lower()
+            if "=" in line and not line.lstrip().startswith("!")
+            else None
+        )
+        if key in gone:
+            continue
+        if key in todo:
+            line = f"{key:<21}= {todo.pop(key)}"
+        lines.append(line)
+    lines += [f"{k:<21}= {v}" for k, v in todo.items()]
+    path.write_text("\n".join(lines) + "\n")
 
 
 def river_network_steady(

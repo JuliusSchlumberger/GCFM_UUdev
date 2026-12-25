@@ -36,11 +36,15 @@ def _weirs():
 
 
 def _cap(**kw):
-    args = (
-        dict(max_wet_area_m2=2000.0, overtopping_m=(0.02, 0.5), below_crest_m=0.0) | kw
+    args = dict(max_wet_fraction=0.2, overtopping_m=(0.02, 0.5), below_crest_m=0.0) | kw
+    z = _elevation()
+    overlay, cap_m = cap_pocket_cells(
+        _weirs(), lambda i: z[:, i * N_PX : (i + 1) * N_PX], PAINT, **args
     )
-    overlay, pocket = cap_pocket_cells(_weirs(), {1: _elevation()}, PAINT, N_PX, **args)
-    return overlay[1], pocket
+    full = np.full(z.shape, np.nan, dtype=np.float32)
+    for i, block in overlay.items():
+        full[:, i * N_PX : (i + 1) * N_PX] = block
+    return full, np.isfinite(cap_m)
 
 
 def test_only_the_small_wet_area_cell_is_a_pocket():
@@ -68,5 +72,24 @@ def test_overlay_never_raises_the_elevation():
 def test_cell_entirely_above_the_overtopping_range_is_left_alone():
     _, pocket = _cap(overtopping_m=(0.02, 0.1))
     assert not pocket[3]
-    _, pocket = _cap(max_wet_area_m2=500.0)
+    _, pocket = _cap(max_wet_fraction=0.05)
     assert not pocket.any()
+
+
+def test_pocket_depends_on_the_wet_fraction_not_the_cell_size():
+    half = PaintGrid(
+        Mesh.from_grid_def(
+            {"x0": 0.0, "y0": 0.0, "dx": DX / 2, "nmax": 1, "mmax": 4, "epsg": 32631}
+        )
+    )
+    weirs = gpd.GeoDataFrame(
+        {"elevation": [CREST] * 3},
+        geometry=[LineString([(x, 0.0), (x, DX / 2)]) for x in (DX / 2, DX, 1.5 * DX)],
+        crs="EPSG:32631",
+    )
+    z = _elevation()
+    _, cap_m = cap_pocket_cells(
+        weirs, lambda i: z[:, i * N_PX : (i + 1) * N_PX], half, 0.2, (0.02, 0.5), 0.0
+    )
+    _, pocket = _cap()
+    assert np.isfinite(cap_m).tolist() == pocket.tolist()

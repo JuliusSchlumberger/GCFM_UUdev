@@ -44,8 +44,7 @@ def test_read_ind_returns_zero_based_flat_indices(tmp_path):
 
 def test_patch_shifts_only_selected_zs_and_copies_other_records(tmp_path):
     _, rst_path, flat, zs, records, mesh = _fixture(tmp_path)
-    select = np.zeros(SHAPE, dtype=bool)
-    select[2:, 3:] = True
+    select = (mesh.n >= 3) & (mesh.m >= 4)  # the cells of rows 2-3, columns 3-4
     dst = tmp_path / "out" / "patched.rst"
     n = patch_restart_zs(rst_path, dst, mesh, select, dz=-0.5)
     assert n == 4
@@ -61,7 +60,7 @@ def test_patch_shifts_only_selected_zs_and_copies_other_records(tmp_path):
         assert out_records[i] == records[i]
 
     rows, cols = np.unravel_index(flat - 1, SHAPE, order="F")
-    hit = select[rows, cols]
+    hit = (rows >= 2) & (cols >= 3)
     new_zs = np.frombuffer(out_records[1], dtype="<f4")
     np.testing.assert_array_equal(new_zs[~hit], zs[~hit])
     np.testing.assert_allclose(new_zs[hit], zs[hit] - 0.5, atol=1e-6)
@@ -70,7 +69,9 @@ def test_patch_shifts_only_selected_zs_and_copies_other_records(tmp_path):
 def test_empty_selection_round_trips_byte_identical(tmp_path):
     *_, rst_path, _, _, _, mesh = _fixture(tmp_path)
     dst = tmp_path / "copy.rst"
-    n = patch_restart_zs(rst_path, dst, mesh, np.zeros(SHAPE, dtype=bool), dz=1.0)
+    n = patch_restart_zs(
+        rst_path, dst, mesh, np.zeros(mesh.n_cells, dtype=bool), dz=1.0
+    )
     assert n == 0
     assert dst.read_bytes() == rst_path.read_bytes()
 
@@ -81,4 +82,6 @@ def test_mismatched_record_markers_are_rejected(tmp_path):
     bad[4 + 4 : 4 + 4 + 4] = struct.pack("<i", 99)  # trailing marker of record 0
     rst_path.write_bytes(bytes(bad))
     with pytest.raises(ValueError, match="mismatched length markers"):
-        patch_restart_zs(rst_path, tmp_path / "x.rst", mesh, np.ones(SHAPE, bool), 0.1)
+        patch_restart_zs(
+            rst_path, tmp_path / "x.rst", mesh, np.ones(mesh.n_cells, bool), 0.1
+        )

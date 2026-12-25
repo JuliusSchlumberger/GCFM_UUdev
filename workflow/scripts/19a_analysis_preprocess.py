@@ -28,6 +28,7 @@ from src.plots import (
     plot_domain_map,
     plot_geoid_offset,
     plot_mdt_ocean,
+    plot_network_edits,
     plot_protection_levels,
     plot_storm_tide_shapes,
     plot_surge_corrections,
@@ -213,6 +214,13 @@ plot_clean_network_discharge(
     bbox_poly=domain_poly,
     land_polygons_path=land,
     output_path=out.plot_discharge_network,
+)
+plot_network_edits(
+    gpd.read_file(inp.network_edits),
+    land_polygons_path=land,
+    output_path=out.plot_network_edits,
+    narrow_stretch_width_m=float(snakemake.params.narrow_stretch_width_m),
+    min_channel_width_m=float(snakemake.params.min_channel_width_m),
 )
 
 # 10 river water surface

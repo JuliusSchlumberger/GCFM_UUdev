@@ -9,6 +9,7 @@ from src.river_burn import (
     build_centerline_cells_regular,
     build_channel_mask_regular,
     burn_river_channel,
+    channel_polygons,
     constrain_to_coarse_channel_mask,
     mean_elevation_on_coarse_grid,
     snap_points_to_centerline_cells,
@@ -157,3 +158,27 @@ def test_centerline_cells_sorted_and_points_snap_to_own_reach():
     assert (snapped["row"].iloc[0], snapped["col"].iloc[0]) in set(
         zip(c1["row"], c1["col"])
     )
+
+
+def _seed_channel(coords: list[tuple[float, float]], width_m: float = 40.0):
+    reach = gpd.GeoDataFrame(
+        {"reach_id": ["1"], "width": [width_m], "is_seed": [True]},
+        geometry=[LineString(coords)],
+        crs=CRS,
+    )
+    return channel_polygons(reach, "width")[0]
+
+
+def test_seed_corridor_is_flat_at_its_start():
+    channel = _seed_channel([(0.0, 0.0), (300.0, 0.0)])
+    assert channel.bounds[0] >= -1e-6
+    assert channel.bounds[2] > 300.0  # the downstream end keeps its round cap
+
+
+def test_seed_corridor_bending_back_past_its_start_stays_whole():
+    # The reach runs east, turns, and comes back west well behind its start.
+    line = [(0.0, 0.0), (100.0, 0.0), (100.0, -100.0), (-300.0, -100.0)]
+    channel = _seed_channel(line)
+    assert channel.geom_type == "Polygon"
+    assert channel.contains(Point(-200.0, -100.0))
+    assert not channel.contains(Point(-10.0, 0.0))

@@ -24,6 +24,8 @@ rule select_surge_stations:
         surge_dedupe_radius_km = config["boundary_forcings"]["surge"]["dedupe_radius_km"],
         search_radii_km        = config["boundary_forcings"]["surge"]["search_radii_km"],
     threads: rule_threads("select_surge_stations")
+    resources:
+        raw_io=1,
     log:
         "logs/{basin_id}/07a_select_surge_stations.log"
     script:
@@ -39,6 +41,8 @@ rule extract_gtsm_series:
     params:
         max_match_km        = config["boundary_forcings"]["surge"]["hydrograph"]["max_match_km"],
     threads: rule_threads("extract_gtsm_series")
+    resources:
+        raw_io=1,
     log:
         "logs/{basin_id}/07b_extract_gtsm_series.log"
     script:
@@ -58,6 +62,8 @@ rule storm_tide_hydrographs:
         match_on       = config["boundary_forcings"]["surge"]["hydrograph"]["match_on"],
         max_match_km   = config["boundary_forcings"]["surge"]["hydrograph"]["max_match_km"],
     threads: rule_threads("storm_tide_hydrographs")
+    resources:
+        raw_io=1,
     log:
         "logs/{basin_id}/07c_storm_tide_hydrographs.log"
     script:

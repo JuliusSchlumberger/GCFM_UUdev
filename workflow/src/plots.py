@@ -627,6 +627,7 @@ def plot_run_forcing(
     coastal_protection_rp_yr: float | None = None,
     river_protection_m3s: np.ndarray | None = None,
     river_protection_rp_yr: float | None = None,
+    span: tuple | None = None,
 ) -> None:
     """Plot the boundary forcing a SFINCS run reads: (a) water level, (b) river discharge.
 
@@ -636,12 +637,16 @@ def plot_run_forcing(
     each discharge point as its own line. Water levels are in the GOCO06s
     geoid frame (docs/methods.md, Datums). coastal_crest_m (GOCO06s) and
     river_protection_m3s (one value per .dis column) add dashed protection
-    levels. Writes PNG, PDF and the caption file.
+    levels. span (tstart, tstop) replaces the inp's, for a run continued from
+    restarts whose sfincs.inp holds only its last part. Writes PNG, PDF and the
+    caption file.
     """
     import matplotlib.ticker as mticker
     from src.sfincs_run import read_boundary_forcing
 
     forcing = read_boundary_forcing(sfincs_root)
+    if span is not None:
+        forcing["tstart"], forcing["tstop"] = span
     panels = (
         ("wl_times", "wl_m", "Water level (m +GOCO06s)", EVENT_STYLE["coast"]["color"]),
         (
@@ -1100,6 +1105,120 @@ def plot_cleaned_network(
         framealpha=0.9,
     )
     _save(fig, output_path)
+
+
+NETWORK_EDIT_STYLE = {
+    "unchanged": dict(color=OKABE_ITO[5], linestyle="-", linewidth=0.8, marker="o"),
+    "widened": dict(color=OKABE_ITO[1], linestyle="-", linewidth=1.8, marker="s"),
+    "narrow": dict(color=OKABE_ITO[6], linestyle="--", linewidth=1.0, marker="x"),
+    "dead end": dict(color=OKABE_ITO[7], linestyle=":", linewidth=1.0, marker="^"),
+}
+
+
+def plot_network_edits(
+    edits: gpd.GeoDataFrame,
+    land_polygons_path: str,
+    output_path: str,
+    narrow_stretch_width_m: float,
+    min_channel_width_m: float,
+) -> None:
+    """Map which reaches rule 08 widened or dropped, and plot each reach's width before and after.
+
+    edits holds rule 08's network after the mouth-width check, with
+    width_reach_m (own width), width (after widening) and network_edit
+    (unchanged, widened, narrow, dead end).
+    """
+    utm = pick_utm_crs(edits)
+    net = edits.to_crs(utm)
+    length_km = net.geometry.length / 1000.0
+    labels = {
+        "unchanged": "Kept, width unchanged",
+        "widened": "Kept, widened to the stretch mean",
+        "narrow": f"Dropped: stretch under {min_channel_width_m:g} m",
+        "dead end": "Dropped: dead end left by the drop",
+    }
+    x0, y0, x1, y1 = net.total_bounds
+    pad = 0.03 * max(x1 - x0, y1 - y0)
+    x_lim, y_lim = (x0 - pad, x1 + pad), (y0 - pad, y1 + pad)
+    with style_context():
+        fig = plt.figure(
+            figsize=figure_size(
+                map_figure_height_mm(
+                    x_lim[1] - x_lim[0], y_lim[1] - y_lim[0], map_fraction=0.55
+                )
+            ),
+            layout="constrained",
+        )
+        gs = fig.add_gridspec(1, 2, width_ratios=[1.3, 1.0])
+        ax_map = fig.add_subplot(gs[0], projection=map_projection(utm))
+        ax_w = fig.add_subplot(gs[1])
+        land = gpd.read_file(land_polygons_path).to_crs(utm)
+        draw_land(ax_map, land.clip((x_lim[0], y_lim[0], x_lim[1], y_lim[1])), zorder=0)
+        handles = []
+        for edit, style in NETWORK_EDIT_STYLE.items():
+            sel = net[net["network_edit"] == edit]
+            line = {k: v for k, v in style.items() if k != "marker"}
+            if not sel.empty:
+                sel.plot(ax=ax_map, zorder=2, **line)
+            handles.append(
+                Line2D(
+                    [0],
+                    [0],
+                    **line,
+                    label=f"{labels[edit]}: {len(sel)} reaches, {length_km[sel.index].sum():.0f} km",
+                )
+            )
+            ax_w.plot(
+                sel["width_reach_m"],
+                sel["width"],
+                linestyle="none",
+                marker=style["marker"],
+                markersize=4,
+                markerfacecolor="none",
+                markeredgecolor=style["color"],
+                markeredgewidth=0.8,
+                zorder=3,
+            )
+        ax_map.set_xlim(*x_lim)
+        ax_map.set_ylim(*y_lim)
+        map_axes(ax_map)
+        add_scale_bar(ax_map)
+
+        w = np.concatenate([edits["width_reach_m"], edits["width"]]).astype(float)
+        lim = (max(1.0, np.nanmin(w) / 1.5), np.nanmax(w) * 1.5)
+        ax_w.plot(lim, lim, color="0.6", linewidth=0.6, zorder=1)
+        for value, ls in ((narrow_stretch_width_m, ":"), (min_channel_width_m, "--")):
+            ax_w.axvline(value, color="0.6", linestyle=ls, linewidth=0.6, zorder=1)
+            ax_w.axhline(value, color="0.6", linestyle=ls, linewidth=0.6, zorder=1)
+            ax_w.text(
+                lim[0], value, f" {value:g} m", color="0.4", va="bottom", ha="left"
+            )
+        ax_w.set_xscale("log")
+        ax_w.set_yscale("log")
+        ax_w.set_xlim(*lim)
+        ax_w.set_ylim(*lim)
+        ax_w.set_aspect("equal")
+        ax_w.set_xlabel("Reach width from SWORD/SWOT (m, log scale)")
+        ax_w.set_ylabel("Width after widening (m, log scale)")
+        panel_letters([ax_map, ax_w])
+        fig.legend(handles=handles, loc="outside lower center", ncols=2, frameon=False)
+        save_figure_deliverable(fig, output_path)
+    n_changed = int((edits["network_edit"] != "unchanged").sum())
+    write_caption(
+        output_path,
+        f"Rule 08 widened or dropped {n_changed} of {len(edits)} reaches; "
+        f"{int(edits['network_edit'].isin(['unchanged', 'widened']).sum())} remain in the model.\n"
+        f"(a) Network after the mouth-width check, by edit: kept with unchanged width "
+        f"(blue, solid), kept and widened to its stretch's length-weighted mean width "
+        f"because the stretch between junctions holds a reach under "
+        f"{narrow_stretch_width_m:g} m (orange, thick), dropped because its stretch is "
+        f"still under {min_channel_width_m:g} m (vermillion, dashed), and dropped as a "
+        f"dead end that drop leaves (pink, dotted). Land in grey. CRS {utm}.\n"
+        f"(b) Each reach's own width against its width after widening; same colours, "
+        f"markers o, s, x, ^. Grey lines: 1:1, the {narrow_stretch_width_m:g} m "
+        f"widening threshold (dotted) and the {min_channel_width_m:g} m drop "
+        f"threshold (dashed).",
+    )
 
 
 def plot_clean_network_discharge(
@@ -2434,6 +2553,7 @@ _MASK_CLASSES = {
 
 def plot_skeleton_maps(
     grid: xr.Dataset,
+    mesh,
     observation_points: gpd.GeoDataFrame | None,
     domain_poly: Polygon,
     land_polygons_path: str,
@@ -2444,9 +2564,9 @@ def plot_skeleton_maps(
 ) -> None:
     """Plot the SFINCS skeleton's elevation, mask (with the grid outline) and roughness maps.
 
-    grid is the model's regular grid (``SfincsModel.grid.data``: 'dep',
-    'mask', 'manning', nodata -9999) in the model CRS; domain_poly is in
-    WGS84. Inactive cells (mask 0) are left out of every map. Elevation is
+    grid is the model's mesh painted on its finest cells
+    (``src.mesh_model.mesh_grid_data``: 'dep', 'mask', 'manning', nodata -9999)
+    in the model CRS, mesh its ``src.grid.Mesh``; domain_poly is in WGS84. Inactive cells (mask 0) are left out of every map. Elevation is
     in m above the GOCO06s geoid. Each map writes PNG, PDF and caption.
     """
     model_crs = grid.raster.crs
@@ -2529,7 +2649,7 @@ def plot_skeleton_maps(
     n_obs = 0 if observation_points is None else len(observation_points)
     write_caption(
         elevation_path,
-        f"Bed elevation of the SFINCS grid of basin {basin_id}: {lo:.1f} to {hi:.1f} m "
+        f"Bed elevation of the SFINCS mesh of basin {basin_id}: {lo:.1f} to {hi:.1f} m "
         "above the GOCO06s geoid over the active cells.\n"
         "Colour: below 0 m in blues, above 0 m in browns, each side stretched to its own "
         f"range (capped at {ELEVATION_CAP_M[0]:g} and +{ELEVATION_CAP_M[1]:g} m; arrows mark "
@@ -2538,8 +2658,8 @@ def plot_skeleton_maps(
     )
 
     # Mask, with the computational grid outline.
-    codes = [c for c in _MASK_CLASSES if bool((mask == c).any())]
-    counts = {c: int((mask == c).sum()) for c in codes}
+    codes = [c for c in _MASK_CLASSES if bool((mesh.mask == c).any())]
+    counts = {c: int((mesh.mask == c).sum()) for c in codes}
     mask_values, mask_extent = _north_up(
         _with_crs(mask.where(active).astype(np.float32)), Resampling.nearest
     )
@@ -2561,11 +2681,9 @@ def plot_skeleton_maps(
         )
         # Boundary cells are one cell wide: marked at their centres so they show at print size.
         for c in (c for c in codes if c > 1):
-            rows_c, cols_c = np.nonzero(mask.values == c)
-            xs, ys = transform * (cols_c + 0.5, rows_c + 0.5)
             ax.scatter(
-                xs,
-                ys,
+                mesh.x[mesh.mask == c],
+                mesh.y[mesh.mask == c],
                 s=2,
                 marker="s",
                 color=_MASK_CLASSES[c][0],
@@ -2598,16 +2716,18 @@ def plot_skeleton_maps(
         _finish_model_map(ax, x_lim, y_lim, handles)
         save_figure_deliverable(fig, mask_path)
         plt.close(fig)
-    rows, cols = shape
+    sizes, per_size = np.unique(mesh.size, return_counts=True)
     write_caption(
         mask_path,
-        f"Active cells and boundary cells of the SFINCS grid of basin {basin_id}: "
-        f"{rows} x {cols} cells of {abs(transform.a):g} m, "
+        f"Active cells and boundary cells of the SFINCS mesh of basin {basin_id}: "
+        f"{mesh.n_cells:,} cells ("
+        + ", ".join(f"{k:,} of {s:g} m" for s, k in zip(sizes[::-1], per_size[::-1]))
+        + f") on a {mesh.nmax} x {mesh.mmax} base grid, "
         + ", ".join(f"{counts[c]:,} {_MASK_CLASSES[c][1].lower()}s" for c in codes)
         + ".\nColours: "
         + "; ".join(f"{_MASK_CLASSES[c][1].lower()}" for c in codes)
         + " (Okabe-Ito); cells outside the active area are not drawn. Dashed black line: "
-        "computational grid outline. " + common_caption,
+        "outline of the base grid. " + common_caption,
     )
 
     # Roughness: Manning's n in classes.
@@ -2639,7 +2759,7 @@ def plot_skeleton_maps(
         plt.close(fig)
     write_caption(
         roughness_path,
-        f"Manning roughness of the SFINCS grid of basin {basin_id}: n from {n_lo:.3f} to "
+        f"Manning roughness of the SFINCS mesh of basin {basin_id}: n from {n_lo:.3f} to "
         f"{n_hi:.3f} s m^-1/3 over the active cells (cell means of the subgrid roughness).\n"
         f"Colour: viridis in classes with edges at {', '.join(f'{b:g}' for b in MANNING_BREAKS)} "
         "s m^-1/3 (arrows: below or above the outer edges). " + common_caption,

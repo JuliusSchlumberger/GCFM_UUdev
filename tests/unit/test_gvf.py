@@ -59,6 +59,10 @@ def test_normal_depth_matches_friction_slope():
     assert normal_depth(0.0, 200.0, N, 1e-4) == 0.0
 
 
+def test_normal_depth_of_round_off_discharge_is_the_lower_bound():
+    assert normal_depth(2.956e-10, 478.3, 0.03, 1e-5) == pytest.approx(1e-4)
+
+
 def _uniform(length=20000.0, s=1e-4, q=1000.0, w=200.0):
     x = np.linspace(0, length, int(length / 500) + 1)
     z = 10.0 - s * x

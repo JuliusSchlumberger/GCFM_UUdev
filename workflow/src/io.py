@@ -19,6 +19,14 @@ SITE_ENV_VARS = {
 }
 
 
+def fresh_path(path: str | Path) -> Path:
+    """Delete ``path`` if it exists (breaking any hard link) and create its parent."""
+    path = Path(path)
+    path.unlink(missing_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def site_setting(key: str) -> str:
     """Return a site setting from its environment variable, else config/site.yml.
 

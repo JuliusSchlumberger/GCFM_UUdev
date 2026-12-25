@@ -61,10 +61,9 @@ rule modelled_depth_estimation:
         # The production subgrid table (pocket cells capped) and mask; rule 12a
         # copies the table when its mask is identical instead of building it again.
         calibration_subgrid          = calibration_subgrid_files(),
+        # The sources of that table, for the adaptation measures' rebuilds (rule 17b).
+        subgrid_sources              = results_path("{basin_id}/preprocessing_inputs/depth_crest_calibration/production/subgrid_sources.json"),
         river_bed_nodes              = results_path("{basin_id}/preprocessing_inputs/visuals/11_calibration/river_bed/{basin_id}_river_bed_nodes.csv"),
-        # Walled hydraulics and travel times per crossing at the calibration
-        # discharge (run length; rule 12d's sea level; analysis/travel_time.py).
-        walled_travel                = results_path("{basin_id}/preprocessing_inputs/visuals/11_calibration/river_bed/{basin_id}_walled_travel.csv"),
         # DEM, bed and crest along each seed-to-mouth path.
         plot_crest_profile           = figure_path("30_calib_crest_profile.png"),
         # Boundary forcing and max flood depth of every SFINCS round (calib_r1, calib_r2).
@@ -97,14 +96,15 @@ rule modelled_depth_estimation:
         gebco_min_depth_m            = config["terrain"]["gebco_min_depth_m"],
         water_surface                = config["river_processing"]["water_surface"],
         channel_manning_n            = config["river_processing"]["channel_manning_n"],
-        calibration_margin_hr        = config["river_processing"]["river_depth_modelling"]["calibration_margin_hr"],
-        wave_regime_rT               = config["river_processing"]["river_depth_modelling"]["wave_regime_rT"],
-        calibration_max_days         = config["river_processing"]["river_depth_modelling"]["calibration_max_days"],
+        calibration_run              = config["river_processing"]["river_depth_modelling"]["calibration_run"],
         steady_check                 = config["river_processing"]["river_depth_modelling"]["steady_check"],
-        run_length                   = config["river_processing"]["river_depth_modelling"]["run_length"],
         verify_crests                = config["river_processing"]["river_depth_modelling"]["verify_crests"],
-        bifurcation_check            = config["river_processing"]["river_depth_modelling"]["bifurcation_check"],
+        crest_source                 = config["river_processing"]["river_depth_modelling"]["crest_source"],
+        gvf_crest_buffer_m           = config["river_processing"]["river_depth_modelling"]["gvf_crest_buffer_m"],
+        coastal_crest_stations       = config["river_processing"]["river_depth_modelling"]["coastal_crest_stations"],
         split_override               = config["river_processing"]["split_override"],
+        split_width_exponent         = config["river_processing"]["split_width_exponent"],
+        side_arm_cap                 = config["river_processing"]["river_depth_modelling"]["side_arm_cap"],
         depth_scale                  = config["river_processing"]["river_depth_modelling"]["depth_scale"],
         ramp_hr                      = config["river_processing"]["river_depth_modelling"]["ramp_hr"],
         weir_crest_m                  = config["river_processing"]["river_depth_modelling"]["weir_crest_m"],
@@ -117,7 +117,11 @@ rule modelled_depth_estimation:
         nr_subgrid_pixels  = config["sfincs"]["subgrid"]["nr_subgrid_pixels"],
         nr_levels          = config["sfincs"]["subgrid"]["nr_levels"],
         nrmax              = config["sfincs"]["subgrid"]["nrmax"],
+        subgrid_pixel_max_m = config["sfincs"]["subgrid"]["pixel_max_m"],
+        mesh               = config["sfincs"]["grid"]["mesh"],
         advection          = config["sfincs"]["advection"],
+        viscosity          = config["sfincs"]["viscosity"],
+        friction2d         = config["sfincs"]["friction2d"],
         alpha              = lambda wildcards: basin_alpha(wildcards.basin_id),
         alpha_reversal_max_m = config["sfincs"]["alpha_reversal_max_m"],
         sfincs_build       = sfincs_build,

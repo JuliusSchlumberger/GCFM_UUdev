@@ -6,6 +6,9 @@
 rule build_sfincs:
     input:
         skeleton_inp      = results_path("{basin_id}/sfincs_skeleton/sfincs.inp"),
+        # The regular frame of the mesh, and the sea for the discharge source cells.
+        sfincs_grid          = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_sfincs_grid.json"),
+        landuse_on_grid      = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_landuse_on_grid.tif"),
         river_network     = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_river_network_depth_estimated.gpkg"),
         event_timing    = results_path("{basin_id}/runs/{scenario}/event_timing.csv"),
         surge_forcing     = results_path("{basin_id}/preprocessing_inputs/forcing/surge_forcing.nc"),

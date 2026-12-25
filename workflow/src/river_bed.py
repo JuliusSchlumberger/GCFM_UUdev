@@ -18,8 +18,8 @@ Manning at that slope; the surface places the bed.
    through the network, W the SWORD node width scaled so each reach's median
    matches the pipeline reach width (manual corrections included), as a
    running median and mean along the network (``width_smoothing_m``) that run
-   across reach boundaries. Reaches with Q <= ``q_min_m3s`` take h = c W^b fitted to
-   the others.
+   across reach boundaries. Every node needs Q > 0 (rule 08 drops the arms that
+   get none); a node without raises.
 3. Bed = surface - h. Wide sea-class water bodies (where the DEM is GEBCO
    bathymetry, not a water surface) keep the DEM bed unless it sits at GEBCO's
    shallow clamp; river beds within ``bathymetry_handover_m`` of such a node
@@ -79,7 +79,6 @@ CFG_KEYS = (
     "slope_floor",
     "width_smoothing_m",
     "bathymetry_handover_m",
-    "q_min_m3s",
     "bathymetry_margin_m",
     "froude_cap",
     "gvf_max_step_m",
@@ -501,16 +500,11 @@ def estimate_river_bed(
     else:
         friction_slope = depth_slope
         depth = manning_depth(q, width, manning_n, depth_slope)
-    flowing = q > float(cfg["q_min_m3s"])
-    if (~flowing).any():
-        c, bexp = (
-            fit_width_depth(width[flowing], depth[flowing])
-            if flowing.any()
-            else (1.0, 0.0)
-        )
-        depth = np.where(flowing, depth, c * width**bexp)
-        log.info(
-            f"River bed: {int((~flowing).sum())} node(s) without discharge, depth = {c:.3f} * width^{bexp:.2f}"
+    if not (q > 0).all():
+        dry = sorted({net.owner[i] for i in np.flatnonzero(~(q > 0))})
+        raise ValueError(
+            f"River bed: reach(es) {dry} carry no design discharge; rule 08 drops arms "
+            f"that get none (river_processing.minor_arm)"
         )
 
     bathy = (
@@ -574,9 +568,9 @@ def estimate_river_bed(
     bed = level - depth
     inverted = np.zeros(n, dtype=bool)
     if method == "manning_sea_inversion":
-        resolved = flowing & (slope > float(cfg["slope_resolved_min"])) & ~bathy
+        resolved = (slope > float(cfg["slope_resolved_min"])) & ~bathy
         for zone, boundary in _sea_zones(
-            graph, ~resolved & flowing & ~bathy, resolved, mouths, bathy
+            graph, ~resolved & ~bathy, resolved, mouths, bathy
         ):
             bed, c, bexp, mismatch = _invert_zone(
                 lambda bed_river: forward_network(
@@ -680,6 +674,8 @@ def estimate_river_bed_from_files(
     cfg: dict,
     share_override: dict[str, dict[str, float]] | None = None,
     grid_def: dict | None = None,
+    *,
+    split_width_exponent: float,
 ) -> tuple[RiverBed, np.ndarray, dict[str, float], np.ndarray]:
     """Run :func:`estimate_river_bed` on a basin's rule 08-10 outputs (rule 11 round 0).
 
@@ -702,15 +698,6 @@ def estimate_river_bed_from_files(
             "river_depth_modelling.bed.design_discharge must be one of "
             f"{sorted(DESIGN_DISCHARGE_VAR) + ['period_median']}, got {design!r}"
         )
-    excluded = (
-        {
-            normalize_reach_id(r)
-            for r, f in zip(rivers["reach_id"], rivers["zero_discharge_share"])
-            if bool(f)
-        }
-        if "zero_discharge_share" in rivers.columns
-        else set()
-    )
     with xr.open_dataset(river_forcing_path, decode_times=False) as rds:
         active = rds["has_glofas"].values.astype(bool) & ~outflow_crossing_mask(
             rds, rivers
@@ -747,8 +734,8 @@ def estimate_river_bed_from_files(
                 rivers,
                 sq,
                 adjacency,
-                excluded_arms=excluded,
                 share_override=share_override,
+                width_exponent=split_width_exponent,
             ),
             dtype=float,
         )

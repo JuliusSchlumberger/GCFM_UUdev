@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
 import _valve_models as vm  # noqa: E402
 import dike_drainage as dd  # noqa: E402
 import valve_test_case as vtc  # noqa: E402
+from src.grid import Mesh  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -73,10 +74,20 @@ def test_dike_faces_join_land_to_water_and_follow_the_weir_file(case, tmp_path):
     vm.write_weir(
         tmp_path / "sfincs.weir", faces, [2.0] * len(faces), g["x0"], g["y0"], g["dx_m"]
     )
-    read = dd.weir_faces(
-        tmp_path / "sfincs.weir", g["x0"], g["y0"], g["dx_m"], wet.shape
+    mesh = Mesh.from_grid_def(
+        {
+            "x0": g["x0"],
+            "y0": g["y0"],
+            "dx": g["dx_m"],
+            "nmax": wet.shape[0],
+            "mmax": wet.shape[1],
+            "epsg": 32631,
+            "rotation": 0.0,
+        }
     )
-    assert {frozenset(f) for f in read} == {frozenset(f) for f in faces}
+    nm = list(zip(mesh.n - 1, mesh.m - 1))
+    read = dd.weir_faces(tmp_path / "sfincs.weir", mesh)
+    assert {frozenset((nm[a], nm[b])) for a, b in read} == {frozenset(f) for f in faces}
 
 
 def test_sluices_are_a_small_share_of_faces_on_both_dikes(case):

@@ -78,7 +78,7 @@ this repository and is licensed and obtained separately.
 | reruns | the solver rules take the binary's build revision (its `$Rev:` strings) as a param: a binary of another release reruns them, the same binary at another path does not |
 | source | Deltares SFINCS releases, https://github.com/Deltares/SFINCS/releases |
 | licence | see the SFINCS repository |
-| threads | each solver rule takes the whole `--cores` budget and sets `OMP_NUM_THREADS` for the SFINCS process |
+| threads | each solver rule sets `OMP_NUM_THREADS` to its threads (`resources.threads`): rule 11 and the spin-up take the whole `--cores` budget, event runs 4 each |
 
 Point `sfincs_exe` in the site settings at the binary. Every run, dry runs
 included, needs it: the solver rules read its build revision while the DAG is

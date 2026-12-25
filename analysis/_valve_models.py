@@ -300,9 +300,7 @@ def run_model(
             valve_faces,
             wet,
             np.ones(shape, bool),
-            x0,
-            y0,
-            dx,
+            lambda c: (x0 + (c[1] + 0.5) * dx, y0 + (c[0] + 0.5) * dx),
             valve_coef,
         )
         rows.append(("drnfile", "sfincs.drn"))

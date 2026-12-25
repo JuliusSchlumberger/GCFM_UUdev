@@ -148,6 +148,14 @@ def test_sample_sfincs_at_nodes_picks_nearest_active_cell(tmp_path):
     msk = np.ones(xc.shape, dtype=np.int8)
     msk[:, 0] = 0
     zs = np.stack([xc / 1000.0, xc / 1000.0 + 1.0])
+    (tmp_path / "sfincs.inp").write_text(
+        "x0 = 0\ny0 = -500\ndx = 100\ndy = 100\nnmax = 10\nmmax = 10\nepsg = 32631\n"
+        "mskfile = sfincs.msk\nindexfile = sfincs.ind\n"
+    )
+    flat = msk.ravel(order="F")
+    active = np.flatnonzero(flat)
+    np.r_[active.size, active + 1].astype("<i4").tofile(tmp_path / "sfincs.ind")
+    flat[active].astype("u1").tofile(tmp_path / "sfincs.msk")
     xr.Dataset(
         {
             "zs": (("time", "n", "m"), zs),
@@ -166,3 +174,17 @@ def test_sample_sfincs_at_nodes_picks_nearest_active_cell(tmp_path):
     np.testing.assert_allclose(
         out["cell_distance_m"].values, [np.hypot(10.0, 50.0), np.hypot(140.0, 50.0)]
     )
+
+
+def test_split_override_prefers_rule_11s_capped_shares(monkeypatch, tmp_path):
+    import json
+
+    import _basin_inputs
+
+    monkeypatch.setattr(_basin_inputs, "site_path", lambda key: tmp_path)
+    cfg = {"river_processing": {"split_override": {"9": {"8": 1.0}}}}
+    assert _basin_inputs.split_override("1", cfg) == {"9": {"8": 1.0}}
+    path = _basin_inputs.basin_paths("1")["split_override"]
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"5": {"6": 0.9, "7": 0.1}}))
+    assert _basin_inputs.split_override("1", cfg) == {"5": {"6": 0.9, "7": 0.1}}

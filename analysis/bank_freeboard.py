@@ -187,10 +187,7 @@ def freeboard_basin(basin_id: str, cfg: dict, tag: str) -> list[dict]:
         bed_bf.width_m,
     )
     cls = node_class(bed_bf, basin_id)
-    keep = (cls != "water_body") & (
-        bed_bf.q_m3s
-        > float(cfg["river_processing"]["river_depth_modelling"]["bed"]["q_min_m3s"])
-    )
+    keep = (cls != "water_body") & (bed_bf.q_m3s > 0)
     t = pd.DataFrame(
         {
             "node": np.arange(net.n_nodes),

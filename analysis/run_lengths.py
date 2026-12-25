@@ -1,8 +1,8 @@
 """Schematic of how rule 11's calibration, the spin-up and an event run set their length.
 
 Fixed lengths come from config/config.yml; the times that differ per basin
-(travel, settle, river event shape, spin-up chunks needed) are illustrative
-(ILLUSTRATIVE_HR). The event run's timeline is src.sfincs_run.event_timeline,
+(calibration restarts and spin-up chunks needed, river event shape, travel)
+are illustrative (ILLUSTRATIVE_HR). The event run's timeline is src.sfincs_run.event_timeline,
 as in rule 14, for a compound event with compound.lag_hr auto.
 
 Writes run_lengths_schematic.png/.pdf/.txt to <results_dir>/figures/analysis/.
@@ -26,8 +26,7 @@ from src.river_forcing import cosine_ramp
 from src.sfincs_run import event_timeline
 
 ILLUSTRATIVE_HR = {
-    "t_walled": 14.0,  # rule 11: walled travel time, crossing to network end
-    "t_settle": 11.5,  # rule 11: settle time L^2/D
+    "calibration_restarts": 1,  # rule 11: restarts until the steady check passes
     "spinup_chunks": 2,  # rule 13a: chunks until the steady check passes
     "river_rise": 50.0,  # rule 14: Q_start crossing to peak at the inflow
     "river_ramp": 13.0,  # rule 14: ramp from the mean to Q_start
@@ -83,11 +82,16 @@ def _traces(ax, t, sea, river, x_label: str) -> None:
 
 def calibration_panel(ax, cfg: dict) -> None:
     rdm = cfg["river_processing"]["river_depth_modelling"]
-    ramp, margin = float(rdm["ramp_hr"]), float(rdm["calibration_margin_hr"])
-    factor = float(rdm["run_length"]["settle_factor"])
-    t_walled, t_settle = ILLUSTRATIVE_HR["t_walled"], ILLUSTRATIVE_HR["t_settle"]
-    t_run = max(t_walled, factor * t_settle)
-    run_hr = float(np.ceil(ramp + t_run + margin))
+    run = rdm["calibration_run"]
+    ramp, first, chunk = (
+        float(rdm["ramp_hr"]),
+        float(run["first_hr"]),
+        float(run["chunk_hr"]),
+    )
+    window = float(rdm["steady_check"]["window_hr"])
+    k = int(ILLUSTRATIVE_HR["calibration_restarts"])
+    ends = [ramp + first + i * chunk for i in range(k + 1)]
+    run_hr = ends[-1]
     t = np.linspace(0.0, run_hr, 400)
     w = cosine_ramp(t, 0.0, ramp)
     _traces(
@@ -102,22 +106,34 @@ def calibration_panel(ax, cfg: dict) -> None:
         (RIVER_Y0, "discharge at the riverine protection RP"),
     ):
         ax.text(
-            run_hr, y0 + 1.05, f"held at the {end}", ha="right", va="bottom", fontsize=7
+            ramp + 1.0,
+            y0 + 1.05,
+            f"held at the {end}",
+            ha="left",
+            va="bottom",
+            fontsize=7,
+        )
+    for i, x in enumerate(ends):
+        ax.axvline(x, color="0.6", lw=0.6, linestyle="--")
+        ax.axvspan(x - 3 * window, x, color="0.9", lw=0)
+        ax.text(
+            x - 1.5 * window,
+            SEA_Y0 + 1.5,
+            "steady" if i == k else "not\nsteady",
+            ha="center",
+            va="bottom",
+            fontsize=7,
         )
     y = -0.35
     _bracket(ax, 0.0, ramp, y, f"ramp_hr\n{ramp:g} h", ha="left")
-    _bracket(
-        ax,
-        ramp,
-        ramp + t_run,
-        y,
-        f"max(T_walled, {factor:g} x t_settle)\nwave arrival or settling, crossing to sea",
-    )
-    _bracket(ax, ramp + t_run, run_hr, y, f"calibration_margin_hr\n{margin:g} h")
+    _bracket(ax, ramp, ends[0], y, f"first_hr\n{first:g} h")
+    for x0, x1 in zip(ends[:-1], ends[1:]):
+        _bracket(ax, x0, x1, y, f"restart, chunk_hr\n{chunk:g} h")
     ax.text(
         run_hr,
         -1.25,
-        f"run = ceil(sum), at most calibration_max_days ({float(rdm['calibration_max_days']):g} d)",
+        f"run = ramp_hr + first_hr + restarts x chunk_hr, until the steady check passes "
+        f"(grey: last {3 * window:g} h), at most max_days ({float(run['max_days']):g} d)",
         ha="right",
         va="top",
         fontsize=7,
@@ -295,12 +311,13 @@ def main() -> int:
     write_caption(
         path,
         "Each SFINCS run gets its length from a different rule: the calibration "
-        "from the river's travel or settling time, the spin-up from a steady-state "
-        "test, the event run from the event's own shape and travel times.\n"
+        "and the spin-up from a steady-state test, the event run from the event's "
+        "own shape and travel times.\n"
         "(a) Rule 11 crest calibration (rounds 1-2): sea and rivers half-cosine "
-        "ramped over ramp_hr, then held; run = ramp_hr + max(T_walled, settle_factor x "
-        "t_settle) + calibration_margin_hr, with T_walled the slowest walled travel "
-        "time and t_settle = L^2/D the settle time from a crossing to the network end.\n"
+        "ramped over ramp_hr, then held; run = ramp_hr + first_hr, then restarts of "
+        "chunk_hr until the steady check passes: no centreline cell's rise still to "
+        "come, extrapolated from the last three window_hr means (grey), exceeds "
+        "tol_m; at most max_days.\n"
         "(b) Rule 13a spin-up (per slr_m): constant mean discharge and calm sea plus "
         "SLR x fingerprint, the boundary ramped from the sea's starting level over "
         "boundary_ramp_hr; run in chunks of chunk_hr until the river network passes the "
@@ -313,9 +330,9 @@ def main() -> int:
         "travel. The peaks are offset by the lag so both reach the main mouth together "
         "(triangles); the part needing more time before its peak starts at the restart.\n"
         "Blue solid line, sea level; orange dashed line, river discharge; both "
-        "normalised (no scale). Fixed lengths are the config.yml values; travel, "
-        "settle and river event times and the number of spin-up chunks are "
-        "illustrative and differ per basin.",
+        "normalised (no scale). Fixed lengths are the config.yml values; the "
+        "numbers of calibration restarts and spin-up chunks and the river event and "
+        "travel times are illustrative and differ per basin.",
     )
     print(path)
     return 0

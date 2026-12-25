@@ -223,15 +223,31 @@ def test_skeleton_maps_write_three_maps_and_keep_inactive_cells_out(tmp_path):
     obs = gpd.GeoDataFrame(geometry=[Point(501_000, 4_500_700)], crs=32631)
     paths = [tmp_path / f"{n}.png" for n in ("elevation", "mask", "roughness")]
 
-    plots.plot_skeleton_maps(grid, obs, domain, str(land), *paths, basin_id="0")
+    from src.grid import Mesh
+
+    mesh = Mesh.from_grid_def(
+        {
+            "x0": 500_000.0,
+            "y0": 4_500_000.0,
+            "dx": 100.0,
+            "nmax": 15,
+            "mmax": 20,
+            "epsg": 32631,
+            "rotation": 0.0,
+        },
+        mask[::-1],
+    )
+    plots.plot_skeleton_maps(grid, mesh, obs, domain, str(land), *paths, basin_id="0")
 
     for p in paths:
         assert p.exists() and p.with_suffix(".pdf").exists()
     elevation_caption = paths[0].with_suffix(".txt").read_text(encoding="utf-8")
     # inactive cells (the -25 m corner) are left out; +40 m is beyond the +30 m cap
     assert "-25.0" not in elevation_caption and "40.0 m" in elevation_caption
-    assert "water-level boundary cell" in paths[1].with_suffix(".txt").read_text(
-        encoding="utf-8"
+    mask_caption = paths[1].with_suffix(".txt").read_text(encoding="utf-8")
+    assert (
+        "water-level boundary cell" in mask_caption
+        and "300 cells (300 of 100 m)" in mask_caption
     )
 
 
@@ -275,3 +291,31 @@ def test_initial_water_level_counts_sea_river_and_dried_pocket_cells(tmp_path):
     caption = out.with_suffix(".txt").read_text(encoding="utf-8")
     assert "59 sea cells" in caption and "6 river channel cells" in caption
     assert "1 isolated sea-pocket cells" in caption
+
+
+def test_network_edits_figure_counts_every_edit_class(tmp_path):
+    import geopandas as gpd
+    from shapely.geometry import LineString, box
+
+    edits = gpd.GeoDataFrame(
+        {
+            "reach_id": ["1", "2", "3", "4"],
+            "width_reach_m": [200.0, 20.0, 8.0, 40.0],
+            "width": [200.0, 35.0, 10.0, 40.0],
+            "network_edit": ["unchanged", "widened", "narrow", "dead end"],
+        },
+        geometry=[
+            LineString([(100.0 + 0.01 * i, 13.5), (100.0 + 0.01 * i, 13.6)])
+            for i in range(4)
+        ],
+        crs="EPSG:4326",
+    )
+    land = tmp_path / "land.gpkg"
+    gpd.GeoDataFrame(geometry=[box(99.9, 13.4, 100.2, 13.7)], crs="EPSG:4326").to_file(
+        land
+    )
+    out = tmp_path / "edits.png"
+    plots.plot_network_edits(edits, str(land), str(out), 30.0, 15.0)
+    assert out.exists()
+    caption = (tmp_path / "edits.txt").read_text(encoding="utf-8")
+    assert caption.startswith("Rule 08 widened or dropped 3 of 4 reaches; 2 remain")

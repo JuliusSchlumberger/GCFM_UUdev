@@ -68,8 +68,13 @@ lines = build_adaptation_lines(
     closure=dict(snakemake.params.closure),
 )
 
-# Back to one segment per mesh face; a closure must run along mesh faces.
-lines = dataclasses.replace(lines, weir=paint.to_faces(lines.weir, uniform=("kind",)))
+# Back to one segment per mesh face. A closure traced on paint pixels can cross
+# coarser cells (its ends reach into land); it goes round them along their faces.
+lines = dataclasses.replace(
+    lines,
+    weir=paint.to_faces(lines.weir, uniform=("kind",)),
+    closure=paint.route_along_faces(lines.closure),
+)
 paint.to_faces(lines.closure)
 
 # Writes the output 

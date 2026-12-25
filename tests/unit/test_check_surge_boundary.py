@@ -1,6 +1,7 @@
 """Smoke tests for analysis/check_surge_boundary.py on a synthetic coast."""
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -67,6 +68,31 @@ def _write_tif(path, arr, transform, dtype, nodata=None):
         dst.write(arr.astype(dtype), 1)
 
 
+def _skeleton(tmp_path, mask):
+    # A one-level mesh model of the north-up ``mask`` with dep.tif's elevation.
+    from hydromt_sfincs import SfincsModel
+    from src.hydromt_sfincs_patch import raster_catalog_entry
+    from src.mesh_model import QuadtreeTwin
+
+    sf = SfincsModel(root=str(tmp_path / "skeleton"), mode="w+", write_gis=False)
+    sf.data_catalog.from_dict({"dem": raster_catalog_entry(tmp_path / "dep.tif")})
+    sf.grid.create(
+        x0=X0,
+        y0=Y1 - NROW * DX,
+        dx=DX,
+        dy=DX,
+        nmax=NROW,
+        mmax=NCOL,
+        rotation=0.0,
+        epsg=32631,
+    )
+    sf.elevation.create(elevation_list=[{"elevation": "dem"}])
+    sf.grid.set(sf.grid.empty_mask.copy(data=mask[::-1].astype(np.uint8)), name="mask")
+    sf.write()
+    QuadtreeTwin(sf).write(tmp_path / "skeleton", table=False)
+    return tmp_path / "skeleton"
+
+
 @pytest.fixture
 def synthetic_basin(tmp_path):
     t = from_origin(X0, Y1, DX, DX)
@@ -76,9 +102,9 @@ def synthetic_basin(tmp_path):
         (NROW, 1)
     )
     landuse = np.where(dep < 0, 200, 40).astype("uint8")
-    for name, arr, dt in (("mask", mask, "float64"), ("dep", dep, "float32")):
-        _write_tif(tmp_path / f"{name}.tif", arr, t, dt)
+    _write_tif(tmp_path / "dep.tif", dep, t, "float32")
     _write_tif(tmp_path / "landuse_on_grid.tif", landuse, t, "uint8", 255)
+    skeleton = _skeleton(tmp_path, mask)
 
     gpd.GeoDataFrame(
         geometry=[box(X0, Y1 - NROW * DX, X0 + NCOL * DX, Y1)], crs=CRS
@@ -120,6 +146,8 @@ def synthetic_basin(tmp_path):
 
     run = tmp_path / "run"
     run.mkdir()
+    for name in ("sfincs.inp", "sfincs.nc"):
+        shutil.copy2(skeleton / name, run / name)
     np.savetxt(run / "sfincs.bnd", st_xy[:2], fmt="%.1f")
     times = np.arange(0, 7200 * 4, 3600.0)
     bzs = np.column_stack([times, np.full((len(times), 2), 0.2)])
@@ -131,30 +159,23 @@ def synthetic_basin(tmp_path):
     zsmax[10, 30] = PEAK_M + 0.3  # station 0's cell
     zs = np.repeat(np.where(mask > 0, 0.2, -99999.0)[None], len(times), axis=0)
     zs[3, 10, 30] = PEAK_M + 0.3
-    yy = Y1 - np.arange(NROW + 1)[::-1] * DX
-    xx = X0 + np.arange(NCOL + 1) * DX
+    n, m = np.mgrid[0:NROW, 0:NCOL]
     xr.Dataset(
         {
-            "msk": (("n", "m"), mask[::-1]),
             "zsmax": (("timemax", "n", "m"), zsmax[None, ::-1]),
             "zs": (("time", "n", "m"), zs[:, ::-1]),
-            "corner_x": (
-                ("corner_n", "corner_m"),
-                np.repeat(xx[None, :], NROW + 1, axis=0),
-            ),
-            "corner_y": (
-                ("corner_n", "corner_m"),
-                np.repeat(yy[:, None], NCOL + 1, axis=1),
-            ),
         },
-        coords={"time": times},
+        coords={
+            "time": times,
+            "x": (("n", "m"), X0 + (m + 0.5) * DX),
+            "y": (("n", "m"), Y1 - NROW * DX + (n + 0.5) * DX),
+        },
     ).to_netcdf(run / "sfincs_map.nc")
     return BasinPaths(
         surge_forcing=tmp_path / "surge_forcing.nc",
         domain_bbox=tmp_path / "domain_bbox.json",
         domain_gpkg=tmp_path / "domain.gpkg",
-        mask_tif=tmp_path / "mask.tif",
-        dep_tif=tmp_path / "dep.tif",
+        skeleton_dir=skeleton,
         landuse_on_grid=tmp_path / "landuse_on_grid.tif",
         run_dir=run,
     )

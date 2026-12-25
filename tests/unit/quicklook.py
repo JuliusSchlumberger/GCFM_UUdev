@@ -62,6 +62,10 @@ STAGES: dict[str, dict[str, Panel]] = {
         "river_depth_m": Panel("vector", "m", 0.0, 20.0, "plasma", column="depth_m"),
         "weir_crest_m": Panel("vector", "m", 0.0, 10.0, "magma", column="crest_m"),
     },
+    "11_mesh": {
+        "cell_size_m": Panel("raster", "m", 0.0, 400.0, "viridis"),
+        "mask": Panel("raster", "code", 0.0, 3.0, "tab10"),
+    },
     "12a_build_sfincs_skeleton": {"zsini_m": _ELEV},
     "12b_land_bed_level": {"land_bed_level_m": _ELEV},
     "13a_run_spinup": {"max_depth_m": _DEPTH},

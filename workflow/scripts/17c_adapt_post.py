@@ -10,19 +10,14 @@ from pathlib import Path
 
 import pandas as pd
 import rioxarray as rxr
-
 from src.adaptation_method_post import dispatch_rules
 from src.adaptation_scaling import resolve_forcing_params
 from src.adaptation_strategies import FILE_PARAMS
 from src.domain import load_domain
 from src.log import setup_logging
 from src.plots import plot_inundation_check, plot_max_inundation_map, stamp_unstable
+from src.postprocessing import compute_risk_metrics, read_land_bed_level
 from src.sfincs_run import read_stability, stability_metrics, stability_note
-from src.postprocessing import (
-    compute_max_inundation,
-    compute_risk_metrics,
-    read_land_bed_level,
-)
 
 log = setup_logging(snakemake.log[0])
 
@@ -84,13 +79,9 @@ for measure_type, raw_params in strategy_def["measures"].items():
     flood_map_path = result["out_raster"]
     landuse_path = result.get("landuse_path", landuse_path)  # only retreat sets this
 
-# da_dep (land-domain reference grid) is not on disk; re-derive it as rule 16 does.
-_, da_dep = compute_max_inundation(
-    baseline_sfincs_root,
-    read_land_bed_level(snakemake.input.land_bed_level),
-    hmin=hmin,
-)
-if da_dep is None:
+# The land-domain reference grid, as rule 16 uses it.
+da_dep = read_land_bed_level(snakemake.input.land_bed_level)
+if not (baseline_sfincs_root / "sfincs_map.nc").is_file():
     raise RuntimeError(
         "bed level unavailable — did the baseline event run (rule 15) finish?"
     )

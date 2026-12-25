@@ -20,6 +20,8 @@ from src.sfincs_run import (
     parse_sfincs_inp,
     place_discharge_points,
     read_discharge_by_crossing,
+    remaining_rise_m,
+    update_sfincs_inp,
     write_sfincs_inp,
     write_weir_file,
 )
@@ -402,3 +404,39 @@ def test_river_alone_ends_with_its_tail_and_surge_alone_with_its_window():
     )
     assert surge_hr == 48.0 + 6.0 + 80.0
     assert end_hr == pytest.approx(surge_hr + 95.2)
+
+
+def test_remaining_rise_matches_geometric_approach():
+    # Window means of z = A - c r^i: the rest after the last window is c r^2.
+    a, c, r = 3.0, 0.4, 0.73
+    means = np.array([[a - c * r**i] for i in range(3)])
+    assert np.allclose(remaining_rise_m(means, ratio_max=0.9), c * r**2)
+
+
+def test_remaining_rise_is_zero_for_flat_and_falling_cells():
+    means = np.array([[1.0, 2.0], [1.0, 1.9], [1.0, 1.85]])
+    assert np.array_equal(remaining_rise_m(means, ratio_max=0.9), [0.0, 0.0])
+
+
+def test_remaining_rise_of_non_shrinking_rise_is_capped():
+    # Last rise 1 mm after a fall (noise): at most ratio_max / (1 - ratio_max) times it.
+    means = np.array([[1.000], [0.999], [1.000]])
+    out = remaining_rise_m(means, ratio_max=0.9)
+    assert np.isfinite(out).all() and out[0] <= 9 * 0.001 + 1e-12
+
+
+def test_remaining_rise_rejects_ratio_max_of_one():
+    with pytest.raises(ValueError):
+        remaining_rise_m(np.zeros((3, 1)), ratio_max=1.0)
+
+
+def test_update_sfincs_inp_sets_drops_and_appends(tmp_path):
+    inp = tmp_path / "sfincs.inp"
+    inp.write_text(
+        "tstart               = 20000101 000000\ninifile              = sfincs.ini\nalpha                = 0.5\n"
+    )
+    update_sfincs_inp(
+        inp, {"tstart": "20000107 060000", "rstfile": "a.rst"}, drop=("inifile",)
+    )
+    cfg = parse_sfincs_inp(inp)
+    assert cfg == {"tstart": "20000107 060000", "alpha": "0.5", "rstfile": "a.rst"}

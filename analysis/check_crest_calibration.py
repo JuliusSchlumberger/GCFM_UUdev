@@ -37,7 +37,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import rasterio
-import xarray as xr
 from _common import (  # noqa: E402
     REPO_ROOT,
     add_basin_id_argument,
@@ -45,13 +44,15 @@ from _common import (  # noqa: E402
     script_parser,
     site_path,
 )
-from affine import Affine
 from matplotlib.collections import LineCollection
 from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(REPO_ROOT / "workflow"))
 from src.landuse import LANDUSE_SEA_CODE, OCEAN_WETLAND_CLASSES
-from src.sfincs_run import parse_sfincs_inp, read_weir_file
+from src.sfincs_map import max_over_time, model_mesh, read_map
+from src.sfincs_run import read_weir_file
+
+SIDE_OFFSET_M = 1.0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -78,32 +79,13 @@ def main() -> None:
     weir_path = prep / "domain" / f"{BASIN_ID}_coastal_protection_weir.gpkg"
     landuse_path = prep / "domain" / f"{BASIN_ID}_landuse_on_grid.tif"
 
-    # round 2 grid + zsmax
-    inp = parse_sfincs_inp(round2 / "sfincs.inp")
-    dx, dy = float(inp["dx"]), float(inp["dy"])
-    nmax, mmax = int(inp["nmax"]), int(inp["mmax"])
-    transform = Affine(dx, 0.0, float(inp["x0"]), 0.0, dy, float(inp["y0"]))
-    inv = ~transform
-
-    with xr.open_dataset(round2 / "sfincs_map.nc") as ds:
-        zsmax = ds["zsmax"]
-        zsmax = zsmax.max(dim=[d for d in zsmax.dims if d not in ("n", "m")]).values
-        map_x, map_y = ds["x"].values, ds["y"].values
-    # sfincs_map.nc's (n, m) must be this grid's (row, col): checked, not assumed.
-    _rows, _cols = np.indices((nmax, mmax))
-    _cx, _cy = transform * (_cols + 0.5, _rows + 0.5)
-    assert (
-        map_x.shape == (nmax, mmax)
-        and np.allclose(map_x, _cx, atol=1.0)
-        and np.allclose(map_y, _cy, atol=1.0)
-    ), "sfincs_map.nc (n, m) does not line up with sfincs.inp's grid"
+    # round 2 mesh + zsmax per cell
+    mesh = model_mesh(round2)
+    zsmax = max_over_time(read_map(round2 / "sfincs_map.nc", "zsmax"))
 
     with rasterio.open(landuse_path) as src:
         landuse = src.read(1)
-    if landuse.shape != (nmax, mmax):
-        raise ValueError(
-            f"landuse_on_grid {landuse.shape} vs model grid {(nmax, mmax)}"
-        )
+        lu_inv = ~src.transform
     ocean = landuse == LANDUSE_SEA_CODE
     wetland = np.isin(landuse, OCEAN_WETLAND_CLASSES)
 
@@ -112,29 +94,34 @@ def main() -> None:
     crest = weir["elevation"].to_numpy(float)
     n_seg = len(weir)
 
-    def _cell(x: float, y: float) -> tuple[int, int] | None:
-        c, r = inv * (x, y)
-        r, c = int(np.floor(r)), int(np.floor(c))
-        return (r, c) if 0 <= r < nmax and 0 <= c < mmax else None
-
-    zs_side = np.full((n_seg, 2), np.nan)
-    is_coastal = np.zeros(n_seg, dtype=bool)
-    touches_wetland = np.zeros(n_seg, dtype=bool)
+    # A point just off each side of the segment midpoint; weir segments lie on mesh faces.
+    side_x = np.empty((n_seg, 2))
+    side_y = np.empty((n_seg, 2))
     for i, geom in enumerate(weir.geometry):
         (x0, y0), (x1, y1) = geom.coords[0][:2], geom.coords[-1][:2]
         mx, my = (x0 + x1) / 2, (y0 + y1) / 2
-        horizontal = abs(y1 - y0) < abs(x1 - x0)
-        sides = (
-            [(mx, my - dy / 2), (mx, my + dy / 2)]
-            if horizontal
-            else [(mx - dx / 2, my), (mx + dx / 2, my)]
-        )
-        for k, (sx, sy) in enumerate(sides):
-            rc = _cell(sx, sy)
-            if rc is not None:
-                zs_side[i, k] = zsmax[rc]
-                is_coastal[i] |= bool(ocean[rc])
-                touches_wetland[i] |= bool(wetland[rc])
+        if abs(y1 - y0) < abs(x1 - x0):
+            side_x[i], side_y[i] = (mx, mx), (my - SIDE_OFFSET_M, my + SIDE_OFFSET_M)
+        else:
+            side_x[i], side_y[i] = (mx - SIDE_OFFSET_M, mx + SIDE_OFFSET_M), (my, my)
+    side_cell = mesh.locate(side_x, side_y)
+    on_mesh = side_cell >= 0
+    zs_side = np.where(on_mesh, zsmax[np.maximum(side_cell, 0)], np.nan)
+    side_active = on_mesh & mesh.active[np.maximum(side_cell, 0)]
+    cols, rows = lu_inv * (side_x, side_y)
+    rows, cols = np.floor(rows).astype(int), np.floor(cols).astype(int)
+    on_lu = (
+        (rows >= 0)
+        & (rows < landuse.shape[0])
+        & (cols >= 0)
+        & (cols < landuse.shape[1])
+    )
+    rows, cols = (
+        np.clip(rows, 0, landuse.shape[0] - 1),
+        np.clip(cols, 0, landuse.shape[1] - 1),
+    )
+    is_coastal = (on_lu & ocean[rows, cols]).any(axis=1)
+    touches_wetland = (on_lu & wetland[rows, cols]).any(axis=1)
     # Wetland edge: a wetland/lagoon cell (OCEAN_WETLAND_CLASSES) on one side and no
     # open sea, i.e. the dike along an ocean-linked wetland under
     # unprotected_ocean_wetlands. A label only: it does not prove which side is seaward.
@@ -190,21 +177,6 @@ def main() -> None:
     )
     dist, idx = cKDTree(file_mid).query(gpkg_mid)
     in_file = dist < 1.0
-    with xr.open_dataset(round2 / "sfincs_map.nc") as ds:
-        msk = ds["msk"].values
-    side_active = np.zeros((n_seg, 2), dtype=bool)
-    for j, geom in enumerate(weir.geometry):
-        (x0, y0), (x1, y1) = geom.coords[0][:2], geom.coords[-1][:2]
-        mx, my = (x0 + x1) / 2, (y0 + y1) / 2
-        horizontal = abs(y1 - y0) < abs(x1 - x0)
-        sides = (
-            [(mx, my - dy / 2), (mx, my + dy / 2)]
-            if horizontal
-            else [(mx - dx / 2, my), (mx + dx / 2, my)]
-        )
-        for k, (sx, sy) in enumerate(sides):
-            rc = _cell(sx, sy)
-            side_active[j, k] = rc is not None and msk[rc] > 0
     dropped_real_gap = ~in_file & side_active.any(axis=1)
     log.info(
         f"  sfincs.weir: {int(in_file.sum())}/{n_seg} gpkg segment(s) present; "

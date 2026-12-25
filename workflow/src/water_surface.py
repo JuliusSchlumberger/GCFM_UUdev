@@ -61,6 +61,7 @@ from src.gvf_target import (
 )
 from src.io import require_keys
 from src.landuse import LANDUSE_SEA_CODE
+from src.raster import FLOAT_NODATA, dry_isolated_sea_cells
 from src.river_network import (
     _sample_line_cells,
     build_downstream_adjacency,
@@ -776,6 +777,36 @@ def river_cells_at_surface(
     _, nearest = tree.query(np.column_stack([xs, ys]))
     out[rows, cols] = nodes["level_m"].to_numpy(dtype=np.float32)[nearest]
     return out, int(rows.size)
+
+
+def initial_levels_on_mesh(
+    paint,
+    cell_elevation: np.ndarray,
+    sea_pixels: np.ndarray,
+    calm_sea_level_m: float,
+    nodes: gpd.GeoDataFrame,
+    channel_pixels: np.ndarray,
+) -> tuple[np.ndarray, int, int]:
+    """Return the initial level per mesh cell (NaN dry) and the dried-sea and river pixel counts.
+
+    On ``paint``'s grid (src.mesh_paint.PaintGrid): sea pixels start at
+    calm_sea_level_m, those outside the open ocean dry at the bed
+    (src.raster.dry_isolated_sea_cells); dry channel pixels take their nearest
+    node's ``level_m`` (river_cells_at_surface). A cell holds the mean of its
+    wet pixels.
+    """
+    ini = np.where(sea_pixels, np.float32(calm_sea_level_m), np.float32(np.nan))
+    bed = np.nan_to_num(
+        paint.paint(cell_elevation, np.float32(np.nan)), nan=FLOAT_NODATA
+    )
+    ini, n_dried = dry_isolated_sea_cells(ini, bed, FLOAT_NODATA, calm_sea_level_m)
+    ini, n_river = river_cells_at_surface(ini, nodes, channel_pixels, paint.transform)
+    wet = np.isfinite(ini)
+    n_wet = paint.per_cell(wet.astype(np.float32), "mean")
+    total = paint.per_cell(np.where(wet, ini, 0.0), "mean")
+    with np.errstate(invalid="ignore", divide="ignore"):
+        levels = np.where(n_wet > 0, total / n_wet, np.nan).astype(np.float32)
+    return levels, n_dried, n_river
 
 
 def raise_wet_cells_to(

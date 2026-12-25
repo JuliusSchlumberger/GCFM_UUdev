@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 import rasterio
 import shapely
+import shapely.ops
 from rasterio.enums import Resampling
 from rasterio.features import geometry_mask
 from rasterio.features import rasterize as rio_rasterize
@@ -393,6 +394,16 @@ def build_channel_mask_regular(
     ).astype(bool)
 
 
+def channel_cells_on_mesh(
+    rivers: gpd.GeoDataFrame, width_column: str, paint
+) -> np.ndarray:
+    """Per mesh cell of ``paint`` (src.mesh_paint.PaintGrid): True if any of its pixels is channel."""
+    mask = build_channel_mask_regular(
+        rivers, width_column, paint.shape, paint.transform
+    )
+    return paint.per_cell(mask, "any")
+
+
 def build_centerline_cells_regular(
     rivers: gpd.GeoDataFrame,
     out_shape: tuple[int, int],
@@ -495,18 +506,53 @@ def _flush_capped_buffer(
 ) -> shapely.Polygon:
     # Flat cut at a seed: the round cap would enclose cells that
     # build_centerline_cells_regular never samples, inside the same confined
-    # pocket as the injection cell. A degenerate end segment keeps its round cap.
-    buf = line.buffer(width_m / 2.0)
+    # pocket as the injection cell. Only the cap goes: a reach that curves back
+    # behind its end keeps its corridor there (cutting the whole half-plane split
+    # 4267691 reach 74230200081 and walled its inflow in). A degenerate end
+    # segment keeps its round cap.
+    radius = width_m / 2.0
+    buf = line.buffer(radius)
     if not clip_start and not clip_end:
         return buf
     coords = list(line.coords)
     minx, miny, maxx, maxy = buf.bounds
     big = (maxx - minx) + (maxy - miny) + width_m  # safely larger than buf's own extent
     if clip_start and len(coords) >= 2 and coords[0] != coords[1]:
-        buf = buf.intersection(_half_plane_beyond(coords[0], coords[1], big))
+        buf = buf.difference(
+            _cap_behind(line, coords[0], coords[1], radius, big, at_start=True)
+        )
     if clip_end and len(coords) >= 2 and coords[-1] != coords[-2]:
-        buf = buf.intersection(_half_plane_beyond(coords[-1], coords[-2], big))
+        buf = buf.difference(
+            _cap_behind(line, coords[-1], coords[-2], radius, big, at_start=False)
+        )
     return buf
+
+
+def _cap_behind(
+    line: shapely.LineString,
+    end: tuple,
+    inward: tuple,
+    radius: float,
+    big: float,
+    at_start: bool,
+) -> shapely.Geometry:
+    # The 1 % margin covers the buffer's polygonised arc (chords sag < 0.2 % of r).
+    cap = (
+        shapely.Point(end)
+        .buffer(radius * 1.01)
+        .difference(_half_plane_beyond(end, inward, big))
+    )
+    # Parts of the cap disc that the reach's own buffer reaches again further
+    # along (a bend back past its end) are corridor, not cap.
+    far_from_end_m = 2.0 * radius
+    if line.length > far_from_end_m:
+        far = (
+            shapely.ops.substring(line, far_from_end_m, line.length)
+            if at_start
+            else shapely.ops.substring(line, 0.0, line.length - far_from_end_m)
+        )
+        cap = cap.difference(far.buffer(radius))
+    return cap
 
 
 def snap_points_to_centerline_cells(

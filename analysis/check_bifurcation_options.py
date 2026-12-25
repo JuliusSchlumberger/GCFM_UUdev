@@ -100,6 +100,7 @@ def rule_io(basin_id: str, out_dir: Path) -> SimpleNamespace:
             discharge_variable=cfg["river_processing"]["flow_accumulation"][
                 "discharge_variable"
             ],
+            split_width_exponent=cfg["river_processing"]["split_width_exponent"],
         ),
         wildcards=SimpleNamespace(basin_id=basin_id),
     )
@@ -167,7 +168,12 @@ def run(snk: SimpleNamespace) -> None:
     ) -> gpd.GeoDataFrame:
         """Run discharge accumulation and attach the result as 'bankfull_discharge_acc_m3s'."""
         adjacency = build_downstream_adjacency(rivers)
-        q = accumulate_discharge(rivers, seed_q, adjacency)
+        q = accumulate_discharge(
+            rivers,
+            seed_q,
+            adjacency,
+            width_exponent=float(snk.params.split_width_exponent),
+        )
         rivers = rivers.copy()
         rivers["bankfull_discharge_acc_m3s"] = q
         return rivers

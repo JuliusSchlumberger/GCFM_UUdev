@@ -8,7 +8,9 @@ import matplotlib.image as mpimg
 import numpy as np
 import pandas as pd
 import pytest
+import rasterio
 import xarray as xr
+from affine import Affine
 from quicklook import STAGES, git_hash, render
 from shapely.geometry import LineString, Point, box
 
@@ -18,8 +20,64 @@ N = 40
 DX = 100.0
 
 
+def _mesh_panels(land, river_row, tmp: Path) -> dict:
+    """Mesh built by src.mesh_build on the synthetic delta, painted at its finest cell."""
+    from hydromt_sfincs import SfincsModel
+    from src.mesh_build import MeshSpec, build_mesh
+    from src.mesh_paint import PaintGrid
+
+    px = 10.0
+    burn = np.where(np.kron(river_row & land, np.ones((10, 10))), -4.0, np.nan).astype(
+        "float32"
+    )
+    with rasterio.open(
+        tmp / "burn.tif",
+        "w",
+        driver="GTiff",
+        height=burn.shape[0],
+        width=burn.shape[1],
+        count=1,
+        dtype="float32",
+        crs=CRS,
+        transform=Affine(px, 0, 0, 0, px, 0),
+        nodata=np.nan,
+    ) as dst:
+        dst.write(burn, 1)
+    frame_mask = np.ones((N, N), dtype=np.int8)
+    frame_mask[:, 0] = 2
+    spec = MeshSpec(400.0, 50.0, 25.0, 100.0, 300.0, 2000.0, 0.5)
+    grid_def = {
+        "x0": 0.0,
+        "y0": 0.0,
+        "dx": DX,
+        "nmax": N,
+        "mmax": N,
+        "epsg": 32631,
+        "rotation": 0.0,
+    }
+    landuse = np.where(land, 40, 200).astype(np.uint8)
+    mesh, _ = build_mesh(
+        SfincsModel(root=str(tmp / "qt"), mode="w+"),
+        grid_def,
+        frame_mask,
+        landuse,
+        tmp / "burn.tif",
+        spec,
+    )
+    paint = PaintGrid(mesh)
+    xy = (np.arange(paint.shape[0]) + 0.5) * paint.dx
+
+    def da(values):
+        return xr.DataArray(values, coords={"y": xy, "x": xy}, dims=("y", "x"))
+
+    return {
+        "cell_size_m": da(paint.paint(mesh.size, np.nan)),
+        "mask": da(paint.paint(mesh.mask.astype(float), np.nan)),
+    }
+
+
 @pytest.fixture(scope="module")
-def delta():
+def delta(tmp_path_factory):
     """Synthetic delta: sea in the west, land rising east, a river along the middle row."""
     x = np.arange(N) * DX + DX / 2
     y = np.arange(N) * DX + DX / 2
@@ -103,6 +161,7 @@ def delta():
             "river_depth_m": river,
             "weir_crest_m": weir,
         },
+        "11_mesh": _mesh_panels(land, river_row, tmp_path_factory.mktemp("mesh")),
         "12a_build_sfincs_skeleton": {"zsini_m": da(np.where(land, np.nan, 0.0))},
         "12b_land_bed_level": {
             "land_bed_level_m": da(np.where(land, elevation, np.nan))

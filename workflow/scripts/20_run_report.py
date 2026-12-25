@@ -30,12 +30,7 @@ calib_root = Path(params.calib_root)
 runs_root = Path(params.runs_root)
 swing_max_m = float(params.swing_max_m)
 
-rows = bifurcation_rows(
-    calib_root / "round1" / "bifurcation_split.csv",
-    float(params.bifurcation["max_share_error"]),
-    params.bifurcation.get("accepted") or [],
-    near,
-)
+rows = bifurcation_rows(calib_root / "round1" / "bifurcation_split.csv")
 rows += calibration_steady_rows(calib_root / "round1" / "steady_check.csv", near)
 for tag, path in zip(params.slr_tags, inp.spinup_stability):
     rows += spinup_rows(

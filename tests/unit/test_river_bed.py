@@ -74,6 +74,22 @@ def _run(
     )
 
 
+def test_reach_without_design_discharge_stops_the_bed(water_surface_cfg, bed_cfg):
+    rivers = _rivers()
+    with pytest.raises(ValueError, match="carry no design discharge"):
+        estimate_river_bed(
+            rivers,
+            {"1": Q, "2": 0.0},
+            _surface(lambda x: 1e-4 * (20000.0 - x), rivers, water_surface_cfg),
+            NO_SWORD_NODES,
+            sea_level_m=0.0,
+            gebco_shallow_m=-2.0,
+            manning_n=N,
+            surface_cfg=water_surface_cfg,
+            cfg=bed_cfg,
+        )
+
+
 def test_mean_discharge_level_lies_below_the_design_level_and_meets_the_sea(
     water_surface_cfg, bed_cfg
 ):

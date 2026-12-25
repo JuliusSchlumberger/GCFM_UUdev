@@ -35,6 +35,7 @@ rule analysis_preprocess:
         # 08 river network, 10 water surface
         spec_river_network     = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_river_network.gpkg"),
         clean_river_network    = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_river_network_clean.gpkg"),
+        network_edits          = diagnostics_path("river_network_edits.gpkg"),
         surface_profile_points = diagnostics_path("river_surface_profile_points.csv"),
         surface_profile_paths  = diagnostics_path("river_surface_profile_paths.csv"),
     output:
@@ -52,11 +53,14 @@ rule analysis_preprocess:
         plot_surge_correction  = analysis_figure_path("07_forcing_surge_correction.png"),
         plot_clean_network     = analysis_figure_path("08_river_network_clean.png"),
         plot_discharge_network = analysis_figure_path("08_river_discharge.png"),
+        plot_network_edits     = analysis_figure_path("08_river_network_edits.png"),
         plot_water_surface     = analysis_figure_path("10_river_surface.png"),
     params:
         eva              = config["boundary_forcings"]["river"]["eva"],
         max_width_fill_m = config["river_processing"]["width_qa"]["max_width_fill_m"],
         width_source     = config["river_processing"]["width_qa"]["width_source"],
+        narrow_stretch_width_m = config["river_processing"]["narrow_stretch_width_m"],
+        min_channel_width_m    = config["river_processing"]["min_channel_width_m"],
     threads: rule_threads("analysis_preprocess")
     log:
         "logs/{basin_id}/19a_analysis_preprocess.log"

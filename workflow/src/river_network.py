@@ -479,7 +479,7 @@ def canal_excluded_arms(
     force_include=(),
     auto: bool = True,
 ) -> set[str]:
-    """Return bifurcation arms that get no share of the upstream discharge (canals).
+    """Return bifurcation arms that are canals (rule 08 drops them, see reaches_fed_only_through).
 
     With ``auto``, an arm is excluded when it or any reach on its chain to the
     next junction is a SWORD canal (``lakeflag == 2``) and another arm is not;
@@ -535,31 +535,260 @@ def canal_excluded_arms(
                 excluded.add(arm)
     excluded |= {r for r in forced_out if r in ids}
     if excluded:
-        log.info(f"Canal arms with zero discharge share: {sorted(excluded)}")
+        log.info(f"Canal arms: {sorted(excluded)}")
     return excluded
+
+
+def reaches_fed_only_through(
+    adjacency: dict[str, list[str]], arms: set[str], seeds: set[str]
+) -> set[str]:
+    """Return the arms and every reach that gets water only through them.
+
+    The walk stops at a reach with another upstream reach and at a seed reach
+    (its own inflow).
+    """
+    up: dict[str, list[str]] = {}
+    for u, dns in adjacency.items():
+        for d in dns:
+            up.setdefault(d, []).append(u)
+    dropped: set[str] = set()
+    frontier = sorted(arms)
+    while frontier:
+        r = frontier.pop()
+        if r in dropped:
+            continue
+        if r not in arms and (
+            r in seeds or any(u not in dropped for u in up.get(r, []))
+        ):
+            continue
+        dropped.add(r)
+        frontier.extend(adjacency.get(r, []))
+    return dropped
+
+
+def minor_arms(
+    adjacency: dict[str, list[str]],
+    reach_q: dict[str, float],
+    max_discharge_m3s: float,
+    parent_fraction: float,
+) -> set[str]:
+    """Return bifurcation arms carrying less than max_discharge_m3s below a large parent.
+
+    A parent is large where max_discharge_m3s is below parent_fraction of its
+    discharge; arms of smaller parents are never minor.
+    """
+    return {
+        a
+        for p, dns in sorted(adjacency.items())
+        if len(dns) > 1
+        and p in reach_q
+        and max_discharge_m3s < parent_fraction * reach_q[p]
+        for a in dns
+        if a in reach_q and reach_q[a] < max_discharge_m3s
+    }
+
+
+def _up_down(rivers: gpd.GeoDataFrame) -> tuple[list[str], dict, dict]:
+    reach_ids = [normalize_reach_id(r) for r in rivers["reach_id"]]
+    ids = set(reach_ids)
+    adjacency = build_downstream_adjacency(rivers)
+    down = {r: [d for d in adjacency.get(r, []) if d in ids] for r in reach_ids}
+    up: dict[str, list[str]] = {r: [] for r in reach_ids}
+    for r, dns in down.items():
+        for d in dns:
+            up[d].append(r)
+    return reach_ids, down, up
+
+
+def network_stretches(rivers: gpd.GeoDataFrame) -> list[list[str]]:
+    """Chains of reaches between junctions, network starts and network ends, upstream first.
+
+    Every reach lies in exactly one stretch; a closed loop without a junction raises.
+    """
+    reach_ids, down, up = _up_down(rivers)
+    out = []
+    for r in reach_ids:
+        if len(up[r]) == 1 and len(down[up[r][0]]) == 1:
+            continue  # inside a chain; its head starts it
+        c, chain = r, [r]
+        while len(down[c]) == 1 and len(up[down[c][0]]) == 1:
+            c = down[c][0]
+            chain.append(c)
+        out.append(chain)
+    if sorted(r for ch in out for r in ch) != sorted(reach_ids):
+        raise ValueError("network_stretches: a closed loop without a junction")
+    return out
+
+
+def widen_narrow_stretches(
+    rivers: gpd.GeoDataFrame, narrow_width_m: float
+) -> gpd.GeoDataFrame:
+    """Give every stretch holding a reach narrower than narrow_width_m its length-weighted mean width.
+
+    Smooths the per-reach width noise of short narrow reaches inside wider
+    channels; the reach's own width is kept in ``width_reach_m``. Lengths are
+    measured in the local UTM zone when rivers' CRS is geographic.
+    """
+    reach_ids = rivers["reach_id"].map(normalize_reach_id)
+    width = dict(zip(reach_ids, rivers["width"].astype(float)))
+    metric = (
+        rivers if rivers.crs.is_projected else rivers.to_crs(rivers.estimate_utm_crs())
+    )
+    length = dict(zip(reach_ids, metric.geometry.length))
+    new = dict(width)
+    n_widened = 0
+    for chain in network_stretches(rivers):
+        if min(width[r] for r in chain) >= narrow_width_m:
+            continue
+        lengths = np.array([length[r] for r in chain])
+        mean_w = float(
+            np.sum(lengths * np.array([width[r] for r in chain])) / lengths.sum()
+        )
+        for r in chain:
+            new[r] = mean_w
+        n_widened += 1
+    out = rivers.copy()
+    out["width_reach_m"] = rivers["width"].astype(float)
+    out["width"] = reach_ids.map(new).astype(float)
+    log.info(
+        f"widen_narrow_stretches: {n_widened} stretch(es) with a reach narrower than "
+        f"{narrow_width_m:g} m set to their length-weighted width "
+        f"({int((out['width'] != out['width_reach_m']).sum())} reach(es) changed)"
+    )
+    return out
+
+
+def prune_narrow_branches(
+    rivers: gpd.GeoDataFrame, min_width_m: float
+) -> tuple[gpd.GeoDataFrame, dict[str, str]]:
+    """Drop every stretch holding a reach narrower than min_width_m, then the dead ends.
+
+    A dead end is a reach left without an outflow (and not a network end) or
+    without an inflow (and not a seed, ``is_seed``); they go until none is
+    left. Raises if a seed reach would go. Returns the kept reaches and
+    {dropped reach id: "narrow" | "dead end"}.
+    """
+    reach_ids, down, up = _up_down(rivers)
+    width = dict(zip(reach_ids, rivers["width"].astype(float)))
+    stretch_of = {r: tuple(ch) for ch in network_stretches(rivers) for r in ch}
+    drop = {r for n in reach_ids if width[n] < min_width_m for r in stretch_of[n]}
+    ends = {r for r in reach_ids if not down[r]}
+    seeds = {r for r, s in zip(reach_ids, rivers["is_seed"].astype(bool)) if s}
+    dead: set[str] = set()
+    while True:
+        gone = drop | dead
+        no_out = {
+            r
+            for r in reach_ids
+            if r not in gone | ends and all(d in gone for d in down[r])
+        }
+        no_in = {
+            r
+            for r in reach_ids
+            if r not in gone | seeds and all(u in gone for u in up[r])
+        }
+        if not no_out | no_in:
+            break
+        dead |= no_out | no_in
+    gone = drop | dead
+    if seeds & gone:
+        raise ValueError(
+            f"prune_narrow_branches: seed reach(es) {sorted(seeds & gone)} would be dropped; "
+            f"lower river_processing.min_channel_width_m"
+        )
+    kept = rivers[~rivers["reach_id"].map(normalize_reach_id).isin(gone)].copy()
+    reasons = {r: "narrow" for r in drop} | {r: "dead end" for r in dead - drop}
+    log.info(
+        f"prune_narrow_branches: {len(drop)} reach(es) on stretches narrower than "
+        f"{min_width_m:g} m and {len(dead)} dead end(s) dropped; {len(kept)}/{len(rivers)} kept"
+    )
+    return kept, reasons
+
+
+def cap_side_arm_shares(
+    rivers: gpd.GeoDataFrame,
+    depth_by_reach: dict[str, float],
+    share_override: dict[str, dict[str, float]],
+    width_exponent: float,
+    tol_m: float,
+) -> tuple[dict[str, dict[str, float]], list[dict]]:
+    """Scale down the share of every side arm deeper than the reach it splits from.
+
+    At a bifurcation the widest arm with a share is the main arm. A side arm's
+    depth is the largest depth along its stretch down to the next junction;
+    where it exceeds the parent's by more than tol_m, its share is multiplied by
+    (h_parent / h_arm)**(5/3) (Manning: h ~ Q**0.6 at fixed width and slope)
+    and the main arm takes the rest. Shares start from share_override, else from
+    width**width_exponent, as accumulate_discharge routes them.
+    Returns the updated override and one record per capped arm.
+    """
+    reach_ids, down, _up = _up_down(rivers)
+    width = dict(zip(reach_ids, rivers["width"].astype(float)))
+    stretch = {ch[0]: ch for ch in network_stretches(rivers)}
+
+    def manning_depth(r: str) -> float:
+        return float(depth_by_reach.get(r, np.nan))
+
+    override = {p: dict(v) for p, v in share_override.items()}
+    capped = []
+    for p in reach_ids:
+        arms = down[p]
+        h_parent = manning_depth(p)
+        if len(arms) < 2 or not np.isfinite(h_parent):
+            continue
+        if p in override:
+            shares = {normalize_reach_id(a): float(v) for a, v in override[p].items()}
+        else:
+            weight = {a: width[a] ** width_exponent for a in arms}
+            total = sum(weight.values())
+            shares = {a: w / total for a, w in weight.items()}
+        main_arm = max(arms, key=lambda a: (shares.get(a, 0.0) > 0, width[a]))
+        changed = False
+        for a in arms:
+            if a == main_arm or shares.get(a, 0.0) <= 0:
+                continue
+            h_arm = max(
+                (manning_depth(r) for r in stretch[a]),
+                key=lambda h: h if np.isfinite(h) else -np.inf,
+            )
+            if np.isfinite(h_arm) and h_arm > h_parent + tol_m:
+                capped.append(
+                    {
+                        "parent": p,
+                        "arm": a,
+                        "h_parent_m": round(float(h_parent), 2),
+                        "h_arm_m": round(float(h_arm), 2),
+                        "share": round(shares[a], 3),
+                    }
+                )
+                shares[a] *= (h_parent / h_arm) ** (5 / 3)
+                changed = True
+        if changed:
+            shares[main_arm] = 1.0 - sum(v for a, v in shares.items() if a != main_arm)
+            override[p] = shares
+    return override, capped
 
 
 def accumulate_discharge(
     rivers: gpd.GeoDataFrame,
     seed_q: dict[str, float],
     adjacency: dict[str, list[str]],
-    excluded_arms: set[str] | None = None,
     share_override: dict[str, dict[str, float]] | None = None,
+    *,
+    width_exponent: float,
 ) -> np.ndarray:
     """Return accumulated discharge (m3 s-1) per reach, width-split at bifurcations.
 
-    One pass in topological order: summed at confluences, split by ``width``
-    at bifurcations (equally if widths sum to zero). A seed adds its boundary
+    One pass in topological order: summed at confluences, split by
+    ``width ** width_exponent`` at bifurcations (equally if widths sum to zero). A seed adds its boundary
     discharge once on top of any in-network inflow. Width must be valid (run
     after remove_reaches_with_missing_width/normalize_channel_widths).
     Reaches on a directed cycle are logged and processed last, with only the
-    inflow from outside the cycle. excluded_arms get no share at a
-    bifurcation unless every arm is excluded. 0.0 for reaches not downstream
-    of any seed.
+    inflow from outside the cycle. 0.0 for reaches not downstream of any seed.
 
-    share_override: {bifurcating reach: {arm: share}} replaces the width (and
-    exclusion) shares there; it must name every arm, with shares summing to 1.
-    Entries for reaches outside this network are skipped.
+    share_override: {bifurcating reach: {arm: share}} replaces the width shares
+    there; it must name every arm, with shares summing to 1. Entries for
+    reaches outside this network are skipped.
     """
     reach_ids = [normalize_reach_id(r) for r in rivers["reach_id"]]
     if len(reach_ids) == 0:
@@ -567,8 +796,7 @@ def accumulate_discharge(
             "accumulate_discharge: river network is empty; returning zero-length array"
         )
         return np.zeros(0)
-    excluded = {normalize_reach_id(r) for r in (excluded_arms or set())}
-    widths_m = rivers["width"].to_numpy(dtype=float)
+    split_weight = rivers["width"].to_numpy(dtype=float) ** float(width_exponent)
     reach_to_idx = {r: i for i, r in enumerate(reach_ids) if r is not None}
 
     down: dict[int, list[int]] = {
@@ -607,13 +835,7 @@ def accumulate_discharge(
         dns = down[i]
         if not dns or q[i] <= 0:
             continue
-        w_dn = widths_m[dns].copy()
-        if len(dns) > 1 and excluded:
-            keep = np.array([reach_ids[d] not in excluded for d in dns])
-            if keep.any():
-                w_dn = np.where(keep, w_dn, 0.0)
-                if w_dn.sum() <= 0:
-                    w_dn = keep.astype(float)
+        w_dn = split_weight[dns]
         total_w = w_dn.sum()
         shares = w_dn / total_w if total_w > 0 else np.full(len(dns), 1.0 / len(dns))
         if i in override:

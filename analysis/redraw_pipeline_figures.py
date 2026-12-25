@@ -22,7 +22,7 @@ import pandas as pd
 from _basin_inputs import calm_sea_level_m, load_config
 from _common import add_basin_id_argument, script_parser, site_path
 from src.domain import load_domain
-from src.mesh_model import regular_grid_data
+from src.mesh_model import mesh_grid_data
 from src.plots import (
     plot_crest_profiles,
     plot_initial_water_level,
@@ -35,6 +35,7 @@ from src.postprocessing import (
     land_bed_level,
     read_land_bed_level,
 )
+from src.sfincs_map import model_mesh
 from src.sfincs_run import read_stability, stability_note
 
 log = logging.getLogger(__name__)
@@ -56,7 +57,8 @@ def skeleton_jobs(root: Path, basin_id: str, figures: Path) -> dict[str, Callabl
         )
         domain_dir = root / "preprocessing_inputs" / "domain"
         plot_skeleton_maps(
-            regular_grid_data(skeleton),
+            mesh_grid_data(skeleton),
+            model_mesh(skeleton),
             sf.observation_points.gdf,
             load_domain(
                 domain_dir / "domain_bbox.json", domain_dir / f"{basin_id}_domain.gpkg"
@@ -79,7 +81,7 @@ def skeleton_jobs(root: Path, basin_id: str, figures: Path) -> dict[str, Callabl
             figures / "14_build_zsini.png",
             calm_sea_level_m(basin_id),
             basin_id=basin_id,
-            active_mask=regular_grid_data(skeleton)["mask"].values > 0,
+            active_mask=mesh_grid_data(skeleton)["mask"].values > 0,
         )
 
     return {"11-13 skeleton maps": skeleton_maps, "14 zsini": zsini}

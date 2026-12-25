@@ -45,6 +45,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import xarray as xr
+from _basin_inputs import split_override
 from _common import (
     REPO_ROOT,
     add_basin_id_argument,
@@ -207,7 +208,9 @@ def check_basin(
     net = bed.net
     frc = site_path("results_dir") / basin_id / "preprocessing_inputs" / "forcing"
     reach_q = {
-        q: routed_discharge(rivers, frc / "river_forcing.nc", var)
+        q: routed_discharge(
+            rivers, frc / "river_forcing.nc", var, split_override(basin_id, cfg)
+        )
         for q, var in DISCHARGES.items()
     }
 

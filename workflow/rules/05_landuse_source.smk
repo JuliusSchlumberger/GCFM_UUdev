@@ -41,6 +41,8 @@ rule prepare_landuse:
         width_source               = config["river_processing"]["width_qa"]["width_source"],
         sea_max_elevation_m        = config["landuse"]["sea_max_elevation_m"],
     threads: rule_threads("prepare_landuse")
+    resources:
+        raw_io=1,
     log:
         "logs/{basin_id}/05_prepare_landuse.log"
     script:

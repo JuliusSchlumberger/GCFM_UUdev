@@ -33,7 +33,9 @@ STATS_MAX_BYTES: float = 1.5e9
 
 
 def load_sfincs_output(
-    run_dir: str | Path, map_file: str = "sfincs_map.nc"
+    run_dir: str | Path,
+    map_file: str = "sfincs_map.nc",
+    variables: tuple[str, ...] = ("zsmax", "zb", "zs"),
 ) -> SfincsModel:
     """Load a SFINCS run's map output via SfincsModel (HydroMT-aware spatial dims).
 
@@ -65,9 +67,73 @@ def load_sfincs_output(
         )
         mod.output.set(ds_face, split_dataset=True)
         mod.output.set(ds_edge, split_dataset=True)
+    elif mod.grid_type == "quadtree":
+        mod.output.set(_painted_map(run_dir, fn_map, variables), split_dataset=True)
     else:
         mod.output.read_map_file(fn_map=str(fn_map))
     return mod
+
+
+def _painted_map(
+    run_dir: str | Path,
+    fn_map: Path,
+    variables: tuple[str, ...] = ("zsmax", "zb", "zs"),
+) -> xr.Dataset:
+    # A refined mesh's map on a raster of its finest cells (src.mesh_paint), for
+    # the regular flood-depth code; only ``variables``, as the hourly zs stack is
+    # the largest read. Time-varying variables (zs, hourly zsmax) are painted one
+    # frame at a time when read (dask): a 487-frame zsmax on Zambezi's raster
+    # does not fit in memory at once.
+    import dask.array as dsk
+    from src.mesh_paint import PaintGrid
+    from src.sfincs_map import MapCells, model_mesh
+
+    mesh = model_mesh(run_dir)
+    paint = PaintGrid(mesh)
+    has = paint.cell >= 0
+    cell_of_pixel = paint.cell[has]
+    coords = {
+        "y": mesh.y0 + (np.arange(paint.shape[0]) + 0.5) * paint.dx,
+        "x": mesh.x0 + (np.arange(paint.shape[1]) + 0.5) * paint.dx,
+    }
+
+    def painted(values: np.ndarray) -> np.ndarray:
+        grid = np.full(values.shape[:-1] + paint.shape, np.nan, dtype=np.float32)
+        grid[..., has] = values[..., cell_of_pixel]
+        return grid
+
+    out = {}
+    with xr.open_dataset(fn_map) as ds:
+        cells = MapCells(ds, mesh)
+        for var in variables:
+            if var not in ds:
+                continue
+            per_cell = cells.read(ds, var)
+            values = np.asarray(per_cell.values, dtype=np.float32)
+            if values.ndim == 2:
+                grid = dsk.from_array(values, chunks=(1, -1)).map_blocks(
+                    painted,
+                    drop_axis=1,
+                    new_axis=[1, 2],
+                    chunks=(
+                        (1,) * values.shape[0],
+                        (paint.shape[0],),
+                        (paint.shape[1],),
+                    ),
+                    dtype=np.float32,
+                )
+            else:
+                grid = painted(values)
+            dims = per_cell.dims[:-1] + ("y", "x")
+            extra = {
+                d: per_cell[d].values
+                for d in per_cell.dims[:-1]
+                if d in per_cell.coords
+            }
+            out[var] = xr.DataArray(grid, coords={**extra, **coords}, dims=dims)
+    data = xr.Dataset(out)
+    data.raster.set_crs(mesh.epsg)
+    return data
 
 
 def get_bed_level(
@@ -215,7 +281,7 @@ def compute_max_inundation(
     both the flooded count and the land-domain denominator.
     Returns (da_hmax, da_land_dep); both are None when ``zsmax`` is unavailable.
     """
-    mod = load_sfincs_output(run_dir)
+    mod = load_sfincs_output(run_dir, variables=("zsmax",))
     if "zsmax" not in mod.output.data:
         return None, None
 

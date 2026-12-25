@@ -8,9 +8,7 @@ rule attribution_mask:
         # Class 4 reference: the last crest calibration round (rule 11; design
         # discharge and coastal storm tide, held by the dikes). It has no
         # max_flood_depth.tif; the script derives one from sfincs_map.nc as rule 16 does.
-        reference_map_nc = results_path(
-            f"{{basin_id}}/preprocessing_inputs/depth_crest_calibration/round{CALIB_ROUNDS[-1]}/sfincs_map.nc"
-        ),
+        reference_map_nc = lambda wildcards: f"{calibration_reference_root(wildcards.basin_id)}/sfincs_map.nc",
         land_bed_level = results_path("{basin_id}/sfincs_skeleton/land_bed_level.nc"),
         skeleton_inp  = results_path("{basin_id}/sfincs_skeleton/sfincs.inp"),
         land_mask_on_grid = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_land_mask_on_grid.gpkg"),
@@ -24,9 +22,7 @@ rule attribution_mask:
         baseline_excess_volume = results_path("{basin_id}/runs/{scenario}/baseline_excess_volume.json"),
     params:
         skeleton_root   = lambda wildcards: results_path(f"{wildcards.basin_id}/sfincs_skeleton"),
-        reference_root  = lambda wildcards: results_path(
-            f"{wildcards.basin_id}/preprocessing_inputs/depth_crest_calibration/round{CALIB_ROUNDS[-1]}"
-        ),
+        reference_root  = lambda wildcards: calibration_reference_root(wildcards.basin_id),
         hmin = config["metrics"]["hmin"],
     threads: rule_threads("attribution_mask")
     log: "logs/{basin_id}/runs/{scenario}/17a_attribution_mask.log"

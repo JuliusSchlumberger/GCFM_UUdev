@@ -66,7 +66,7 @@ def synthetic_run(monkeypatch):
         data_catalog=SimpleNamespace(get_rasterdataset=lambda _p: da_sea),
     )
     monkeypatch.setattr(
-        postprocessing, "load_sfincs_output", lambda _d, _f="sfincs_map.nc": mod
+        postprocessing, "load_sfincs_output", lambda _d, _f="sfincs_map.nc", **_k: mod
     )
     monkeypatch.setattr(postprocessing, "get_bed_level", lambda *_a, **_k: dep)
     monkeypatch.setattr(postprocessing, "DataCatalog", lambda: mod.data_catalog)
@@ -96,7 +96,7 @@ def test_max_depth_non_negative_and_sea_masked(synthetic_run):
 def test_max_inundation_returns_none_without_zsmax(synthetic_run, monkeypatch):
     mod = SimpleNamespace(output=SimpleNamespace(data={}))
     monkeypatch.setattr(
-        postprocessing, "load_sfincs_output", lambda _d, _f="sfincs_map.nc": mod
+        postprocessing, "load_sfincs_output", lambda _d, _f="sfincs_map.nc", **_k: mod
     )
     assert compute_max_inundation("run", synthetic_run.land) == (None, None)
 

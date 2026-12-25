@@ -11,21 +11,30 @@ are copied instead, since those readers resolve paths against the model root.
 import json
 import shutil
 from pathlib import Path
-from hydromt_sfincs import SfincsModel
 
+from hydromt_sfincs import SfincsModel
 from src.adaptation_method_pre import dispatch_rules
 from src.adaptation_scaling import resolve_forcing_params
 from src.adaptation_strategies import FILE_PARAMS
-from src.hydromt_sfincs_patch import patch_nearest_extrapolation, patch_subgrid_write
+from src.grid import load_grid_def
+from src.hydromt_sfincs_patch import (
+    patch_nearest_extrapolation,
+    patch_quadtree_subgrid,
+    patch_subgrid_write,
+)
+from src.io import fresh_path
 from src.log import setup_logging
 from src.mesh_model import QTR_FILE, QuadtreeTwin, set_regular_grid
-from src.sfincs_map import model_mesh
 from src.postprocessing import land_bed_level, write_land_bed_level
+from src.sfincs_map import model_mesh
 from src.sfincs_run import parse_sfincs_inp, write_sfincs_inp, write_weir_file
 
 log = setup_logging(snakemake.log[0])
 patch_subgrid_write()
 patch_nearest_extrapolation()
+patch_quadtree_subgrid(
+    float(snakemake.params.subgrid_pixel_max_m), n_workers=snakemake.threads
+)
 
 # 0. params and inputs
 skeleton_inp_path = Path(snakemake.input.skeleton_inp)
@@ -56,7 +65,13 @@ shutil.copy2(skeleton_root / QTR_FILE, adapted_root / QTR_FILE)
 sf = SfincsModel(root = str(skeleton_root), mode = "r")
 sf.read()
 sf.root.set(str(adapted_root), mode="w+")
-set_regular_grid(sf, model_mesh(skeleton_root))  # measures work on the regular raster template
+# Measures work on the regular frame; tables are rebuilt on the skeleton's mesh
+# from rule 11's sources, with each measure's changed pixels on top.
+skeleton_mesh = model_mesh(skeleton_root)
+set_regular_grid(sf, skeleton_mesh, load_grid_def(snakemake.input.sfincs_grid))
+twin = QuadtreeTwin.of(sf)
+twin.adopt_mesh_file(skeleton_root / QTR_FILE)
+twin.use_sources(snakemake.input.subgrid_sources, skeleton_root / "subgrid" / "dep_subgrid.tif")
 log.info(f"Skeleton loaded from {skeleton_root}, writes redirected to {adapted_root}")
 
 
@@ -187,18 +202,17 @@ if "weirs" in touched:
 if "drainage_structures" in touched:
     sf.drainage_structures.write()
 if "subgrid" in touched:
-    QuadtreeTwin.of(sf).write_table(adapted_root)
+    twin.write_table(adapted_root)
 else:
     # src.postprocessing.get_bed_level reads adapted_root/subgrid/dep_subgrid.tif
-    # directly, not the forwarded sbgfile; without a copy it silently falls
+    # directly, not the forwarded sbgfile; without them it silently falls
     # back to the coarse zb grid.
     src_subgrid_dir = skeleton_root / "subgrid"
     dst_subgrid_dir = adapted_root / "subgrid"
     for fname in ("dep_subgrid.tif", "manning_subgrid.tif"):
         src_file = src_subgrid_dir / fname
         if src_file.exists():
-            dst_subgrid_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src_file, dst_subgrid_dir / fname)
+            shutil.copyfile(src_file, fresh_path(dst_subgrid_dir / fname))
 
 # 5. Forward untouched file entries from the skeleton by relative path; no
 # rstfile or forcing entries (the event run adds its own).

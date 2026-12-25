@@ -1,7 +1,7 @@
 """Read a SFINCS model's mesh and its sfincs_map.nc per cell, in Mesh order.
 
 Regular runs (sfincs.inp with mskfile/indexfile) and quadtree runs (qtrfile)
-are read the same way; entry points ``model_mesh`` and ``MapCells``.
+are read the same way; entry points ``model_mesh``, ``MapCells`` and ``read_map``.
 """
 
 from __future__ import annotations
@@ -119,6 +119,14 @@ class MapCells:
         src = ds[var]
         if take.size > 0.1 * np.prod(self.shape):
             src = src.load()  # one read beats point-wise lazy indexing of most cells
+        elif take.size:
+            # Point-wise lazy indexing reads cell by cell (hours for 10^4 cells of a
+            # 10^6-cell map); one contiguous read of the block spanning them instead.
+            block = {
+                d: slice(int(idx.min()), int(idx.max()) + 1) for d, idx in index.items()
+            }
+            src = src.isel(block).load()
+            index = {d: idx - block[d].start for d, idx in index.items()}
         da = src.isel(index)
         if not on_map.all():
             da = da.where(xr.DataArray(on_map, dims="cell"))
@@ -128,3 +136,90 @@ class MapCells:
 def max_over_time(da: xr.DataArray) -> np.ndarray:
     """Per-cell maximum over every non-cell dim, NaN where never finite."""
     return da.max(dim=[d for d in da.dims if d != "cell"]).values
+
+
+def fold_max_fields(map_nc: str | Path, earlier_map_nc: str | Path) -> None:
+    """Raise zsmax and zvolmax of map_nc in place to their maximum over both maps.
+
+    For a run continued from a restart: map_nc then holds the maxima over the
+    whole run. Both maps must share the mesh; dry cells carry the fill value
+    (-99999), below any level.
+    """
+    import netCDF4
+
+    with netCDF4.Dataset(earlier_map_nc) as old, netCDF4.Dataset(map_nc, "a") as new:
+        for name in ("zsmax", "zvolmax"):
+            if name not in new.variables or name not in old.variables:
+                continue
+            a, b = new[name], old[name]
+            a.set_auto_mask(False)
+            b.set_auto_mask(False)
+            if a.shape[1:] != b.shape[1:]:
+                raise ValueError(
+                    f"fold_max_fields: {name} of {map_nc} and {earlier_map_nc} differ in shape"
+                )
+            a[:] = np.maximum(a[:], b[:].max(axis=0, keepdims=True))
+
+
+def nearest_active_cells(mesh: Mesh, x, y) -> tuple[np.ndarray, np.ndarray]:
+    """Active mesh cell nearest each point (mesh CRS) and the distance to its centre (m)."""
+    from scipy.spatial import cKDTree
+
+    active = np.flatnonzero(mesh.active)
+    dist, k = cKDTree(np.column_stack([mesh.x[active], mesh.y[active]])).query(
+        np.column_stack([np.asarray(x, dtype=float), np.asarray(y, dtype=float)])
+    )
+    return active[k], dist
+
+
+def read_map(
+    map_path: str | Path,
+    var: str,
+    cells: np.ndarray | None = None,
+    decode_times: bool = True,
+) -> xr.DataArray:
+    """``var`` of a sfincs_map.nc at mesh ``cells`` (default all), dims (time-like, "cell").
+
+    The mesh is that of the model in the map's directory. Cells absent from the
+    map and SFINCS fill values (< -1000) read as NaN; coordinates x and y are
+    the cell centres. Frames are read one at a time, so a few cells of a long
+    compressed map read quickly.
+    """
+    map_path = Path(map_path)
+    mesh = model_mesh(map_path.parent)
+    cells = np.arange(mesh.n_cells) if cells is None else np.asarray(cells)
+    with xr.open_dataset(map_path, decode_times=decode_times) as ds:
+        map_cells = MapCells(ds, mesh)
+        da = ds[var]
+        lead = [d for d in da.dims if d not in map_cells.dims]
+        if len(lead) > 1:
+            raise ValueError(
+                f"read_map: {var} has more than one non-spatial dim {lead}"
+            )
+        da = da.transpose(*lead, *map_cells.dims)
+        pos = map_cells.pos[cells]
+        on_map = pos >= 0
+        take = np.where(on_map, pos, 0)
+
+        def pick(frame) -> np.ndarray:
+            v = np.asarray(frame, dtype=np.float32).reshape(-1)[take]
+            return np.where(on_map & (v > -1000.0), v, np.nan)
+
+        if lead:
+            values = np.stack(
+                [pick(da.isel({lead[0]: i}).values) for i in range(da.sizes[lead[0]])]
+            )
+            coords = {lead[0]: ds[lead[0]].values} if lead[0] in ds.coords else {}
+        else:
+            values, coords = pick(da.values), {}
+    return xr.DataArray(
+        values,
+        dims=(*lead, "cell"),
+        coords={
+            **coords,
+            "cell": cells,
+            "x": ("cell", mesh.x[cells]),
+            "y": ("cell", mesh.y[cells]),
+        },
+        name=var,
+    )

@@ -146,7 +146,6 @@ def basin(basin_id: str, cfg: dict, peak_ratio: float = 1.0) -> list[dict]:
     from src.water_surface import read_water_surface
 
     n = float(cfg["river_processing"]["channel_manning_n"])
-    q_min = float(cfg["river_processing"]["river_depth_modelling"]["bed"]["q_min_m3s"])
     surfaces = build_surfaces(basin_id, cfg)
     p = basin_paths(basin_id)
     depth_net = gpd.read_file(p["rivers_depth"])
@@ -195,7 +194,7 @@ def basin(basin_id: str, cfg: dict, peak_ratio: float = 1.0) -> list[dict]:
                     bed.width_m,
                 )
                 keep = (node_class(bed, basin_id) != "water_body") & np.array(
-                    [q_bf_reach.get(o, 0.0) > q_min for o in net.owner]
+                    [q_bf_reach.get(o, 0.0) > 0 for o in net.owner]
                 )
             level_bf = forward_network(
                 net,

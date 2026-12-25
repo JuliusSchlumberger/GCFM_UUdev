@@ -22,6 +22,10 @@ rule adapt_apply_pre:
         baseline_sfincs_inp    = results_path("{basin_id}/runs/{scenario}/sfincs/sfincs.inp"),
         baseline_sfincs_map_nc = results_path("{basin_id}/runs/{scenario}/sfincs/sfincs_map.nc"),
         skeleton_weir          = results_path("{basin_id}/sfincs_skeleton/sfincs.weir"),
+        # The regular frame of the mesh, and the sources of the skeleton's table
+        # (rule 11), which subgrid measures rebuild with their changes on top.
+        sfincs_grid            = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_sfincs_grid.json"),
+        subgrid_sources        = results_path("{basin_id}/preprocessing_inputs/depth_crest_calibration/production/subgrid_sources.json"),
     output:
         sfincs_inp = results_path("{basin_id}/runs/{scenario}/adaptation/pre/{strategy}/sfincs_skeleton/sfincs.inp"),
         retreat_landuse = results_path("{basin_id}/runs/{scenario}/adaptation/pre/{strategy}/sfincs_skeleton/retreat_landuse.tif"),
@@ -34,6 +38,7 @@ rule adapt_apply_pre:
         measures_def       = MEASURES_DEFS,
         # Subgrid measures rebuild the tables with the baseline's settings.
         subgrid_table      = {k: config["sfincs"]["subgrid"][k] for k in ("nr_levels", "nrmax")},
+        subgrid_pixel_max_m = config["sfincs"]["subgrid"]["pixel_max_m"],
         baseline_sfincs_root = lambda wildcards: results_path(f"{wildcards.basin_id}/runs/{wildcards.scenario}/sfincs"),
         adaptation_root    = lambda wildcards: adaptation_data_root(),
         skeleton_root      = lambda wildcards: results_path(f"{wildcards.basin_id}/sfincs_skeleton"),
@@ -53,6 +58,9 @@ rule adapt_build_forcing_pre:
         surge_forcing   = results_path("{basin_id}/preprocessing_inputs/forcing/surge_forcing.nc"),
         river_forcing   = results_path("{basin_id}/preprocessing_inputs/forcing/river_forcing.nc"),
         protection_levels = results_path("{basin_id}/preprocessing_inputs/domain/protection_levels.json"),
+        # The regular frame of the mesh, and the sea for the discharge source cells.
+        sfincs_grid     = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_sfincs_grid.json"),
+        landuse_on_grid = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_landuse_on_grid.tif"),
         # Strategy-local restart, so water_retention's adjusted water level is used.
         rstart          = results_path("{basin_id}/runs/{scenario}/adaptation/pre/{strategy}/sfincs_skeleton/" + RST_FNAME),
         # The restart time (spinup_hr) of the spin-up that restart was copied from.

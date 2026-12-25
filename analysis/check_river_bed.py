@@ -21,6 +21,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from _basin_inputs import split_override
 from _common import (
     DEFAULT_BASIN_ID,
     REPO_ROOT,
@@ -142,7 +143,9 @@ def run_round0(basin_id: str, cfg: dict, out_dir: Path):
         rp["channel_manning_n"],
         rp["water_surface"],
         rdm["bed"],
+        share_override=split_override(basin_id, cfg),
         grid_def=grid_def,
+        split_width_exponent=float(rp["split_width_exponent"]),
     )
     with xr.open_dataset(frc / "river_forcing.nc", decode_times=False) as ds:
         active = ds["has_glofas"].values.astype(bool) & ~outflow_crossing_mask(

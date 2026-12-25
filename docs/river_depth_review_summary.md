@@ -97,13 +97,15 @@ in every delta and better on one. None is:
 - **Floor sensitivity:** moving the floor to 5e-6 or 2e-5 changes the depth on
   floored nodes by +24 % / -20 %.
 
-**Calibration run length must cover diffusive settling, not wave arrival.**
-- **The rule:** run = ramp + max(T_walled, 1.75 L^2/D), with Hayami diffusivity
-  D = Q / (2 W S).
-- **Why:** sizing the run on the walled wave-arrival time left the Chao Phraya
-  still filling, with crests up to 5 m too low.
-- **Now:** the Ebro settles by 21 h of a 65 h run, the Chao Phraya by 171 h of
-  219 h.
+**Calibration run length is set by a steady test, not by a travel time.**
+- **The rule:** run = ramp + 36 h, then 48 h restarts until no centreline cell has
+  more than 5 cm still to rise (extrapolated from the last three 12 h means).
+- **Why:** neither the walled wave-arrival time nor the diffusive settling time
+  L^2/D predicts settling on every delta: wave arrival left the Chao Phraya still
+  filling, with crests up to 5 m too low, and L^2/D overstates steep rivers
+  (Taiwan: 51 h predicted, steady within 12 h) and understates backwater (Chao
+  Phraya: 75 h predicted, about 180 h needed).
+- **Now:** the Ebro settles by 22 h, the Chao Phraya by about 180 h.
 
 **Bifurcations split by SWORD width.** SFINCS, with advection off, matches the
 width split within 0.03 at three of four Chao Phraya bifurcations. The fourth

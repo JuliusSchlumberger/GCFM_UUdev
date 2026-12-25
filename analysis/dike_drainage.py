@@ -42,7 +42,6 @@ from pathlib import Path
 import geopandas as gpd
 import numpy as np
 import pandas as pd
-import rasterio
 import xarray as xr
 from _basin_inputs import (
     DEFAULT_BASINS,
@@ -70,11 +69,14 @@ from src.figure_style import (  # noqa: E402
     style_context,
     write_caption,
 )
+from src.grid import Mesh  # noqa: E402
+from src.mesh_paint import PaintGrid  # noqa: E402
 from src.postprocessing import (  # noqa: E402
     compute_risk_metrics,
     load_sfincs_output,
     read_land_bed_level,
 )
+from src.sfincs_map import model_mesh, read_map  # noqa: E402
 from src.sfincs_run import (  # noqa: E402
     observation_levels,
     parse_sfincs_inp,
@@ -90,6 +92,7 @@ MAIN_COEF = (
     100.0  # m^2.5/s: an open 100 m face at about 0.5 m of water on land (Manning 0.04)
 )
 SENSITIVITY_COEFS = {20.0: ["river_100_0SLR"], 1000.0: SCENARIOS}
+SIDE_OFFSET_M = 1.0  # off a weir face, to find the mesh cell on each side
 CHECK_VALVE_TYPE = (
     3  # SFINCS drainage type: Q = c sqrt(z_in - z_out), intake to outfall only
 )
@@ -207,57 +210,42 @@ def _weir_polylines(weir_file: Path) -> list[tuple[list[str], list[list[float]]]
     return out
 
 
-def _polyline_faces(
-    pts: list[list[float]], x0: float, y0: float, dx: float, shape: tuple[int, int]
-) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+def _polyline_faces(pts: list[list[float]], mesh: Mesh) -> list[tuple[int, int]]:
+    # Mesh cells (a, b) beside each finest-cell stretch of a face-following polyline,
+    # a west/south of b, each pair once.
+    step_m = float(mesh.size.min())
     faces = []
     for (xa, ya), (xb, yb) in zip(pts[:-1], pts[1:]):
-        if abs(xa - xb) < 1e-6:
-            n0, m = int((min(ya, yb) - y0) // dx), round((xa - x0) / dx)
-            pairs = [
-                ((n0 + k, m - 1), (n0 + k, m)) for k in range(round(abs(yb - ya) / dx))
-            ]
-        else:
-            n, m0 = round((ya - y0) / dx), int((min(xa, xb) - x0) // dx)
-            pairs = [
-                ((n - 1, m0 + k), (n, m0 + k)) for k in range(round(abs(xb - xa) / dx))
-            ]
+        k = max(1, round(np.hypot(xb - xa, yb - ya) / step_m))
+        f = (np.arange(k) + 0.5) / k
+        mx, my = xa + f * (xb - xa), ya + f * (yb - ya)
+        ox, oy = (SIDE_OFFSET_M, 0.0) if abs(xa - xb) < 1e-6 else (0.0, SIDE_OFFSET_M)
+        a, b = mesh.locate(mx - ox, my - oy), mesh.locate(mx + ox, my + oy)
         faces += [
-            p
-            for p in pairs
-            if all(0 <= c[0] < shape[0] and 0 <= c[1] < shape[1] for c in p)
+            (int(i), int(j)) for i, j in zip(a, b) if i >= 0 and j >= 0 and i != j
         ]
-    return faces
+    return list(dict.fromkeys(faces))
 
 
-def weir_faces(
-    weir_file: Path, x0: float, y0: float, dx: float, shape: tuple[int, int]
-) -> list[tuple[tuple[int, int], tuple[int, int]]]:
-    """Return the two cells (n, m) beside every 100 m weir segment of a sfincs.weir file."""
-    return [
-        f
-        for _, pts in _weir_polylines(weir_file)
-        for f in _polyline_faces(pts, x0, y0, dx, shape)
-    ]
+def weir_faces(weir_file: Path, mesh: Mesh) -> list[tuple[int, int]]:
+    """Return the two mesh cells beside every face of a sfincs.weir file, each pair once."""
+    return list(
+        dict.fromkeys(
+            f
+            for _, pts in _weir_polylines(weir_file)
+            for f in _polyline_faces(pts, mesh)
+        )
+    )
 
 
-def coastal_weir(
-    weir_file: Path,
-    dst: Path,
-    sea: np.ndarray,
-    x0: float,
-    y0: float,
-    dx: float,
-) -> dict:
+def coastal_weir(weir_file: Path, dst: Path, sea: np.ndarray, mesh: Mesh) -> dict:
     """Write the polylines of weir_file with a sea cell beside any of their faces to dst.
 
-    sea: boolean (n, m) mask of open-sea cells on the model grid.
+    sea: boolean per mesh cell, True for open-sea cells.
     """
     kept, dropped = [], 0
     for block, pts in _weir_polylines(weir_file):
-        if any(
-            sea[a] or sea[b] for a, b in _polyline_faces(pts, x0, y0, dx, sea.shape)
-        ):
+        if any(sea[a] or sea[b] for a, b in _polyline_faces(pts, mesh)):
             kept.append("\n".join(block))
         else:
             dropped += 1
@@ -267,39 +255,33 @@ def coastal_weir(
 
 def write_coastal_weir(basin_id: str, dst: Path) -> dict:
     """Write dst/sfincs.weir with only the coastal faces of the production weir (sea cell on one side)."""
-    inp = parse_sfincs_inp(production_spinup(basin_id) / "sfincs.inp")
-    x0, y0, dx = float(inp["x0"]), float(inp["y0"]), float(inp["dx"])
+    mesh = model_mesh(production_spinup(basin_id))
     sea_tif = (
         basin_paths(basin_id)["prep"]
         / "domain"
         / f"{basin_id}_zsini_sea_cells_on_grid.tif"
     )
-    with rasterio.open(sea_tif) as src:
-        t = src.transform
-        if (t.c, t.f, t.a, t.e) != (x0, y0, dx, dx):
-            raise ValueError(f"{sea_tif} is not on the model grid: {t}")
-        sea = src.read(1) == 1
+    sea = PaintGrid(mesh).sample_raster(sea_tif, "mode") == 1
     return coastal_weir(
         site_path("results_dir") / basin_id / "sfincs_skeleton" / "sfincs.weir",
         dst / "sfincs.weir",
         sea,
-        x0,
-        y0,
-        dx,
+        mesh,
     )
 
 
 def write_valve_file(
     path: Path,
-    faces: list[tuple[tuple[int, int], tuple[int, int]]],
+    faces: list,
     wet: np.ndarray,
     active: np.ndarray,
-    x0: float,
-    y0: float,
-    dx: float,
+    xy: Callable,
     coef: float,
 ) -> dict:
-    """Write one check valve per face from its dry to its wet cell; faces without that pair get none."""
+    """Write one check valve per face from its dry to its wet cell; faces without that pair get none.
+
+    Cells are any keys of wet and active; xy gives a cell's centre.
+    """
     valves, skipped = [], 0
     for a, b in faces:
         if not (active[a] and active[b]) or wet[a] == wet[b]:
@@ -307,9 +289,6 @@ def write_valve_file(
             continue
         land, water = (a, b) if wet[b] else (b, a)
         valves.append((land, water))
-
-    def xy(c):
-        return x0 + (c[1] + 0.5) * dx, y0 + (c[0] + 0.5) * dx
 
     with open(path, "w") as fh:
         for land, water in valves:
@@ -331,20 +310,25 @@ def write_check_valves(
     sides get no valve.
     """
     sp = production_spinup(basin_id)
-    inp = parse_sfincs_inp(sp / "sfincs.inp")
-    x0, y0, dx = float(inp["x0"]), float(inp["y0"]), float(inp["dx"])
-    with xr.open_dataset(sp / "sfincs_map.nc") as ds:
-        wet = np.isfinite(ds["zs"].values[-1])
-        active = np.isfinite(ds["zb"].values)
+    mesh = model_mesh(sp)
+    wet, active = _end_state(sp, mesh)
     faces = weir_faces(
         weir_file
         or site_path("results_dir") / basin_id / "sfincs_skeleton" / "sfincs.weir",
-        x0,
-        y0,
-        dx,
-        wet.shape,
+        mesh,
     )
-    return write_valve_file(dst / "sfincs.drn", faces, wet, active, x0, y0, dx, coef)
+    return write_valve_file(
+        dst / "sfincs.drn", faces, wet, active, lambda c: (mesh.x[c], mesh.y[c]), coef
+    )
+
+
+def _end_state(run_dir: Path, mesh: Mesh) -> tuple[np.ndarray, np.ndarray]:
+    # Per mesh cell: wet at the run's last map frame, and active with a bed level.
+    zb = read_map(run_dir / "sfincs_map.nc", "zb")
+    if zb.ndim > 1:
+        zb = zb.isel({zb.dims[0]: -1})
+    wet = np.isfinite(read_map(run_dir / "sfincs_map.nc", "zs").values[-1])
+    return wet, mesh.active & np.isfinite(zb.values)
 
 
 def _extend_forcing(path: Path, t_end_s: float) -> None:
@@ -601,22 +585,21 @@ def run_dirs(
 def protected_land_mask(basin_id: str, da_dep: xr.DataArray) -> np.ndarray:
     """Return, on the flood-depth grid, the land pixels whose model cell is dry at the end of the diked spin-up."""
     sp = production_spinup(basin_id)
-    inp = parse_sfincs_inp(sp / "sfincs.inp")
-    x0, y0, dx, dy = (float(inp[k]) for k in ("x0", "y0", "dx", "dy"))
-    with xr.open_dataset(sp / "sfincs_map.nc") as ds:
-        dry_cell = ~np.isfinite(ds["zs"].values[-1]) & np.isfinite(ds["zb"].values)
+    mesh = model_mesh(sp)
+    wet, active = _end_state(sp, mesh)
+    dry_cell = active & ~wet
+    paint = PaintGrid(mesh)
     xs, ys = da_dep[da_dep.raster.x_dim].values, da_dep[da_dep.raster.y_dim].values
-    m = np.floor((xs - x0) / dx).astype(int)
-    n = np.floor((ys - y0) / dy).astype(int)
-    ok_m = (m >= 0) & (m < dry_cell.shape[1])
-    ok_n = (n >= 0) & (n < dry_cell.shape[0])
-    mask = np.zeros(da_dep.shape, bool)
-    sub = dry_cell[
-        np.ix_(
-            np.clip(n, 0, dry_cell.shape[0] - 1), np.clip(m, 0, dry_cell.shape[1] - 1)
-        )
+    c = np.floor((xs - mesh.x0) / paint.dx).astype(int)
+    r = np.floor((ys - mesh.y0) / paint.dx).astype(int)
+    ok_c = (c >= 0) & (c < paint.shape[1])
+    ok_r = (r >= 0) & (r < paint.shape[0])
+    cell = paint.cell[
+        np.ix_(np.clip(r, 0, paint.shape[0] - 1), np.clip(c, 0, paint.shape[1] - 1))
     ]
-    mask[np.ix_(ok_n, ok_m)] = sub[np.ix_(ok_n, ok_m)]
+    mask = np.zeros(da_dep.shape, bool)
+    inside = np.outer(ok_r, ok_c) & (cell >= 0)
+    mask[inside] = dry_cell[cell[inside]]
     return mask & da_dep.notnull().values
 
 

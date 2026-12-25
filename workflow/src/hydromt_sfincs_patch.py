@@ -1,11 +1,14 @@
-"""Workarounds for the pinned hydromt_sfincs subgrid table: zlib write, fast gap fill, chunked sources, reuse."""
+"""Workarounds for the pinned hydromt_sfincs subgrid table: zlib write, fast gap fill, block search, chunked sources, reuse."""
 
 from __future__ import annotations
 
 import functools
 import hashlib
+import inspect
 import logging
+import math
 import shutil
+import textwrap
 from importlib.metadata import version
 from pathlib import Path
 
@@ -114,7 +117,8 @@ def patch_nearest_extrapolation() -> bool:
     regular raster the nearest valid pixel is
     ``scipy.ndimage.distance_transform_edt(return_indices=True)``: the same
     values (equidistant ties aside; 2433835 subgrid table identical to 1 mm)
-    in under a second. Applied only to the pinned hydromt; returns whether the
+    in under a second. The inverse-distance fill before it goes through
+    ``fill_nodata``. Applied only to the pinned hydromt; returns whether the
     fix is active.
     """
     from hydromt.gis import raster as raster_module
@@ -141,8 +145,12 @@ def patch_nearest_extrapolation() -> bool:
             return upstream(
                 self, src_data, method=method, extrapolate=extrapolate, **kwargs
             )
-        out = upstream(self, src_data, method=method, extrapolate=False, **kwargs)
         nodata_is_nan = self.nodata is None or np.isnan(self.nodata)
+        valid = ~np.isnan(src_data) if nodata_is_nan else src_data != self.nodata
+        if not valid.any() or valid.all():
+            out = src_data
+        else:
+            out = fill_nodata(src_data.copy(), valid, **kwargs)
         missing = np.isnan(out) if nodata_is_nan else out == self.nodata
         if missing.any() and not missing.all():
             nearest = ndimage.distance_transform_edt(
@@ -212,3 +220,292 @@ class ReusableSubgrid:
         self._builder.create_subgrid(**create_kwargs)
         self._key, self._table, self._tif_dir = key, self._builder.table, tif_dir
         return True
+
+
+_CELL_LOOP = """\
+                    nr_cells_in_block = 0
+                    for ic in range(nr_cells_in_level):
+                        indx = cell_indices_in_level[ic]  # index of the whole quadtree
+                        if (
+                            n[indx] >= bn0
+                            and n[indx] < bn1
+                            and m[indx] >= bm0
+                            and m[indx] < bm1
+                        ):
+                            # Cell falls inside block
+                            index_cells_in_block[nr_cells_in_block] = indx
+                            nr_cells_in_block += 1
+"""
+_CELL_FAST = """\
+                    _nl = n[cell_indices_in_level]
+                    _ml = m[cell_indices_in_level]
+                    _sel = cell_indices_in_level[(_nl >= bn0) & (_nl < bn1) & (_ml >= bm0) & (_ml < bm1)]
+                    nr_cells_in_block = _sel.size
+                    index_cells_in_block[:nr_cells_in_block] = _sel
+"""
+_UV_START = (
+    "                    iuv = 0\n\n                    for ip in range(npuv):\n"
+)
+_UV_END = "                        z_zmin_nmu[iuv] = self.z_zmin[nmu]\n                        iuv += 1\n"
+_UV_POINTS = "            # UV Points\n"
+_UV_LEVEL = """\
+            _uv_ip = np.flatnonzero(uv_flags_level == ilev)
+            _uv_c = np.where(uv_flags_type[_uv_ip] <= 0, uv_index_z_nm[_uv_ip], uv_index_z_nmu[_uv_ip])
+            _uv_n, _uv_m = n[_uv_c], m[_uv_c]
+"""
+_UV_FAST = """\
+                    _ip = _uv_ip[(_uv_n >= bn0) & (_uv_n < bn1) & (_uv_m >= bm0) & (_uv_m < bm1)]
+                    iuv = _ip.size
+                    _nm = uv_index_z_nm[_ip]
+                    _nmu = uv_index_z_nmu[_ip]
+                    index_uv_points_in_block[:iuv] = _ip
+                    n_nm[:iuv] = n[_nm]
+                    m_nm[:iuv] = m[_nm]
+                    n_nmu[:iuv] = n[_nmu]
+                    m_nmu[:iuv] = m[_nmu]
+                    z_zmin_nm[:iuv] = self.z_zmin[_nm]
+                    z_zmin_nmu[:iuv] = self.z_zmin[_nmu]
+"""
+_BLOCK_LOOP = """\
+            # Loop through blocks
+            ib = -1
+            for ii in range(nrbm):
+                for jj in range(nrbn):
+                    # Count
+                    ib += 1
+"""
+_BLOCK_JOB = "            def _block_job(ii, jj, ib):\n"
+_BLOCK_RUN = "            _run_blocks(_block_job, nrbm, nrbn)\n"
+_BODY_INDENT = " " * 20
+_START = "        time_start = time.time()\n"
+_NO_PROGRESS_BAR = (
+    "        if progress_bar is not None:\n"
+    '            raise ValueError("patch_quadtree_subgrid: progress_bar is not supported")\n'
+)
+_TIF_OPENS = tuple(
+    f'                        with rasterio.open(fn_{k}_tif, "r+") as {k}_tif:\n'
+    for k in ("dep", "man")
+)
+# Geotiff blocks are placed with the level's own pixel count, not nr_subgrid_pixels.
+_TIF_WINDOW = "                        bm0 * nr_subgrid_pixels,\n                        bn0 * nr_subgrid_pixels,\n"
+_TIF_WINDOW_REFI = (
+    "                        bm0 * refi,\n                        bn0 * refi,\n"
+)
+_PIXEL_LINE = "            dxp = dx / refi  # size of subgrid pixel\n"
+_PIXEL_PER_LEVEL = (
+    "            refi = _pixels_per_side(dx, _pixel_max_m)\n"
+    '            log_info(f"Subgrid pixels per cell side: {refi} ({dx / refi:g} m)", logger, quiet)\n'
+) + _PIXEL_LINE
+
+
+def pixels_per_side(cell_m: float, pixel_max_m: float) -> int:
+    """Fewest even subgrid pixels per cell side (hydromt needs even) no larger than ``pixel_max_m``."""
+    return max(2, 2 * math.ceil(cell_m / pixel_max_m / 2 - 1e-9))
+
+
+def _replace_once(src: str, old: str, new: str, what: str) -> str:
+    if src.count(old) != 1:
+        raise RuntimeError(
+            f"patch_quadtree_subgrid: expected one {what} in SubgridTableQuadtree.build, found {src.count(old)}"
+        )
+    return src.replace(old, new)
+
+
+def _blocks_as_jobs(src: str) -> str:
+    """Turn each block loop of a level into a ``_block_job`` run by ``_run_blocks``."""
+    if src.count(_BLOCK_LOOP) != 2:
+        raise RuntimeError(
+            f"patch_quadtree_subgrid: expected two block loops in SubgridTableQuadtree.build, found {src.count(_BLOCK_LOOP)}"
+        )
+    for _ in range(2):
+        head = src.index(_BLOCK_LOOP)
+        lines = src[head + len(_BLOCK_LOOP) :].splitlines(keepends=True)
+        n_body = next(
+            i
+            for i, line in enumerate(lines)
+            if line.strip() and not line.startswith(_BODY_INDENT)
+        )
+        body = lines[:n_body]
+        for i, line in enumerate(body):
+            if line.strip() != "continue":
+                continue
+            depth = len(line) - len(line.lstrip())
+            for outer in reversed(body[:i]):
+                outer_depth = len(outer) - len(outer.lstrip())
+                if outer.strip() and outer_depth < depth:
+                    if outer.lstrip().startswith(("for ", "while ")):
+                        raise RuntimeError(
+                            "patch_quadtree_subgrid: a block body has an inner loop with continue"
+                        )
+                    depth = outer_depth
+            body[i] = line.replace("continue", "return")
+        job = "".join(line[4:] if line.strip() else line for line in body)
+        src = src[:head] + _BLOCK_JOB + job + _BLOCK_RUN + "".join(lines[n_body:])
+    return src
+
+
+def fill_nodata(image: np.ndarray, mask: np.ndarray, **kwargs) -> np.ndarray:
+    """Run ``rasterio.fill.fillnodata``, in a worker process during a threaded block pass.
+
+    rasterio holds the GIL for the whole GDAL fill (~20 % of a serial subgrid
+    build), so block threads would queue on it; a worker process runs the same
+    call on the same arrays.
+    """
+    import rasterio.fill
+
+    pool = _FILL_POOL["active"]
+    if pool is None:
+        return rasterio.fill.fillnodata(image, mask, **kwargs)
+    return pool.submit(rasterio.fill.fillnodata, image, mask, **kwargs).result()
+
+
+def _fill_pool(n_workers: int):
+    if _FILL_POOL["n"] == n_workers:
+        return _FILL_POOL["pool"]
+    if _FILL_POOL["pool"] is not None:
+        _FILL_POOL["pool"].shutdown()
+    _FILL_POOL.update(pool=_start_fill_pool(n_workers), n=n_workers)
+    return _FILL_POOL["pool"]
+
+
+def _start_fill_pool(n_workers: int):
+    """Start ``n_workers`` spawn processes that do not re-run the main script.
+
+    A spawned child re-imports ``__main__`` from its ``__file__`` or
+    ``__spec__``; a Snakemake ``script:`` runs at top level, so the child would
+    re-run the rule. Both are hidden while the processes start, all of them
+    during the first submits (a child cannot finish a task before every submit
+    has spawned). The executor never respawns: a crashed worker raises
+    ``BrokenProcessPool``.
+    """
+    import multiprocessing
+    import os
+    import sys
+    from concurrent.futures import ProcessPoolExecutor
+
+    main = sys.modules["__main__"]
+    hidden = {k: main.__dict__.pop(k) for k in ("__file__",) if k in main.__dict__}
+    spec = getattr(main, "__spec__", None)
+    main.__spec__ = None
+    try:
+        pool = ProcessPoolExecutor(
+            n_workers, mp_context=multiprocessing.get_context("spawn")
+        )
+        warmup = [pool.submit(os.getpid) for _ in range(n_workers)]
+        n_started = len(pool._processes)
+        for future in warmup:
+            future.result()
+    finally:
+        main.__dict__.update(hidden)
+        main.__spec__ = spec
+    if n_started != n_workers:
+        pool.shutdown()
+        raise RuntimeError(
+            f"fill pool started {n_started} of {n_workers} worker processes"
+        )
+    return pool
+
+
+def _run_blocks(job, nrbm: int, nrbn: int) -> None:
+    blocks = [(ii, jj, ii * nrbn + jj) for ii in range(nrbm) for jj in range(nrbn)]
+    n_workers = min(_BLOCK_WORKERS["n"], len(blocks))
+    if n_workers <= 1:
+        for args in blocks:
+            job(*args)
+        return
+    from concurrent.futures import ThreadPoolExecutor
+
+    _FILL_POOL["active"] = _fill_pool(_BLOCK_WORKERS["n"])
+    try:
+        with ThreadPoolExecutor(max_workers=n_workers) as pool:
+            for future in [pool.submit(job, *args) for args in blocks]:
+                future.result()
+    finally:
+        _FILL_POOL["active"] = None
+
+
+# Worker threads per level pass; set by patch_quadtree_subgrid, read at build time.
+_BLOCK_WORKERS = {"n": 1}
+# Processes for fill_nodata, started at the first threaded pass and kept for the
+# process lifetime; "active" only while a threaded pass runs.
+_FILL_POOL = {"pool": None, "n": 0, "active": None}
+
+
+def patch_quadtree_subgrid(pixel_max_m: float, n_workers: int = 1) -> None:
+    """Give every mesh level pixels of at most ``pixel_max_m``; search and run blocks faster.
+
+    hydromt_sfincs uses ``nr_subgrid_pixels`` per side on every level, so pixels
+    shrink with the cell; here each level gets ``pixels_per_side(cell, pixel_max_m)``
+    and ``nr_subgrid_pixels`` is ignored by the table builder (its geotiffs
+    place each block with the level's own pixel count). The per-block cell
+    and uv-point searches loop in Python over the whole mesh once per block; numpy
+    masks select the same indices in the same order.
+
+    The blocks of a level's cell pass, then of its uv pass, run on ``n_workers``
+    threads. Blocks write disjoint cells and uv points and a uv pass reads only
+    zmin of levels whose cell pass is done, so the table is identical to a serial
+    build; the numba block kernels are recompiled without the GIL and the geotiff
+    block writes share a lock. Applied by source substitution, so it fails
+    loudly if the installed release lacks the exact code.
+    """
+    from hydromt_sfincs.components.quadtree import subgrid_quadtree_builder as mod
+
+    if n_workers < 1:
+        raise ValueError(
+            f"patch_quadtree_subgrid: n_workers must be >= 1, got {n_workers}"
+        )
+    _BLOCK_WORKERS["n"] = int(n_workers)
+    cls = mod.SubgridTableQuadtree
+    if getattr(cls.build, "_pixel_max_m", None) == pixel_max_m:
+        return
+    installed = version("hydromt_sfincs")
+    if installed != PATCHED_VERSION:
+        raise RuntimeError(
+            f"patch_quadtree_subgrid: written for hydromt_sfincs {PATCHED_VERSION}, found {installed}"
+        )
+    upstream = getattr(cls.build, "_upstream", cls.build)
+    src = textwrap.indent(textwrap.dedent(inspect.getsource(upstream)), "    ")
+    src = _replace_once(src, _CELL_LOOP, _CELL_FAST, "cell search loop")
+    i0, i1 = src.find(_UV_START), src.find(_UV_END)
+    if src.count(_UV_START) != 1 or src.count(_UV_END) != 1 or i1 < i0:
+        raise RuntimeError(
+            "patch_quadtree_subgrid: uv search loop not found in SubgridTableQuadtree.build"
+        )
+    src = src[:i0] + _UV_FAST + src[i1 + len(_UV_END) :]
+    src = _replace_once(src, _UV_POINTS, _UV_POINTS + _UV_LEVEL, "uv points pass")
+    src = _replace_once(src, _PIXEL_LINE, _PIXEL_PER_LEVEL, "pixel size line")
+    src = _replace_once(src, _TIF_WINDOW, _TIF_WINDOW_REFI, "geotiff block window")
+    src = _replace_once(src, _START, _START + _NO_PROGRESS_BAR, "start time")
+    for tif_open in _TIF_OPENS:
+        src = _replace_once(
+            src,
+            tif_open,
+            tif_open.replace("with rasterio.open", "with _TIF_LOCK, rasterio.open"),
+            "geotiff block write",
+        )
+    src = _blocks_as_jobs(src)
+    import threading
+
+    from numba import njit
+
+    namespace: dict = {}
+    glb = dict(
+        mod.__dict__,
+        _pixel_max_m=float(pixel_max_m),
+        _pixels_per_side=pixels_per_side,
+        _run_blocks=_run_blocks,
+        _TIF_LOCK=threading.Lock(),
+        process_block_cells=njit(nogil=True)(mod.process_block_cells.py_func),
+        process_block_uv_points=njit(nogil=True)(mod.process_block_uv_points.py_func),
+    )
+    exec(
+        compile(
+            textwrap.dedent(src), f"{mod.__file__} [patch_quadtree_subgrid]", "exec"
+        ),
+        glb,
+        namespace,
+    )
+    fast = namespace["build"]
+    fast._pixel_max_m = pixel_max_m
+    fast._upstream = upstream
+    cls.build = fast

@@ -62,6 +62,9 @@ from shapely.geometry import Point
 sys.path.insert(0, str(REPO_ROOT / "workflow"))
 from src.io import catalogue_entry, load_catalogue
 from src.landuse import LANDUSE_SEA_CODE
+from src.mesh_model import mesh_grid_data
+from src.mesh_paint import PaintGrid
+from src.sfincs_map import max_over_time, model_mesh, read_map, same_mesh
 from src.surge import calm_sea_levels
 
 log = logging.getLogger(__name__)
@@ -70,7 +73,6 @@ STEM = Path(__file__).stem
 MASK_WL_BOUNDARY = 2
 BND_MATCH_TOL_M = 5.0  # sfincs.bnd stores coordinates to 0.1 m
 EXCESS_LIM_M = 0.5  # fixed colour scale of the excess map
-ZSMAX_BLOCK = 24  # map output steps read at a time
 
 
 @dataclass
@@ -80,8 +82,7 @@ class BasinPaths:
     surge_forcing: Path
     domain_bbox: Path
     domain_gpkg: Path
-    mask_tif: Path
-    dep_tif: Path
+    skeleton_dir: Path
     landuse_on_grid: Path
     run_dir: Path
 
@@ -93,8 +94,7 @@ class BasinPaths:
             surge_forcing=b / "preprocessing_inputs" / "forcing" / "surge_forcing.nc",
             domain_bbox=dom / "domain_bbox.json",
             domain_gpkg=dom / f"{basin_id}_domain.gpkg",
-            mask_tif=b / "sfincs_skeleton" / "gis" / "mask.tif",
-            dep_tif=b / "sfincs_skeleton" / "gis" / "dep.tif",
+            skeleton_dir=b / "sfincs_skeleton",
             landuse_on_grid=dom / f"{basin_id}_landuse_on_grid.tif",
             run_dir=b / "runs" / scenario / "sfincs",
         )
@@ -222,38 +222,6 @@ def _cell_corners(transform, shape) -> tuple[np.ndarray, np.ndarray]:
     return transform * (cols, rows)
 
 
-def _map_row_flip(ds: xr.Dataset, active: np.ndarray, transform) -> bool:
-    """Return whether sfincs_map.nc rows run opposite to the skeleton mask's."""
-    msk = ds["msk"].values > 0
-    if msk.shape != active.shape:
-        raise ValueError(
-            f"sfincs_map.nc grid {msk.shape} != skeleton mask {active.shape}: run and skeleton differ"
-        )
-    first = np.array([float(ds["corner_x"][0, 0]), float(ds["corner_y"][0, 0])])
-    top, bottom = (
-        np.array(transform * (0, 0)),
-        np.array(transform * (0, active.shape[0])),
-    )
-    flip = np.hypot(*(first - bottom)) < np.hypot(*(first - top))
-    if not np.array_equal(msk[::-1] if flip else msk, active):
-        raise ValueError(
-            "sfincs_map.nc msk does not match the skeleton mask: run and skeleton differ"
-        )
-    return bool(flip)
-
-
-def _zsmax(ds: xr.Dataset, flip: bool) -> np.ndarray:
-    da = ds["zsmax"]
-    out = None
-    for i in range(0, da.sizes["timemax"], ZSMAX_BLOCK):
-        block = da.isel(timemax=slice(i, i + ZSMAX_BLOCK)).values
-        block = np.where(block < -1000, -np.inf, block)
-        bmax = block.max(axis=0)
-        out = bmax if out is None else np.maximum(out, bmax)
-    out = np.where(np.isfinite(out), out, np.nan)
-    return out[::-1, :] if flip else out
-
-
 def check_basin(
     paths: BasinPaths,
     basin_id: str,
@@ -269,33 +237,26 @@ def check_basin(
 
     crs = json.loads(paths.domain_bbox.read_text())["crs"]
     domain_poly = gpd.read_file(paths.domain_gpkg).to_crs(crs).geometry.union_all()
-    with rasterio.open(paths.mask_tif) as src:
-        mask = src.read(1)
-        transform, shape = src.transform, src.shape
-    with rasterio.open(paths.dep_tif) as src:
-        dep = src.read(1).astype(float)
-        if src.nodata is not None:
-            dep[dep == src.nodata] = np.nan
+    # The skeleton mesh painted on its finest cells: one raster pixel per finest cell.
+    mesh = model_mesh(paths.skeleton_dir)
+    paint = PaintGrid(mesh)
+    grid = mesh_grid_data(paths.skeleton_dir)
+    mask = grid["mask"].values
+    dep = np.where(
+        grid["dep"].values == -9999.0, np.nan, grid["dep"].values.astype(float)
+    )
+    transform, shape = paint.transform, paint.shape
     cx, cy = _cell_centres(transform, shape)
     with rasterio.open(paths.landuse_on_grid) as src:
+        # Land use is on the regular frame: sampled at the painted pixel centres.
         lr, lc, lok = _cell_index(src.transform, src.shape, cx.ravel(), cy.ravel())
-        rows, cols = np.indices(shape).reshape(2, -1)
-        same_grid = (
-            src.shape == shape
-            and np.array_equal(lc, cols)
-            and (np.array_equal(lr, rows) or np.array_equal(lr, shape[0] - 1 - rows))
-        )
-        if not same_grid:
-            log.warning(
-                f"{basin_id}: {paths.landuse_on_grid.name} is not on the skeleton grid (stale skeleton?); sampled at cell centres"
-            )
         sea = (lok & (src.read(1)[lr, lc] == LANDUSE_SEA_CODE)).reshape(shape)
     mask = np.nan_to_num(mask, nan=0).astype(int)
     active = mask > 0
     bnd_rows, bnd_cols = np.nonzero(mask == MASK_WL_BOUNDARY)
     if not len(bnd_rows):
         raise ValueError(
-            f"{paths.mask_tif}: no water-level boundary cells (mask == {MASK_WL_BOUNDARY})"
+            f"{paths.skeleton_dir}: no water-level boundary cells (mask == {MASK_WL_BOUNDARY})"
         )
     bnd_cell_xy = np.column_stack([cx[bnd_rows, bnd_cols], cy[bnd_rows, bnd_cols]])
     pixel_m = float(np.hypot(transform.a, transform.d))
@@ -360,16 +321,14 @@ def check_basin(
         st["boundary_share"] = 0.0
         st.loc[j, "boundary_share"] = share
 
-        with xr.open_dataset(paths.run_dir / "sfincs_map.nc", decode_times=False) as m:
-            flip = _map_row_flip(m, active, transform)
-            zsmax = _zsmax(m, flip)
-            rr = shape[0] - 1 - r if flip else r
-            zs_st = (
-                m["zs"]
-                .isel(n=xr.DataArray(rr, dims="s"), m=xr.DataArray(c, dims="s"))
-                .values
-            )
-            map_t = m["time"].values.astype(float)
+        if not same_mesh(paths.run_dir, paths.skeleton_dir):
+            raise ValueError("run and skeleton differ: not the same mesh")
+        map_path = paths.run_dir / "sfincs_map.nc"
+        zsmax = paint.paint(max_over_time(read_map(map_path, "zsmax")), np.nan)
+        st_cell = np.maximum(paint.cell[r, c], 0)
+        zs_map = read_map(map_path, "zs", st_cell, decode_times=False)
+        zs_st = zs_map.values
+        map_t = zs_map[zs_map.dims[0]].values.astype(float)
 
         # Bed below the calm level too: stale skeletons keep inland water LC100 calls sea.
         water = (
@@ -665,8 +624,7 @@ def main() -> int:
             for p in (
                 paths.surge_forcing,
                 paths.domain_gpkg,
-                paths.mask_tif,
-                paths.dep_tif,
+                paths.skeleton_dir / "sfincs.inp",
             )
             if not p.exists()
         ]

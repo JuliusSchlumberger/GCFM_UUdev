@@ -28,8 +28,9 @@ from src.adaptation_measures import _is_current_protection, validate_measure_par
 from src.adaptation_scaling import read_polyline
 from src.hydromt_sfincs_patch import raster_catalog_entry
 from src.landuse import LANDUSE_SEA_CODE
-from src.mesh_model import QuadtreeTwin
+from src.mesh_model import QuadtreeTwin, cell_min
 from src.protection_weir import _flatten_elevation_from_z, merge_weir_preserve_unmatched
+from src.raster import gtiff_options
 from src.sfincs_map import model_mesh
 from src.sfincs_restart import patch_restart_zs
 
@@ -106,8 +107,27 @@ def _rebuild_subgrid(
         raise ValueError(
             "subgrid_table (config sfincs.subgrid: nr_levels, nrmax) is required"
         )
-    QuadtreeTwin.of(mod).create_subgrid(
-        elevation_list=[{"elevation": _chunked_source(mod, elevation)}],
+    twin = QuadtreeTwin.of(mod)
+    elevation_list = [{"elevation": _chunked_source(mod, elevation)}]
+    regular_elevation_list = None
+    if twin.refined:
+        if twin.sources is None:
+            raise ValueError(
+                "_rebuild_subgrid: a refined mesh needs QuadtreeTwin.use_sources"
+            )
+        # Untouched pixels come from the table's own sources (per-level pixels,
+        # not the regular dep_subgrid.tif resampled), so they keep the baseline table.
+        changed = [
+            {
+                "elevation": _changed_pixels(mod, elevation, twin.baseline_dep_tif),
+                "reproj_method": "nearest",
+            }
+        ]
+        elevation_list = changed + twin.sources["elevation_list"]
+        regular_elevation_list = changed + twin.sources["regular_elevation_list"]
+    twin.create_subgrid(
+        regular_elevation_list=regular_elevation_list,
+        elevation_list=elevation_list,
         roughness_list=[{"manning": _chunked_source(mod, roughness_path)}],
         nr_subgrid_pixels=(
             _infer_nr_subgrid_pixels(mod, dep)
@@ -118,7 +138,27 @@ def _rebuild_subgrid(
         nrmax=int(subgrid_table["nrmax"]),
         write_man_tif=True,
         write_dep_tif=True,
+        write_level_tifs=False,
     )
+
+
+def _changed_pixels(mod: SfincsModel, elevation, baseline_tif: Path) -> str:
+    """Catalog name of a raster holding ``elevation`` where it differs from ``baseline_tif``, NaN elsewhere."""
+    new = (
+        mod.data_catalog.get_rasterdataset(str(elevation))
+        if isinstance(elevation, (str, Path))
+        else elevation
+    ).load()
+    base = mod.data_catalog.get_rasterdataset(str(baseline_tif)).load()
+    if new.shape != base.shape:
+        raise ValueError(f"_changed_pixels: {new.shape} vs the baseline's {base.shape}")
+    a, b = np.asarray(new.values), np.asarray(base.values)
+    changed = np.isfinite(a) & ~(a == b)
+    out = base.copy(data=np.where(changed, a, np.nan).astype(np.float32))
+    out.raster.set_nodata(np.nan)
+    path = Path(mod.root.path) / "changed_dep_subgrid.tif"
+    out.raster.to_raster(path, **gtiff_options(out.dtype))
+    return _chunked_source(mod, path)
 
 
 def _offshore_buffer(
@@ -570,13 +610,13 @@ def apply_NbS_land_reclamation(
     lulc_new = lulc.where(~foreshore_mask, target_code).astype(lulc.dtype)
 
     dep_out_path = Path(mod.root.path) / "foreshore_dep_subgrid.tif"
-    dep_new.rio.to_raster(dep_out_path)
+    dep_new.rio.to_raster(dep_out_path, **gtiff_options(dep_new.dtype))
 
     out_path = Path(out_path)
     if not out_path.is_absolute():
         out_path = Path(mod.root.path) / out_path
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    lulc_new.rio.to_raster(out_path)
+    lulc_new.rio.to_raster(out_path, **gtiff_options(lulc_new.dtype))
 
     if manning_n is None:
         lookup = pd.read_csv(lu_roughness_lookup_path)
@@ -610,7 +650,9 @@ def apply_NbS_land_reclamation(
     )
 
     roughness_out_path = Path(mod.root.path) / "foreshore_roughness.tif"
-    roughness_new.rio.to_raster(roughness_out_path)
+    roughness_new.rio.to_raster(
+        roughness_out_path, **gtiff_options(roughness_new.dtype)
+    )
 
     _rebuild_subgrid(
         mod,
@@ -636,7 +678,7 @@ def apply_NbS_land_reclamation(
         sea_mask_out_path = Path(sea_mask_out_path)
         if not sea_mask_out_path.is_absolute():
             sea_mask_out_path = Path(mod.root.path) / sea_mask_out_path
-        sea_new.rio.to_raster(sea_mask_out_path)
+        sea_new.rio.to_raster(sea_mask_out_path, **gtiff_options(sea_new.dtype))
         print(
             f"  Updated sea mask: cleared {int(reclaimed_coarse.sum())} coarse "
             f"cells to land at {sea_mask_out_path}"
@@ -772,29 +814,23 @@ def apply_water_retention(
     else:
         dep_new = dep.where(~zone_mask, dep - lowering).astype(dep.dtype)
 
-    # Shift zs by the change in each coarse cell's bed reference, so the pit keeps
+    # Shift zs by the change in each mesh cell's bed reference, so the pit keeps
     # its pre-excavation relative depth instead of being pre-filled at t=0.
-    # hydromt_sfincs takes the bed reference as the MINIMUM fine pixel elevation in
-    # a cell (subgrid.py subgrid_v_table: `return z, V, elevation.min(), z.max()`),
-    # so use zmin(dep_new) - zmin(dep) per cell: "average" under-shifts partly
-    # lowered boundary cells, and min-reprojecting the difference misses cells
-    # whose original lowest pixel lies outside the zone.
+    # hydromt_sfincs takes the bed reference as the MINIMUM subgrid pixel elevation
+    # in a cell (subgrid.py subgrid_v_table: `return z, V, elevation.min(), z.max()`),
+    # so use zmin(dep_new) - zmin(dep) per cell over the pixels whose centre lies
+    # in it: an average under-shifts partly lowered boundary cells, and the minimum
+    # of the difference misses cells whose original lowest pixel lies outside the zone.
     if rst_path is not None:
         if mesh_root is None:
             raise ValueError(
                 "apply_water_retention needs mesh_root (the model directory of the restart's mesh) "
                 "to patch the restart file's initial water level"
             )
-        coarse = mod.grid.mask
-        zmin_before = dep.raster.reproject_like(coarse, method="min").values
-        zmin_after = dep_new.raster.reproject_like(coarse, method="min").values
-        dz_coarse = zmin_after - zmin_before
-        dz_coarse = np.where(np.isfinite(dz_coarse), dz_coarse, 0.0)
-
-        zone_touch_fine = zone_mask.astype("uint8").rio.write_nodata(2)
-        zone_touch_coarse = (
-            zone_touch_fine.raster.reproject_like(coarse, method="max").values == 1
-        )
+        mesh = model_mesh(mesh_root)
+        dz_cell = cell_min(mesh, dep_new) - cell_min(mesh, dep)
+        dz_cell = np.where(np.isfinite(dz_cell), dz_cell, 0.0)
+        zone_cells = np.isfinite(cell_min(mesh, dep.where(zone_mask)))
 
         out_rst_path_resolved = (
             Path(out_rst_path)
@@ -804,12 +840,12 @@ def apply_water_retention(
         n_patched = patch_restart_zs(
             src_rst_path=Path(rst_path),
             dst_rst_path=out_rst_path_resolved,
-            mesh=model_mesh(mesh_root),
-            active_cell_mask=zone_touch_coarse,
-            dz=dz_coarse,
+            mesh=mesh,
+            cells=zone_cells,
+            dz=dz_cell,
         )
         print(
-            f"  Patched restart initial water level: {n_patched} active coarse "
+            f"  Patched restart initial water level: {n_patched} active mesh "
             f"cell(s) shifted to match the excavated bed -> {out_rst_path_resolved}"
         )
 
@@ -1142,7 +1178,7 @@ def apply_urban_raising(
     if not out_path.is_absolute():
         out_path = Path(mod.root.path) / out_path
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    dep_new.rio.to_raster(out_path)
+    dep_new.rio.to_raster(out_path, **gtiff_options(dep_new.dtype))
 
     raised_by = flood.values[raise_mask.values] + freeboard
     print(
@@ -1249,7 +1285,7 @@ def apply_retreat(
     if not out_path.is_absolute():
         out_path = Path(mod.root.path) / out_path
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    lulc_new.rio.to_raster(out_path)
+    lulc_new.rio.to_raster(out_path, **gtiff_options(lulc_new.dtype))
 
     # target_code's Manning's n comes from the lookup the roughness raster was built from.
     lookup = pd.read_csv(lu_roughness_lookup_path)
@@ -1277,7 +1313,9 @@ def apply_retreat(
     )
 
     roughness_out_path = Path(mod.root.path) / "retreat_roughness.tif"
-    roughness_new.rio.to_raster(roughness_out_path)
+    roughness_new.rio.to_raster(
+        roughness_out_path, **gtiff_options(roughness_new.dtype)
+    )
 
     _rebuild_subgrid(
         mod, dep_subgrid, roughness_out_path, dep, nr_subgrid_pixels, subgrid_table

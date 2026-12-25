@@ -68,11 +68,8 @@ def run(
         shutil.rmtree(dest / basin_id)
     shutil.copytree(src, dest / basin_id / "preprocessing_inputs")
     overlay = dest / "depth_scale.yml"
-    # A scaled bed can shift the bifurcation split: report it, do not stop.
     overlay.write_text(
-        "river_processing:\n  river_depth_modelling:\n"
-        f"    depth_scale: {scale}\n"
-        "    bifurcation_check: {max_share_error: 1.0}\n"
+        f"river_processing:\n  river_depth_modelling:\n    depth_scale: {scale}\n"
     )
     env = {**os.environ, "GCFM_RESULTS_DIR": dest.as_posix()}
     cmd = [

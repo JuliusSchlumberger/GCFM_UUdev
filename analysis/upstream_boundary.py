@@ -34,7 +34,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import yaml
-from _basin_inputs import add_land, basin_paths
+from _basin_inputs import add_land, basin_paths, split_override
 from _common import REPO_ROOT, analysis_dir, script_parser, site_path
 from _upstream_profile import (
     boundary_verdict,
@@ -90,8 +90,18 @@ def gvf_rise(basin_id: str, events: dict[str, tuple[float, float]]) -> pd.DataFr
     frc = site_path("results_dir") / basin_id / "preprocessing_inputs" / "forcing"
     bed, rivers, _f, _s, crs, _p = run_round0(basin_id, cfg, analysis_dir(basin_id))
     net = bed.net
-    q_mean = routed_discharge(rivers, frc / "river_forcing.nc", "mean_discharge_m3s")
-    q_bf = routed_discharge(rivers, frc / "river_forcing.nc", "bankfull_discharge_m3s")
+    q_mean = routed_discharge(
+        rivers,
+        frc / "river_forcing.nc",
+        "mean_discharge_m3s",
+        split_override(basin_id, cfg),
+    )
+    q_bf = routed_discharge(
+        rivers,
+        frc / "river_forcing.nc",
+        "bankfull_discharge_m3s",
+        split_override(basin_id, cfg),
+    )
     ends = [int(net.reach_nodes[r][-1]) for r in net.reach_ids if not net.downstream[r]]
     mouths = {int(m) for m in bed.mouths}
     cases = {

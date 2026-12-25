@@ -7,15 +7,16 @@ import pytest
 import xarray as xr
 from shapely.geometry import LineString
 from src.river_network import (
-    accumulate_discharge,
     build_downstream_adjacency,
     canal_excluded_arms,
     fix_width_max_width_order,
     kahn_order,
+    minor_arms,
     normalize_channel_widths,
     normalize_reach_id,
     outflow_crossing_mask,
     outward_seed_reaches,
+    reaches_fed_only_through,
     trim_overlapping_bifurcation_arms,
 )
 
@@ -92,17 +93,31 @@ def test_unknown_width_source_raises():
         normalize_channel_widths(_swot_widths(), width_source="swot")
 
 
-def test_canal_arm_gets_no_share_and_river_arm_takes_all(network):
+def test_arm_leading_to_a_canal_is_a_canal_arm(network):
     net = network({"1": {"dn": ["2", "3"]}, "2": {"dn": ["4"]}, "3": {}, "4": {}})
     net = _with(net, lakeflag={"4": 2})  # canal two reaches down the arm "2"
-    adj = build_downstream_adjacency(net)
-    excluded = canal_excluded_arms(net, adj)
-    assert excluded == {"2"}
-    q = dict(
-        zip(net["reach_id"], accumulate_discharge(net, {"1": 100.0}, adj, excluded))
-    )
-    assert q["2"] == 0.0 and q["4"] == 0.0
-    assert q["3"] == pytest.approx(100.0)
+    assert canal_excluded_arms(net, build_downstream_adjacency(net)) == {"2"}
+
+
+def test_canal_drop_takes_the_reaches_fed_only_through_the_canal():
+    # 1 -> canal arm 2 -> 4 -> 5; 4 also splits to 6, which joins river 3 at 7; 8 is a seed below 5.
+    adj = {
+        "1": ["2", "3"],
+        "2": ["4"],
+        "4": ["5", "6"],
+        "6": ["7"],
+        "3": ["7"],
+        "5": ["8"],
+        "7": [],
+        "8": [],
+    }
+    assert reaches_fed_only_through(adj, {"2"}, {"1", "8"}) == {"2", "4", "5", "6"}
+
+
+def test_minor_arm_is_dropped_only_below_a_parent_ten_times_the_threshold():
+    adj = {"1": ["2", "3"], "4": ["5", "6"], "2": [], "3": [], "5": [], "6": []}
+    q = {"1": 1200.0, "2": 1150.0, "3": 50.0, "4": 900.0, "5": 870.0, "6": 30.0}
+    assert minor_arms(adj, q, 100.0, 0.1) == {"3"}
 
 
 def test_locks_alone_do_not_make_a_canal(network):
@@ -310,4 +325,72 @@ def test_third_arm_off_the_new_junction_starts_there_without_retracing():
     assert out.loc["4", "reach_length"] == pytest.approx(third.length)
     assert out.loc["4", "dist_out"] == pytest.approx(
         4000.0 + third.length - third_arm.length
+    )
+
+
+def _seeded(net, seeds=("1",)):
+    return net.assign(is_seed=net["reach_id"].isin(seeds))
+
+
+def test_narrow_stretch_takes_its_length_weighted_width(network):
+    from src.river_network import widen_narrow_stretches
+
+    net = network(
+        {
+            "1": {"dn": ["2", "3"]},
+            "2": {"width": 100.0},
+            "3": {"dn": ["4"], "width": 10.0},
+            "4": {"width": 40.0},
+        }
+    )
+    out = dict(zip(net["reach_id"], widen_narrow_stretches(net, 30.0)["width"]))
+    # 3 and 4 form one stretch (equal lengths): both get (10 + 40) / 2.
+    assert out == pytest.approx({"1": 100.0, "2": 100.0, "3": 25.0, "4": 25.0})
+
+
+def test_narrow_branch_goes_with_the_dead_ends_it_leaves(network):
+    from src.river_network import prune_narrow_branches
+
+    net = _seeded(
+        network(
+            {
+                "1": {"dn": ["2", "4"]},
+                "2": {"dn": ["3"]},
+                "3": {},
+                "4": {"dn": ["5", "6"], "width": 10.0},
+                "5": {"width": 50.0},
+                "6": {"width": 50.0},
+            }
+        )
+    )
+    kept, gone = prune_narrow_branches(net, 15.0)
+    assert gone == {"4": "narrow", "5": "dead end", "6": "dead end"}
+    assert sorted(kept["reach_id"]) == ["1", "2", "3"]
+
+
+def test_pruning_a_seed_reach_stops(network):
+    from src.river_network import prune_narrow_branches
+
+    net = _seeded(network({"1": {"dn": ["2"], "width": 10.0}, "2": {}}))
+    with pytest.raises(ValueError, match="seed"):
+        prune_narrow_branches(net, 15.0)
+
+
+def test_side_arm_deeper_than_its_parent_loses_share_to_the_main_arm(network):
+    from src.river_network import cap_side_arm_shares
+
+    net = network(
+        {"1": {"dn": ["2", "3"]}, "2": {"width": 100.0}, "3": {"width": 50.0}}
+    )
+    override, capped = cap_side_arm_shares(
+        net, {"1": 5.0, "2": 5.0, "3": 8.0}, {}, 1.0, 0.5
+    )
+    base = 50.0 / 150.0
+    assert override["1"]["3"] == pytest.approx(base * (5.0 / 8.0) ** (5 / 3))
+    assert override["1"]["2"] + override["1"]["3"] == pytest.approx(1.0)
+    assert [c["arm"] for c in capped] == ["3"]
+    # Within the tolerance nothing changes.
+    assert cap_side_arm_shares(net, {"1": 5.0, "2": 5.0, "3": 5.4}, {}, 1.0, 0.5) == (
+        {},
+        [],
     )

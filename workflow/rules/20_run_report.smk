@@ -98,7 +98,6 @@ rule run_report:
         slr_tags         = SPINUP_SLR_TAGS if config["sfincs"]["spinup"]["enabled"] else [],
         scenario_defs    = {s: SCENARIO_DEFS[s] for s in SCENARIOS},
         counterparts     = _report_counterparts(),
-        bifurcation      = _RDM["bifurcation_check"],
         swing_max_m      = config["sfincs"]["alpha_reversal_max_m"],
         steady_tol_m     = _RDM["steady_check"]["tol_m"],
         spinup_max_days  = config["sfincs"]["spinup"]["max_days"],

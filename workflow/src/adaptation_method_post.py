@@ -17,6 +17,7 @@ from shapely.ops import polygonize, unary_union
 from src.adaptation_measures import _is_current_protection, validate_measure_params
 from src.adaptation_scaling import _max_river_water_level
 from src.grid import cell_area_m2
+from src.raster import gtiff_options
 from src.sfincs_run import parse_sfincs_inp
 
 log = logging.getLogger(__name__)
@@ -844,7 +845,9 @@ def apply_retreat(
     lulc_new[eligible] = target_code
 
     out_landuse_path = out_dir / "retreat_landuse.tif"
-    da_lulc.copy(data=lulc_new).rio.to_raster(str(out_landuse_path))
+    da_lulc.copy(data=lulc_new).rio.to_raster(
+        str(out_landuse_path), **gtiff_options(lulc_new.dtype)
+    )
 
     print(
         f"  Retreat: {int(eligible.sum())} urban cell(s) reclassified {urban_code} -> {target_code} "

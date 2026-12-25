@@ -154,7 +154,12 @@ def high_gradient_rule(
     return "marginal" if level_above_msl_m >= elevation_m - marginal_m else "fail"
 
 
-def routed_discharge(rivers, river_forcing_path, variable: str) -> dict[str, float]:
+def routed_discharge(
+    rivers,
+    river_forcing_path,
+    variable: str,
+    share_override: dict[str, dict[str, float]],
+) -> dict[str, float]:
     """Return per reach the GloFAS ``variable`` at the seed crossings routed through the network, as rule 11 routes it."""
     import xarray as xr
     from src.river_forcing import seed_discharge_by_reach
@@ -165,22 +170,19 @@ def routed_discharge(rivers, river_forcing_path, variable: str) -> dict[str, flo
         outflow_crossing_mask,
     )
 
-    excluded = (
-        {
-            normalize_reach_id(r)
-            for r, f in zip(rivers["reach_id"], rivers["zero_discharge_share"])
-            if bool(f)
-        }
-        if "zero_discharge_share" in rivers.columns
-        else set()
-    )
     with xr.open_dataset(river_forcing_path, decode_times=False) as ds:
         active = ds["has_glofas"].values.astype(bool) & ~outflow_crossing_mask(
             ds, rivers
         )
         seed = seed_discharge_by_reach(ds, ds[variable].values[active], active)
+    from _basin_inputs import load_config
+
     q = accumulate_discharge(
-        rivers, seed, build_downstream_adjacency(rivers), excluded_arms=excluded
+        rivers,
+        seed,
+        build_downstream_adjacency(rivers),
+        share_override=share_override,
+        width_exponent=float(load_config()["river_processing"]["split_width_exponent"]),
     )
     return dict(
         zip(rivers["reach_id"].map(normalize_reach_id), np.asarray(q, dtype=float))
@@ -194,22 +196,12 @@ def sample_sfincs_at_nodes(
 
     The result has dims (time, node) and a ``cell_distance_m`` coordinate.
     """
-    import xarray as xr
-    from scipy.spatial import cKDTree
+    from src.sfincs_map import model_mesh, nearest_active_cells, read_map
 
-    with xr.open_dataset(map_path, decode_times=False) as ds:
-        active = ds["msk"].values > 0
-        xs, ys = ds["x"].values[active], ds["y"].values[active]
-        n_idx, m_idx = np.nonzero(active)
-        dist, k = cKDTree(np.column_stack([xs, ys])).query(
-            profile[["x", "y"]].to_numpy(float)
-        )
-        # pointwise indexing of the lazy (compressed) array takes hours on large grids
-        da = ds[var].load()
-        tdim = [d for d in da.dims if d not in ("n", "m")][0]
-        out = da.isel(
-            n=xr.DataArray(n_idx[k], dims="node"), m=xr.DataArray(m_idx[k], dims="node")
-        )
-    return out.rename({tdim: "time"}).assign_coords(
+    cells, dist = nearest_active_cells(
+        model_mesh(Path(map_path).parent), profile["x"], profile["y"]
+    )
+    out = read_map(map_path, var, cells, decode_times=False)
+    return out.rename({out.dims[0]: "time", "cell": "node"}).assign_coords(
         node=profile["node"].to_numpy(), cell_distance_m=("node", dist)
     )

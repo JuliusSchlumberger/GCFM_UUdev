@@ -27,8 +27,71 @@ snakemake build      --cores 4 --config target_basins="[2433835]" target_scenari
 Preview any run with `-n` (dry run). For basin `2433835` and scenario
 `compound_100_0SLR`, on an empty `<results_dir>`, `preprocess` has 15 jobs, `build` 24 and
 `all` 24. Threads per rule are set under `resources.threads` in
-`config/config.yml`: the SFINCS rules take the whole `--cores` budget as solver
-threads, so a SFINCS run occupies the machine while it runs.
+`config/config.yml`. Rule 11, the spin-up and rule 17b take the whole
+`--cores` budget: the event runs of a basin or strategy wait for them. Event runs (`run_event`,
+`adapt_run_event_pre`) take 4 threads each, so several run side by side; give
+`--cores` in multiples of 4 (`--cores 12` runs a basin's three scenarios
+together).
+
+### SFINCS threads and run time
+
+SFINCS stops scaling at about 6 threads: the extra threads mostly speed up the
+momentum step, and continuity and structures do not scale. Measured on basin
+1248635 (640k active cells, 498k at 50 m, mean time step 1.67 s), 3 h simulated
+from rule 11's round-1 restart, on a laptop CPU with 2 performance and 10
+efficiency cores (14 threads):
+
+| threads | simulation (s) | momentum (s) | continuity (s) | structures (s) |
+|---|---|---|---|---|
+| 2 | 86.8 | 69.8 | 13.3 | 3.3 |
+| 4 | 64.3 | 49.7 | 10.7 | 3.4 |
+| 6 | 56.2 | 41.4 | 10.4 | 3.7 |
+| 8 | 54.2 | 38.3 | 10.7 | 4.6 |
+| 14 | 52.2 | 34.0 | 12.1 | 5.1 |
+
+Reading the input adds 16-18 s per run whatever the thread count; 10 and 12
+threads match 8 (54.2 and 53.6 s). Concurrent runs slow each other down
+(shared memory bandwidth is the likely limit):
+
+| runs x threads | simulation per run (s) | three scenarios (s) |
+|---|---|---|
+| 1 x 8, one after another | 54.2 | 163 |
+| 2 x 6, then 1 x 8 | 85.7 | 140 |
+| 3 x 4, together | 134.4 | 135 |
+
+Three scenarios side by side at 4 threads finish about 17 % sooner than one
+after another at 8. On this basin's 20-day event (about 5.2 h at 8 threads)
+that is about 13 h instead of 15.6 h. A single run on the whole budget is
+still slightly faster (52.2 s at 14 threads), which is why the runs every
+event waits for take `all`.
+
+Subgrid tables (rules 11 and 17b) are built block by block. On one thread one
+production table for 1248635 takes 432-489 s with the pipeline's patches:
+
+| step | time (s) |
+|---|---|
+| merge and reproject the elevation and roughness sources per block | 231 |
+| gap filling (GDAL IDW 88 s, distance transform 24 s) | 119 |
+| u/v-point tables (`process_block_uv_points`, numba) | 104 |
+| cell tables and the rest | 35 |
+
+`patch_quadtree_subgrid(pixel_max_m, n_workers)` runs the blocks of each level
+pass on the rule's threads, with an identical table (1248635: all 11 variables
+bit-identical at 1, 4, 8 and 14 workers and to rule 11's serial table).
+rasterio holds the GIL through the GDAL IDW fill, so during a threaded pass
+`fill_nodata` sends that call to as many worker processes. Spawned workers
+start with the main script hidden, so they do not re-run a Snakemake
+`script:`. Builds of the same table in one process, sources in the disk cache:
+
+| workers | threads only (s) | threads + fill processes (s) |
+|---|---|---|
+| 8 | 412-488 | 228-260 |
+| 4 | 478 | 324 |
+
+One thread took 453 s, and 1,058 s in a run where the laptop's cores were
+slower (CPU time 451 against 1,044 s). Read from a cold cache the one-thread
+build took 1,137 s, so disk speed matters as much as workers. Memory grows
+with the workers (about 6 GB at 14 on 1248635).
 
 Rules that read large raw inputs (`get_elevation`, `get_river_network`,
 `get_boundary_forcings`) claim one unit of the `raw_io`
@@ -171,8 +234,8 @@ One line per check, worst first: FAIL beyond its limit, NEAR within
 
 | stage | check | limit (config) |
 |---|---|---|
-| calibration | bifurcation split: worst \|SFINCS - routed share\| per bifurcation, round 1 | `bifurcation_check.max_share_error`; `accepted` reaches are INFO |
-| calibration | round 1 steady: largest rise of a centreline cell's mean level at the run end | `steady_check.tol_m` |
+| calibration | bifurcation split: worst \|SFINCS - routed share\| per bifurcation, round 1 | none (INFO) |
+| calibration | round 1 steady: largest rise of a centreline cell still to come at the run end, extrapolated from the last three window means | `steady_check.tol_m` |
 | spin-up | level swing, steady (level change), length | `alpha_reversal_max_m`, `steady_check.tol_m`, `spinup.max_days` |
 | event | level swing on the river network, per scenario | `alpha_reversal_max_m` |
 | forcing | discharge kinks and water-level jumps of each run | `sfincs.forcing_checks` |

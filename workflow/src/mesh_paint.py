@@ -12,6 +12,7 @@ import logging
 import geopandas as gpd
 import numpy as np
 import rasterio
+import shapely
 from affine import Affine
 from shapely.geometry import LineString, MultiLineString
 from src.grid import Mesh, cell_size_m
@@ -80,7 +81,8 @@ class PaintGrid:
         """Aggregate a paint-grid raster per mesh cell.
 
         ``how``: "any" (bool), "majority" (bool, at least half the cell's pixels),
-        "mean", or "mode" (most frequent value; ties go to the smallest).
+        "mean", "max" (NaN pixels ignored; NaN where all are), or "mode" (most
+        frequent value; ties go to the smallest).
         """
         has = self.cell >= 0
         idx, vals = self.cell[has], np.asarray(raster)[has]
@@ -96,6 +98,10 @@ class PaintGrid:
             )
         if how == "mean":
             return np.bincount(idx, weights=vals.astype(float), minlength=n) / count
+        if how == "max":
+            out = np.full(n, np.nan)
+            np.fmax.at(out, idx, vals.astype(float))
+            return out
         if how == "mode":
             uniq, inv = np.unique(vals, return_inverse=True)
             counts = np.zeros((n, uniq.size), dtype=np.int64)
@@ -248,6 +254,92 @@ class PaintGrid:
         out = gdf.iloc[rows].copy()
         out = out.set_geometry(geoms, crs=gdf.crs)
         return out.reset_index(drop=True)
+
+    def _inner_cell(self, p, q) -> int:
+        # The cell a pixel edge lies inside, -1 if it lies on a face or the raster edge.
+        (c0, r0), (c1, r1) = p, q
+        if r0 == r1:
+            c = min(c0, c1)
+            a, b = self._cell_at(r0 - 1, c), self._cell_at(r0, c)
+        else:
+            r = min(r0, r1)
+            a, b = self._cell_at(r, c0 - 1), self._cell_at(r, c0)
+        return a if a == b and a >= 0 else -1
+
+    def _ring(self, cell: int) -> list:
+        # The pixel corners around the cell's boundary, in order.
+        rows, cols = np.nonzero(self.cell == cell)
+        r0, r1, c0, c1 = (
+            int(rows.min()),
+            int(rows.max()) + 1,
+            int(cols.min()),
+            int(cols.max()) + 1,
+        )
+        return (
+            [(c, r0) for c in range(c0, c1)]
+            + [(c1, r) for r in range(r0, r1)]
+            + [(c, r1) for c in range(c1, c0, -1)]
+            + [(c0, r) for r in range(r1, r0, -1)]
+        )
+
+    def _perimeter(self, ring: list, p, q) -> list:
+        # Pixel corners from p to q along a cell's ring, the shorter way round.
+        i, j = ring.index(tuple(p)), ring.index(tuple(q))
+        forward = ring[i : j + 1] if i <= j else ring[i:] + ring[: j + 1]
+        backward = (ring[j : i + 1] if j <= i else ring[j:] + ring[: i + 1])[::-1]
+        return forward if len(forward) <= len(backward) else backward
+
+    def route_along_faces(self, gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+        """Pixel edges of ``gdf``'s lines with every stretch through a cell's interior moved onto its faces.
+
+        Rows with equal attributes are merged into lines first (a traced line may
+        come as one row per pixel edge). A stretch that enters and leaves a cell
+        goes round the cell's boundary, the shorter way; a line end inside a cell
+        is cut back to where it enters it (a weir inside one cell blocks nothing).
+        Returns one row per pixel edge, with its line's attributes.
+        """
+        if gdf.empty:
+            return gdf.copy()
+        cols = [c for c in gdf.columns if c != gdf.geometry.name]
+        groups = gdf.groupby(cols, sort=False, dropna=False) if cols else [((), gdf)]
+        rows, geoms = [], []
+        for _, group in groups:
+            merged = shapely.line_merge(group.geometry.union_all())
+            for part in getattr(merged, "geoms", [merged]):
+                rows.append(group.index[0])
+                geoms.append(self._route_line(part))
+        out = gdf.loc[rows].set_geometry(geoms, crs=gdf.crs).reset_index(drop=True)
+        return self.to_pixel_edges(out)
+
+    def _route_line(self, geom: LineString) -> LineString:
+        edges = list(self._unit_edges(geom))
+        pts: list = []
+        k = 0
+        while k < len(edges):
+            p, q = edges[k]
+            cell = self._inner_cell(p, q)
+            if cell < 0:
+                pts += [p, q] if not pts or pts[-1] != p else [q]
+                k += 1
+                continue
+            j = k
+            while j < len(edges) and self._inner_cell(*edges[j]) == cell:
+                j += 1
+            ring = self._ring(cell)
+            exit_ = edges[j - 1][1]
+            if tuple(p) in ring and tuple(exit_) in ring:
+                path = self._perimeter(ring, p, exit_)
+                pts += path[1:] if pts and pts[-1] == path[0] else path
+            k = j
+        stack: list = []  # drop back-tracks (a -> b -> a), which put a weir on a spurious face
+        for pt in pts:
+            if len(stack) >= 2 and stack[-2] == pt:
+                stack.pop()
+            elif not stack or stack[-1] != pt:
+                stack.append(pt)
+        if len(stack) < 2:
+            raise ValueError("route_along_faces: the line lies inside one mesh cell")
+        return LineString([self.transform * pt for pt in stack])
 
     def to_pixel_edges(self, gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
         """Split every line into 2-point pixel edges, each keeping its line's attributes."""

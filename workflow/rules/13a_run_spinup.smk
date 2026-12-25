@@ -6,6 +6,9 @@
 rule run_spinup:
     input:
         skeleton_inp         = results_path("{basin_id}/sfincs_skeleton/sfincs.inp"),
+        # The regular frame of the mesh, and the sea for the discharge source cells.
+        sfincs_grid          = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_sfincs_grid.json"),
+        landuse_on_grid      = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_landuse_on_grid.tif"),
         land_mask_on_grid    = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_land_mask_on_grid.gpkg"),
         land_bed_level       = results_path("{basin_id}/sfincs_skeleton/land_bed_level.nc"),
         domain_gpkg          = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_domain.gpkg"),
