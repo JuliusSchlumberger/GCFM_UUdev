@@ -21,6 +21,11 @@
 # levee keeps today's profile and is never lowered (src/adaptation_scaling.py).
 # Postprocessing still compares scale x max water level against the max water level.
 
+# A family may give `classes:` instead of `measures:` -- one strategy <family>_<class> per
+# entry (e.g. low / known / innov), each with its own measures; class values are absolute,
+# never multiplied by `scales`. A family may limit its methods with `methods: [post]`
+# (default: pre and post).
+
 scales: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
 
 # -----------------------------------------------------------------------------------------------
@@ -71,14 +76,58 @@ protect_closed:
     pumps:         {discharge: max_discharge, # same for all flood events
                     locations: auto/pump_river_mouth}
 
+# Fixed coastal levee crests, each sized on the event's max boundary water level at
+# design_slr_m and kept at every SLR; pumps match the basin's mean river discharge.
+# The basin's feasibility class follows from that discharge (pump capacity):
+# below low / known / innov [m3/s], above innov infeasible.
+protect_closed_fixed:
+  methods: [post]
+  feasibility_limits_m3s: {low: 600, known: 1200, innov: 2400}
+  classes:
+    crest0SLR:
+      design_slr_m: 0
+      coastal_levee: {elevation: max_coastal_water_level, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: mean_discharge, locations: auto/pump_river_mouth}
+    crest03SLR:
+      design_slr_m: 0.3
+      coastal_levee: {elevation: max_coastal_water_level, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: mean_discharge, locations: auto/pump_river_mouth}
+    crest05SLR:
+      design_slr_m: 0.5
+      coastal_levee: {elevation: max_coastal_water_level, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: mean_discharge, locations: auto/pump_river_mouth}
+    crest1SLR:
+      design_slr_m: 1.0
+      coastal_levee: {elevation: max_coastal_water_level, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: mean_discharge, locations: auto/pump_river_mouth}
+
 # -----------------------------------------------------------------------------------------------
 # ACCOMMODATE
 accommodate:
   measures:
     urban_raising: {raise_fraction: 1.0}
 
+# Fixed raise of every urban cell per feasibility class [m]
+accommodate_raise:
+  classes:
+    low:   {urban_raising: {raise_height: 0.5}}
+    known: {urban_raising: {raise_height: 1.0}}
+    innov: {urban_raising: {raise_height: 2.0}}
+
 # -----------------------------------------------------------------------------------------------
 # RETREAT
 retreat:
   measures:
     retreat: {retreat_fraction: 1.0}
+
+# Retreat with a limited destination, evaluated at each SLR on its own: the urban cells
+# flooded at that SLR move, deepest first, to land dry at that SLR, as many as fit.
+# low: into dry urban land, each km2 taking `densification` km2 more; known: also onto dry
+# non-urban land (not water/wetland), 1 km2 per km2; innov (upper bound): all of them
+# leave the delta.
+retreat_dest:
+  methods: [post]
+  classes:
+    low:   {retreat: {destination: urban, densification: 0.2}}
+    known: {retreat: {destination: delta, densification: 0.2}}
+    innov: {retreat: {destination: outside}}

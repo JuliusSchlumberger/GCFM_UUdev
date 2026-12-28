@@ -193,3 +193,18 @@ def test_read_polyline_rejects_polygons(tmp_path):
     ).to_file(path)
     with pytest.raises(ValueError, match="LineString"):
         read_polyline(path, "EPSG:32631")
+
+
+def test_mean_discharge_is_the_spinup_inflow_summed_and_averaged(baseline, tmp_path):
+    from src.adaptation_scaling import mean_river_discharge
+
+    spinup = tmp_path / "spin_up"
+    spinup.mkdir()
+    np.savetxt(spinup / "sfincs.dis", [[0, 1000.0, 500.0], [3600, 1000.0, 600.0]])
+    assert mean_river_discharge(spinup) == pytest.approx(1550.0)
+    out = resolve_forcing_params(
+        _strategy("mean_discharge", 1.0), **baseline, spinup_sfincs_root=spinup
+    )
+    assert out["measures"]["m"]["height"] == pytest.approx(1550.0)
+    with pytest.raises(ValueError, match="mean_discharge needs spinup_sfincs_root"):
+        _resolve("mean_discharge", 1.0, baseline)

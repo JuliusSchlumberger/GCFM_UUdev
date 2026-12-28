@@ -3,6 +3,196 @@
 Newest changes first. See `docs/methods.md` for the current description of how
 the pipeline works; this file only describes *what changed and why*.
 
+# 2026-12-28: conceptual figure of the home elevation and retreat methods (- KL)
+
+- New `analysis/method_schematic.py`: a toy delta with three cities at a lower and a
+  higher sea level, one column per measure (no action, home elevation +0.5 and
+  +2 m, retreat to safer urban / safer land / out of the delta). Heights and water levels are made up;
+  the room for movers comes from the pipeline's own `retreat_room`, so the picture
+  follows the method. Writes `figs/method_schematic.png` (gitignored).
+
+# 2026-12-28: retreat to a destination evaluated at each SLR on its own (- KL)
+
+- Why: the single plan was chosen by looking at all SLR levels, so it knew the
+  future. The question is now: at this SLR, how many of the flooded people still
+  find dry land?
+- `adaptation_method_post._retreat_to_destination`: the urban cells flooded on the
+  evaluated map move, deepest first, to land dry on that same map, as many as fit
+  (`retreat_room`, replaces `retreat_plan`); the rest stay exposed. Destinations and
+  `densification` (0.2, still a placeholder) unchanged. `retreat_summary.json` gives
+  the area flooded, room and area moved.
+- Removed, no longer needed: the SLR-series input of rule adapt_metrics_post
+  (`slr_series_*` in 00_common.smk, `scenarios.slr_series_of`) and
+  `urban_exposed_equiv_km2`; `urban_exposed_km2` now holds the whole result. Existing
+  accommodate_raise and protect_closed_fixed csvs keep the old, equal column.
+- `analysis/fixed_class_reduction.py` reads `urban_exposed_km2`; footnote updated.
+  Comments in `adaptation_strategies.yml` and `measures.yml` updated, no values changed.
+- Re-ran the 15 retreat_dest post jobs for basin 123 (coast_100 at 0.1 / 0.2 / 0.3 /
+  0.5 / 1.0 m; no SFINCS). Only one result moves: retreat to safer land at 0.1 m,
+  93.1 -> 100 % (room 249.6 km2 for 128.9 km2 flooded). Once the room is full, both
+  methods give flooded area minus room.
+- Tests: retreat tests rewritten; 440 passed.
+
+# 2026-12-28: fixed-class figure with 0.2 and 0.3 m SLR added (- KL)
+
+- Why: most fixed-size strategies fail somewhere between 0.1 and 0.5 m SLR; the
+  two extra levels show where.
+- Post results (no SFINCS) for basin 123, coast_100 at 0.2 and 0.3 m, the same 10
+  class strategies (20 `flood_metrics.csv`).
+- `analysis/fixed_class_reduction.py`: `SLR_LEVELS` 0.1 / 0.2 / 0.3 / 0.5 / 1.0 m,
+  coloured blue to dark red; dots sit on the stem, side by side only where
+  values are within 0.5 % points (`dot_offsets`, 1 new test). Levee + pumps (`protect_closed_fixed`)
+  left out of `FAMILIES` for now, pending possible model re-runs; its config and
+  results are kept. Only the classes in `HIGHLIGHT` (low, known) get
+  the green band (`FADE` can also pale the others; 0 = off).
+  "Upper bound" label and the legend note on local SLR / subsidence removed; class
+  headings in sentence case. PNG and CSV rewritten.
+- Reduction in urban exposure [%] at 0.2 / 0.3 m (unadapted 276.1 / 397.8 km²):
+  - home elevation +0.5 / +1 / +2 m: 28.8 / 18.0; 59.4 / 45.0; 94.4 / 86.9
+  - retreat to urban / delta / outside: 14.9 / 4.2; 51.3 / 10.5; 100 / 100
+  - levee + pumps sized at 0 m: 0 / 0; sized at 0.3, 0.5 or 1.0 m: 98.6 / 99.0
+
+# 2026-12-23: fixed-size class strategies run on basin 123; figure analysis/fixed_class_reduction.py (- KL)
+
+- Why: show whether one fixed size per feasibility class keeps urban exposure
+  below the target as the sea rises.
+- Ran post (no SFINCS) for basin 123, coast_100 at 0.1 / 0.5 / 1.0 m global SLR:
+  accommodate_raise, protect_closed_fixed, retreat_dest (30 adapt_metrics_post
+  jobs). Snakemake also redid 16 compute_flood_metrics, 5 attribution_mask and
+  build_adaptation_lines because of the 8 Dec code changes; these overwrote the
+  unadapted `metrics/flood_metrics.csv` and `max_flood_depth.tif` of
+  coast_100_0SLR ... 1SLR from the existing `sfincs_map.nc`.
+- New `analysis/fixed_class_reduction.py`: classes on x (low / known / innov),
+  strategies within each class, y = % less urban exposure than the unadapted run
+  at the same SLR (adapted `urban_exposed_equiv_km2` vs unadapted
+  `urban_exposed_km2`), one dot per SLR on a stem, dashed line and band at 70 %.
+  Levee + pumps sit in the basin's own feasibility class (123: innov, mean river
+  discharge 1546 m³/s). Writes `90_fixed_class_reduction_coast_100.png/.csv`. Tests:
+  `tests/unit/test_fixed_class_reduction.py`.
+- Basin 123 result, reduction [%] at 0.1 / 0.5 / 1.0 m (unadapted urban exposure
+  128.9 / 481.1 / 482.0 km²):
+  - home elevation +0.5 / +1 / +2 m: 46.9 / 0.6 / 0; 79.7 / 3.4 / 0; 96.7 / 31.9 / 0.1
+  - retreat to urban / delta / outside: 54.8 / 0 / 0; 93.1 / 0.1 / 0; 100 / 100 / 100
+  - levee + pumps, crest 3.56 / 4.55 / 5.24 / 6.96 m (sized at 0 / 0.3 / 0.5 / 1.0 m):
+    0 / 0 / 0; 97.1 / 0 / 0; 97.1 / 99.2 / 0; 97.1 / 99.2 / 99.2 (all-or-nothing:
+    a crest holds only up to its own design SLR).
+  - Only levee + pumps sized for 1.0 m and retreat out of the delta stay above 70 %
+    at 1.0 m; at 0.5 m nearly all urban land floods (481 of 482 km²), so every
+    measure that does not keep water out drops to ~0.
+
+# 2026-12-23: retreat to a destination by one plan over the SLR series; urban_exposed_equiv_km2 (- KL)
+
+- Why: retreat per feasibility class with a fixed plan, the same at every SLR, in
+  which relocated people count as exposed again where their new land floods.
+- `retreat` gets `destination` (urban / delta / outside) and `densification`,
+  given instead of `retreat_fraction` (post only; the pre function refuses a
+  destination). `adaptation_method_post.retreat_plan`: for each SLR level L of the
+  evaluated event's series, moved(L) = min(urban area flooded at L, room on land
+  dry at L); room = densification x dry urban area (urban), + dry non-urban land
+  1:1, not water / wetland / mangrove / sea (delta). The plan is the L with the
+  largest moved(L), the lowest on a tie; outside moves every urban cell flooded at
+  the highest level out of the delta. At the plan level the deepest flooded urban
+  cells move, as many as fit (landuse -> 60). Movers are spread evenly over the
+  room, so on the evaluated map the moved area exposed again = moved x the share
+  of the room that floods there. `retreat_summary.json` logs the plan level, the
+  area moved and the SLR at which the room runs out.
+- Rule adapt_metrics_post: strategies with a destination get the event's series
+  flood maps as input (`slr_series_of`, `src/scenarios.py`). Every post run writes
+  `urban_exposed_equiv_km2` = `urban_exposed_km2` + moved area exposed again
+  (equal to `urban_exposed_km2` for every other strategy); `urban_exposed_km2` is
+  unchanged.
+- `config/adaptation_strategies.yml`: new family `retreat_dest`, post only: low =
+  urban, known = delta (densification 0.2 for both, a placeholder), innov =
+  outside (upper bound).
+- Basin 123 coast_100 (checked outside the pipeline, same function): low plans at
+  0.1 m and moves 70.6 of 128.9 km2 (room runs out at 0.1 m), known plans at 0.2 m
+  and moves 141.8 of 276.1 km2 (runs out at 0.2 m), innov moves 482.0 km2.
+  Equivalent urban exposure vs unadapted at 0.1 / 0.5 / 1.0 m SLR: low 58.3 /
+  480.9 / 482.0 km2 (-55 / 0 / 0 %), known 8.9 / 480.4 / 481.8 km2 (-93 / 0 / 0 %),
+  innov 0 (-100 %). From 0.5 m almost all land floods, so there is no dry land
+  left in the delta to move to.
+- Tests: 7 new; 436 passed. Basin 123 post dry run at 0.1 / 0.5 / 1.0 m: 9 jobs,
+  each reading the 11 series maps; inputs of existing post jobs unchanged. No
+  runs done.
+
+# 2026-12-23: protect-closed with fixed crests; basin feasibility class from mean discharge (- KL)
+
+- Why: one fixed coastal levee per design SLR, kept at every SLR, so the loss of
+  protection as the sea rises can be read off; the basin's feasibility class
+  follows from the pump capacity a closed delta needs.
+- New derived keyword `mean_discharge` (`src/adaptation_scaling.py`): the basin's
+  spin-up `sfincs.dis` (rule run_spinup, mean river conditions, the event runs'
+  inflow points) summed over its sources and averaged over time. Basin 123:
+  1545.6 m3/s.
+- Class options (`src/adaptation_strategies.py`): a class entry may give
+  `design_slr_m`, so the strategy is sized on the evaluated scenario's flood event
+  at that SLR (`src/scenarios.slr_variant`, e.g. coast_100_03SLR for every
+  coast_100_*SLR run) instead of its design_scenario; a class family may give
+  `feasibility_limits_m3s` ({class: upper limit}). `feasibility_class()` gives
+  the first class whose limit the mean discharge is below, else `infeasible`
+  (logged; the run is kept).
+- Rule adapt_metrics_post (`17c_adapt_post.smk/.py`): sizes on
+  `adapt_design_scenario(strategy, scenario)` (00_common.smk); strategies that
+  need the mean discharge get the spin-up restart as input. Class strategies
+  write `strategy_class` and `feasibility_class` (+ `mean_discharge_m3s` with
+  limits) to `flood_metrics.csv`. Existing strategies keep their design scenario,
+  inputs and params.
+- `config/adaptation_strategies.yml`: new family `protect_closed_fixed`, post only,
+  limits low / known / innov < 600 / 1200 / 2400 m3/s, classes `crest0SLR`,
+  `crest03SLR`, `crest05SLR`, `crest1SLR` (coastal levee at the design scenario's
+  max boundary water level, pumps at `mean_discharge`). Basin 123: class innov;
+  crests 3.56 / 4.55 / 5.24 / 6.96 m (coast_100 at 0 / 0.3 / 0.5 / 1.0 m SLR).
+- Tests: 13 new (class options, feasibility class, `slr_variant`,
+  `mean_discharge`); 429 passed. Basin 123 post dry run at 0.1 / 0.5 / 1.0 m:
+  12 jobs, each reading its own design run. No runs done.
+
+# 2026-12-23: urban raising by a fixed height; accommodate_raise classes (- KL)
+
+- Why: accommodate with one fixed raise per feasibility class, the same at every
+  SLR, instead of raising the flooded cells by their own design depth.
+- `urban_raising` gets `raise_height` [m], given instead of `raise_fraction`
+  (exactly one of the two; both functions raise an error otherwise). Every urban
+  cell is raised by it, whatever the flood map:
+  - post (`adaptation_method_post.apply_urban_raising`): new depth = depth -
+    raise_height on urban cells, dry (nodata) at or below `metrics.hmin`; the
+    design flood map is not read.
+  - pre (`adaptation_method_pre.apply_urban_raising`): the subgrid ground of every
+    urban cell goes up by raise_height before the subgrid rebuild; the baseline
+    flood map is not read.
+- `config/measures.yml`: `raise_height` (0-5 m, not scaled); `raise_fraction` no
+  longer `required_for` any method, the one-of-two check replaces it. The
+  `accommodate` family still gives `raise_fraction`, so its results do not change.
+  Rules adapt_apply_pre and adapt_metrics_post pass the whole of `measures.yml`
+  as a param (`measures_def`), so Snakemake now marks every existing adapt job
+  as having changed params (results would be the same).
+- `config/adaptation_strategies.yml`: new family `accommodate_raise`, classes low /
+  known / innov = 0.5 / 1.0 / 2.0 m, pre and post.
+- Tests: 5 new (post: lowered depths and hmin; pre: subgrid ground raised without
+  the flood map; both: exactly one of the two params); 416 passed. Basin 123
+  `adapt` dry runs build for post (`coast_100_{01,05,1}SLR`, 9 jobs) and pre
+  (`coast_100_05SLR`). No runs done.
+
+# 2026-12-23: strategy families with fixed-size classes (- KL)
+
+- Why: to test one fixed strategy size per feasibility class (low, known, innov)
+  at every SLR level, instead of sizes scaled to a design scenario.
+- `src/adaptation_strategies.py`: a family in `config/adaptation_strategies.yml`
+  may give `classes:` ({<class>: {<measure>: {<param>: value}}}) instead of
+  `measures:`, which gives one strategy `<family>_<class>` per entry, not expanded
+  over `scales`. Class values are absolute (scale None): numbers are used as
+  written and still checked against `measures.yml` min/max, and a derived keyword
+  (e.g. `max_discharge`) resolves to the derived value itself (scale 1). A family
+  with both keys, an empty `classes`, or a class without measures fails when the
+  DAG is built.
+- Any family may limit the methods its strategies run with, `methods: [post]`
+  (default: pre and post); `00_common.smk` refuses a selected strategy x method
+  outside that list when the DAG is built.
+- `config/adaptation_strategies.yml`: header comment on `classes:` and `methods:`.
+  The 60 existing strategies expand exactly as before (checked over all 2940
+  strategy x scenario definitions against the previous code).
+- Tests: 11 new in `test_adaptation_strategies_smoke.py`. Preprocess and build dry
+  runs for 2433835 `default` unchanged (15 and 21 jobs).
+
 # 2026-12-07: attribution figure without titles, with row letters (-KL)
 
 - `analysis/flood_map_attribution.py`: titles removed (the per-scenario figures'

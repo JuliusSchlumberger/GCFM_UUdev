@@ -1043,18 +1043,31 @@ def apply_urban_raising(
     nr_levels: int | None = None,
     nrmax: int | None = None,
     out_path: str = "urban_raising_dep_subgrid.tif",
+    raise_height: float | None = None,
     **kwargs,
 ) -> SfincsModel:
-    """Raise flooded urban cells by their own baseline flood depth (+ freeboard [m]).
+    """Raise urban cells: by their own baseline flood depth (+ freeboard [m]), or by raise_height.
 
-    A raised cell sits at its baseline max water level. Eligibility (urban_code
-    cells flooded above flood_threshold [m] in the BASELINE, no-adaptation
-    flood_map_path, optionally inside `locations`) and raise_fraction selection
-    (deepest-flooded first) match apply_retreat; adaptation_method_post.py's
-    apply_urban_raising removes the depth at the same cells. Land use and roughness
-    are unchanged (roughness_native_path passed through). Delta-wide by default
-    (locations=None), so it is comparable to the other delta-wide strategies.
+    Give exactly one of raise_fraction and raise_height.
+
+    raise_fraction: a raised cell sits at its baseline max water level.
+    Eligibility (urban_code cells flooded above flood_threshold [m] in the
+    BASELINE, no-adaptation flood_map_path, optionally inside `locations`) and
+    raise_fraction selection (deepest-flooded first) match apply_retreat;
+    adaptation_method_post.py's apply_urban_raising removes the depth at the same
+    cells.
+
+    raise_height [m]: every urban cell (optionally inside `locations`) is raised by
+    this fixed height, whatever the flood map (as the post method's raise_height).
+
+    Land use and roughness are unchanged (roughness_native_path passed through).
+    Delta-wide by default (locations=None), so it is comparable to the other
+    delta-wide strategies.
     """
+    if (raise_fraction is None) == (raise_height is None):
+        raise ValueError(
+            "urban_raising: give exactly one of raise_fraction and raise_height"
+        )
     if dep_subgrid is None:
         raise ValueError(
             "apply_urban_raising needs dep_subgrid (path to dep_subgrid.tif)"
@@ -1080,12 +1093,14 @@ def apply_urban_raising(
         lulc = lulc[list(lulc.data_vars)[0]]
     lulc = lulc.raster.reproject_like(dep, method="nearest")
 
-    flood = mod.data_catalog.get_rasterdataset(flood_map_path)
-    if isinstance(flood, xr.Dataset):
-        flood = flood[list(flood.data_vars)[0]]
-    flood = flood.raster.reproject_like(dep, method="nearest")
-
-    eligible = (lulc == urban_code) & (flood > flood_threshold)
+    if raise_height is None:
+        flood = mod.data_catalog.get_rasterdataset(flood_map_path)
+        if isinstance(flood, xr.Dataset):
+            flood = flood[list(flood.data_vars)[0]]
+        flood = flood.raster.reproject_like(dep, method="nearest")
+        eligible = (lulc == urban_code) & (flood > flood_threshold)
+    else:
+        eligible = lulc == urban_code
     if locations is not None:
         if isinstance(locations, str):
             locations = gpd.read_file(locations)
@@ -1100,15 +1115,18 @@ def apply_urban_raising(
         mask = xr.DataArray(mask, dims=dep.dims, coords=dep.coords)
         eligible = eligible & mask
 
+    if raise_height is not None:
+        raise_mask = eligible
+        dep_new = dep.where(~raise_mask, dep + float(raise_height)).astype(dep.dtype)
     # deepest-flooded first, as apply_retreat's retreat_fraction
-    if raise_fraction is not None and raise_fraction < 1.0 and bool(eligible.any()):
+    elif raise_fraction < 1.0 and bool(eligible.any()):
         depth_vals = flood.values[eligible.values]
         threshold = np.nanquantile(depth_vals, 1.0 - raise_fraction)
         raise_mask = eligible & (flood >= threshold)
     else:
         raise_mask = eligible
-
-    dep_new = dep.where(~raise_mask, dep + flood + freeboard).astype(dep.dtype)
+    if raise_height is None:
+        dep_new = dep.where(~raise_mask, dep + flood + freeboard).astype(dep.dtype)
 
     out_path = Path(out_path)
     if not out_path.is_absolute():
@@ -1116,13 +1134,19 @@ def apply_urban_raising(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     dep_new.rio.to_raster(out_path)
 
-    raised_by = flood.values[raise_mask.values] + freeboard
-    print(
-        f"  Applied urban raising: {int(raise_mask.sum())} of {int(eligible.sum())} flooded "
-        f"urban cell(s) raised by their own flood depth + {freeboard:.2f} m freeboard "
-        f"(mean +{np.nanmean(raised_by) if raised_by.size else 0.0:.2f} m, "
-        f"max +{np.nanmax(raised_by) if raised_by.size else 0.0:.2f} m)."
-    )
+    if raise_height is not None:
+        print(
+            f"  Applied urban raising: all {int(raise_mask.sum())} urban cell(s) raised by "
+            f"{float(raise_height):g} m."
+        )
+    else:
+        raised_by = flood.values[raise_mask.values] + freeboard
+        print(
+            f"  Applied urban raising: {int(raise_mask.sum())} of {int(eligible.sum())} flooded "
+            f"urban cell(s) raised by their own flood depth + {freeboard:.2f} m freeboard "
+            f"(mean +{np.nanmean(raised_by) if raised_by.size else 0.0:.2f} m, "
+            f"max +{np.nanmax(raised_by) if raised_by.size else 0.0:.2f} m)."
+        )
 
     _rebuild_subgrid(
         mod,
@@ -1168,7 +1192,10 @@ def apply_retreat(
     Eligible: urban cells flooded above flood_threshold [m] in the BASELINE
     flood_map_path, optionally inside `locations`; retreat_fraction picks the
     deepest-flooded first (None: all). out_path: reclassed lulc raster under mod.root.
+    A retreat `destination` (adaptation_method_post) has no preprocessing version.
     """
+    if kwargs.get("destination") is not None:
+        raise ValueError("retreat with a destination is postprocessing only")
 
     if dep_subgrid is None:
         raise ValueError("apply_retreat needs dep_subgrid (path to dep_subgrid.tif)")

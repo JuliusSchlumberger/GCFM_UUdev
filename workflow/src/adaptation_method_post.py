@@ -740,6 +740,45 @@ def _ring_interior_mask(locations, out_shape, transform, raster_crs):
 
 
 # Accommodate
+def _raise_urban_by_height(
+    flood_map_path, output_dir, raise_height, hmin, landuse_path, urban_code, locations
+) -> dict:
+    """Lower the depth of every urban cell by raise_height; dry (nodata) at or below hmin."""
+    out_path = Path(output_dir) / "max_flood_depth.tif"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with rasterio.open(flood_map_path) as src:
+        flood, prof, nodata = src.read(1).astype("float32"), src.profile, src.nodata
+        out_shape, transform, raster_crs = (
+            (src.height, src.width),
+            src.transform,
+            src.crs,
+        )
+
+    da_lulc = rxr.open_rasterio(landuse_path).squeeze(drop=True)
+    da_flood = rxr.open_rasterio(flood_map_path, masked=True).squeeze(drop=True)
+    urban = (
+        da_lulc.raster.reproject_like(da_flood, method="nearest").values == urban_code
+    )
+    if locations is not None:
+        urban &= _ring_interior_mask(locations, out_shape, transform, raster_crs)
+
+    wet_urban = urban & _wet(flood, nodata)
+    lowered = flood - float(raise_height)
+    dried = wet_urban & (lowered <= hmin)
+    new_flood = flood.copy()
+    new_flood[wet_urban] = lowered[wet_urban]
+    new_flood[dried] = nodata if nodata is not None else np.nan
+    print(
+        f"  Urban raising (postprocessing): all {int(urban.sum())} urban cells raised by "
+        f"{float(raise_height):g} m; {int(wet_urban.sum())} were flooded, "
+        f"{int(dried.sum())} now dry (depth <= hmin {hmin:g} m)."
+    )
+    prof.update(dtype="float32")
+    with rasterio.open(out_path, "w", **prof) as dst:
+        dst.write(new_flood, 1)
+    return {"method": "flood_map", "out_raster": str(out_path)}
+
+
 def apply_urban_raising(
     flood_map_path: str,
     scenario_root: str,
@@ -751,16 +790,25 @@ def apply_urban_raising(
     flood_threshold: float = 0.05,
     locations: Path = None,
     design_flood_map_path: str = None,
+    raise_height: float = None,
+    hmin: float = None,
     **kwargs,
 ) -> dict:
     """Lower flood depth at the urban cells adaptation_method_pre.apply_urban_raising raises.
 
-    No-rerun approximation: eligible cells are urban AND flooded in the design
-    scenario's map `design_flood_map_path` (default: flood_map_path; optionally
-    inside `locations`); the deepest-flooded `raise_fraction` (as apply_retreat) are
-    raised by their design depth + `freeboard`. On the evaluated map
-    (flood_map_path) such a cell keeps only the depth above that, and is dry at or
-    below `flood_threshold`; with the design map itself every raised cell is dry.
+    Give exactly one of raise_fraction and raise_height.
+
+    raise_fraction: no-rerun approximation: eligible cells are urban AND flooded
+    in the design scenario's map `design_flood_map_path` (default: flood_map_path;
+    optionally inside `locations`); the deepest-flooded `raise_fraction` (as
+    apply_retreat) are raised by their design depth + `freeboard`. On the evaluated
+    map (flood_map_path) such a cell keeps only the depth above that, and is dry at
+    or below `flood_threshold`; with the design map itself every raised cell is dry.
+
+    raise_height [m]: every urban cell (optionally inside `locations`) is raised by
+    this fixed height, whatever the design map: new depth = depth - raise_height,
+    dry at or below hmin.
+
     Without a rerun there is no displaced-water effect. scenario_root is unused
     (uniform dispatch signature). Dry cells are set to nodata, not 0.0:
     compute_risk_metrics tells flooded from dry via da_hmax.notnull().
@@ -768,7 +816,23 @@ def apply_urban_raising(
     """
     if landuse_path is None:
         raise ValueError("apply_urban_raising needs landuse_path")
-    if raise_fraction is not None and not 0.0 <= raise_fraction <= 1.0:
+    if (raise_fraction is None) == (raise_height is None):
+        raise ValueError(
+            "urban_raising: give exactly one of raise_fraction and raise_height"
+        )
+    if raise_height is not None:
+        if hmin is None:
+            raise ValueError("urban_raising with raise_height needs hmin")
+        return _raise_urban_by_height(
+            flood_map_path,
+            output_dir,
+            raise_height,
+            hmin,
+            landuse_path,
+            urban_code,
+            locations,
+        )
+    if not 0.0 <= raise_fraction <= 1.0:
         raise ValueError(f"raise_fraction must be in [0, 1], got {raise_fraction}")
 
     out_dir = Path(output_dir)
@@ -823,31 +887,178 @@ def apply_urban_raising(
     return {"method": "flood_map", "out_raster": str(out_path)}
 
 
+# Retreat to a destination: where the moved urban area may go
+RETREAT_DESTINATIONS = ("urban", "delta", "outside")
+# WorldCover land use that takes no one in (permanent water, herbaceous wetland,
+# mangroves) besides the sea code.
+NO_DESTINATION_CODES = (80, 90, 95, 200)
+
+
+def _land_mask(land_bed_level_nc: str, profile: dict) -> np.ndarray:
+    """Return the model's land cells (land_bed_level.nc) on the flood-map grid.
+
+    The land the flood metrics count. Rows are flipped only if its y order differs
+    from the flood map's (stored south-up when transform.e > 0).
+    """
+    import xarray as xr
+
+    with xr.open_dataarray(land_bed_level_nc) as da:
+        land = da.notnull().values
+        nc_south_up = da.y.values[0] < da.y.values[-1]
+    if nc_south_up != (profile["transform"].e > 0):
+        land = land[::-1]
+    if land.shape != (profile["height"], profile["width"]):
+        raise ValueError(f"land grid {land.shape} differs from the flood map")
+    return land
+
+
+def retreat_room(
+    wet: np.ndarray,
+    urban: np.ndarray,
+    other: np.ndarray,
+    destination: str,
+    densification: float,
+    cell_km2: float,
+) -> dict:
+    """Return the urban area flooded, the room for it on dry land and the area moved [km2].
+
+    room = densification x dry urban area (destination urban), + dry other land 1:1
+    (destination delta), unlimited (None) outside the delta. moved = min(flooded, room).
+    """
+    if destination not in RETREAT_DESTINATIONS:
+        raise ValueError(
+            f"retreat destination must be one of {RETREAT_DESTINATIONS}, got {destination!r}"
+        )
+    flooded = float((urban & wet).sum() * cell_km2)
+    if destination == "outside":
+        return dict(urban_flooded_km2=flooded, room_km2=None, moved_km2=flooded)
+    room = densification * float((urban & ~wet).sum() * cell_km2)
+    if destination == "delta":
+        room += float((other & ~wet).sum() * cell_km2)
+    return dict(urban_flooded_km2=flooded, room_km2=room, moved_km2=min(flooded, room))
+
+
+def _retreat_to_destination(
+    flood_map_path: str,
+    output_dir: str,
+    landuse_path: str,
+    destination: str,
+    densification: float,
+    land_bed_level: str,
+    hmin: float,
+    urban_code: int,
+    target_code: int,
+) -> dict:
+    """Move the urban area flooded on this flood map to land that is dry on it.
+
+    Each run is its own what-if: no other SLR level is read. The deepest flooded
+    urban cells move, as many as fit (retreat_room), and become `target_code` in the
+    returned landuse raster; the rest stay urban and exposed. The flood map is
+    copied unchanged. Writes retreat_summary.json.
+    """
+    import json
+
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_flood_path = out_dir / "max_flood_depth.tif"
+    shutil.copy2(flood_map_path, out_flood_path)
+
+    with rasterio.open(flood_map_path) as src:
+        depth, prof = src.read(1).astype("float32"), src.profile
+    wet = _wet(depth, prof["nodata"]) & (depth > hmin)
+    da_flood = rxr.open_rasterio(flood_map_path, masked=True).squeeze(drop=True)
+    da_lulc = rxr.open_rasterio(landuse_path).squeeze(drop=True)
+    da_lulc = da_lulc.raster.reproject_like(da_flood, method="nearest")
+    lulc = da_lulc.values
+    land = _land_mask(land_bed_level, prof)
+    urban = land & (lulc == urban_code)
+    other = land & ~np.isin(lulc, (urban_code, *NO_DESTINATION_CODES))
+    cell_km2 = abs(prof["transform"].a * prof["transform"].e) / 1e6
+
+    areas = retreat_room(wet, urban, other, destination, densification, cell_km2)
+    n_move = int(np.floor(areas["moved_km2"] / cell_km2 + 1e-9))
+    idx = np.flatnonzero(urban & wet)
+    movers = idx[np.argsort(-depth.ravel()[idx], kind="stable")[:n_move]]
+    lulc_new = lulc.copy()
+    lulc_new.flat[movers] = target_code
+    areas["moved_km2"] = len(movers) * cell_km2
+
+    out_landuse_path = out_dir / "retreat_landuse.tif"
+    da_lulc.copy(data=lulc_new).rio.to_raster(str(out_landuse_path))
+    summary = dict(
+        destination=destination,
+        densification=densification,
+        **{k: None if v is None else round(v, 6) for k, v in areas.items()},
+    )
+    with open(out_dir / "retreat_summary.json", "w") as fh:
+        json.dump(summary, fh, indent=2)
+    room = "unlimited" if areas["room_km2"] is None else f"{areas['room_km2']:.1f} km2"
+    print(
+        f"  Retreat to {destination}: {areas['moved_km2']:.1f} of "
+        f"{areas['urban_flooded_km2']:.1f} km2 flooded urban moved (room {room})."
+    )
+    return {
+        "method": "flood_map",
+        "out_raster": str(out_flood_path),
+        "landuse_path": str(out_landuse_path),
+    }
+
+
 # Retreat
 def apply_retreat(
     flood_map_path: str,
     output_dir: str,
     scenario_root: str,
     landuse_path: str,
-    retreat_fraction: float,
+    retreat_fraction: float = None,
     urban_code: int = 50,
     target_code: int = 60,
     flood_threshold: float = 0.05,
     design_flood_map_path: str = None,
+    destination: str = None,
+    densification: float = 0.0,
+    land_bed_level: str = None,
+    hmin: float = None,
     **kwargs,
 ) -> dict:
     """Reclassify flooded urban cells to `target_code` in a new landuse raster.
 
-    The flood map is copied unchanged. The deepest-flooded `retreat_fraction` of
-    urban cells flooded in the design scenario's map `design_flood_map_path`
-    (default: flood_map_path) move from `urban_code` to `target_code` (landuse
-    only, no subgrid rebuild), and the new raster is returned as `landuse_path`.
-    Urban cells that only the evaluated map floods stay urban. No
-    risk_metrics.csv is written: 17c_adapt_post.py computes every metric once, at
-    the end of the measure chain, from the final flood and landuse rasters.
+    Give exactly one of retreat_fraction and destination.
+
+    retreat_fraction: the flood map is copied unchanged. The deepest-flooded
+    `retreat_fraction` of urban cells flooded in the design scenario's map
+    `design_flood_map_path` (default: flood_map_path) move from `urban_code` to
+    `target_code` (landuse only, no subgrid rebuild), and the new raster is
+    returned as `landuse_path`. Urban cells that only the evaluated map floods
+    stay urban.
+
+    destination (urban / delta / outside) with densification: the urban cells the
+    evaluated map floods move to land dry on that same map, as many as fit (needs
+    land_bed_level and hmin), see _retreat_to_destination.
+
+    No risk_metrics.csv is written: 17c_adapt_post.py computes every metric once,
+    at the end of the measure chain, from the final flood and landuse rasters.
     """
     if landuse_path is None:
         raise ValueError("apply_retreat needs landuse_path")
+    if (retreat_fraction is None) == (destination is None):
+        raise ValueError(
+            "retreat: give exactly one of retreat_fraction and destination"
+        )
+    if destination is not None:
+        if land_bed_level is None or hmin is None:
+            raise ValueError("retreat with a destination needs land_bed_level and hmin")
+        return _retreat_to_destination(
+            flood_map_path,
+            output_dir,
+            landuse_path,
+            destination,
+            float(densification),
+            land_bed_level,
+            hmin,
+            urban_code,
+            target_code,
+        )
 
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -1,14 +1,19 @@
 # Rule for the postprocessing adaptation method (no SFINCS rerun).
 #
-# Measures are SIZED on the design scenario (design_scenario(), scenarios.yml;
-# the scenario itself unless slr_series set one) and EVALUATED on {scenario}'s
-# own flood map, attribution mask and forcing. So a strategy designed for
-# coast_100_03SLR can be applied to coast_100_1SLR.
+# Measures are SIZED on the design scenario (adapt_design_scenario(): the
+# strategy's own design_slr_m if it has one, else the scenario's design_scenario
+# from scenarios.yml, the scenario itself unless slr_series set one) and
+# EVALUATED on {scenario}'s own flood map, attribution mask and forcing. So a
+# strategy designed for coast_100_03SLR can be applied to coast_100_1SLR.
+
+def _design(wildcards):
+    return adapt_design_scenario(wildcards.strategy, wildcards.scenario)
+
 
 def _design_path(pattern):
     """Return an input function for `pattern` under the design scenario's run folder."""
     return lambda wildcards: results_path(
-        pattern.format(basin_id=wildcards.basin_id, design=design_scenario(wildcards.scenario))
+        pattern.format(basin_id=wildcards.basin_id, design=_design(wildcards))
     )
 
 
@@ -31,6 +36,8 @@ rule adapt_metrics_post:
         # For run-time-derived strategy params, as in rule adapt_apply_pre.
         baseline_sfincs_inp = results_path("{basin_id}/runs/{scenario}/sfincs/sfincs.inp"),
         skeleton_weir       = results_path("{basin_id}/sfincs_skeleton/sfincs.weir"),
+        # Mean river discharge (mean_discharge, feasibility class): its folder's sfincs.dis.
+        spinup_rst          = spinup_input,
     output:
         flood_map_tif = results_path("{basin_id}/runs/{scenario}/adaptation/post/{strategy}/max_flood_depth.tif"),
         metrics_csv   = results_path("{basin_id}/runs/{scenario}/adaptation/post/{strategy}/flood_metrics.csv"),
@@ -41,9 +48,9 @@ rule adapt_metrics_post:
         measures_def         = MEASURES_DEFS,
         adaptation_root      = lambda wildcards: adaptation_data_root(),
         baseline_sfincs_root = lambda wildcards: results_path(f"{wildcards.basin_id}/runs/{wildcards.scenario}/sfincs"),
-        design_scenario      = lambda wildcards: design_scenario(wildcards.scenario),
+        design_scenario      = _design,
         design_sfincs_root   = lambda wildcards: results_path(
-            f"{wildcards.basin_id}/runs/{design_scenario(wildcards.scenario)}/sfincs"),
+            f"{wildcards.basin_id}/runs/{_design(wildcards)}/sfincs"),
         hmin                 = config["metrics"]["hmin"],
         urban_code           = config["metrics"]["urban_landuse_code"],
         run_label            = lambda wildcards: run_label(wildcards.scenario, "post", wildcards.strategy),

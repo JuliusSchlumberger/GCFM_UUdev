@@ -110,3 +110,15 @@ def test_match_scenarios_expands_globs_in_order_without_duplicates():
     ]
     with pytest.raises(ValueError, match="matches no scenario"):
         match_scenarios(["river_*"], defs)
+
+
+def test_slr_variant_is_the_same_event_at_another_slr():
+    from src.scenarios import slr_variant
+
+    defs = expand_slr_series({"slr_series": _series()})
+    assert slr_variant(defs, "coast_100_1SLR", 0.3) == "coast_100_03SLR"
+    assert slr_variant(defs, "coast_100_03SLR", 0.3) == "coast_100_03SLR"
+    with pytest.raises(ValueError, match="'coast_100_2SLR'.*not defined"):
+        slr_variant(defs, "coast_100_1SLR", 2.0)
+    with pytest.raises(ValueError, match="not an <event>_<tag>SLR scenario"):
+        slr_variant({"default": dict(COAST, slr_m=0.3)}, "default", 0.3)

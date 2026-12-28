@@ -13,6 +13,22 @@ when measures.yml flags it `scale: true`. A param value is one of:
 - current_protection: today's baseline weir crest, never scaled
 - {fixed: x}: x, never scaled
 
+A family may give `classes:` instead of `measures:`: {<class>: {<measure>:
+{<param>: value}}}, one strategy <family>_<class> per entry (e.g. low, known,
+innov), not expanded over `scales`. Class values are absolute, never scaled
+(scale None): a number is used as written, still checked against measures.yml
+min/max, and a DERIVED_PARAMS keyword resolves to the derived value itself
+(scale 1). Besides its measures, a class entry may give `design_slr_m`: the
+strategy is sized on the evaluated scenario's flood event at that SLR (e.g.
+coast_100_03SLR for every coast_100_*SLR run) instead of the scenario's own
+design scenario. A class family may give `feasibility_limits_m3s` ({class:
+upper limit}): the post rule then assigns the basin the first class whose
+limit its mean river discharge is below (feasibility_class), else infeasible.
+
+Any family may restrict the adaptation methods its strategies run with:
+`methods: [post]` (default: METHODS, both); 00_common.smk refuses a selected
+strategy x method outside that list.
+
 A measure's file params (FILE_PARAMS: `locations`, water_retention's `inlet`)
 are paths under adaptation_data_root, in which `{basin_id}` stands for the
 basin, or `auto/<name>`: the basin's <name>.geojson written by rule
@@ -27,8 +43,29 @@ from pathlib import Path
 from src.io import require_keys
 
 STRATEGY_EVENTS = ("coastal", "river", "compound")
-DERIVED_PARAMS = {"max_coastal_water_level", "max_river_water_level", "max_discharge"}
+METHODS = ("pre", "post")
+DERIVED_PARAMS = {
+    "max_coastal_water_level",
+    "max_river_water_level",
+    "max_discharge",
+    "mean_discharge",
+}
 UNSCALED_DERIVED_PARAMS = {"current_protection"}
+# Keys of a class entry that are options of the strategy, not measures.
+CLASS_OPTIONS = ("design_slr_m",)
+INFEASIBLE = "infeasible"
+
+
+def feasibility_class(mean_discharge_m3s: float, limits: dict) -> str:
+    """Return the first class of `limits` ({class: upper limit [m3/s]}) above the discharge.
+
+    In the order given; INFEASIBLE if the discharge reaches every limit.
+    """
+    for cls, limit in limits.items():
+        if mean_discharge_m3s < float(limit):
+            return cls
+    return INFEASIBLE
+
 
 FILE_PARAMS = ("locations", "inlet")
 AUTO_LOCATIONS_PREFIX = "auto/"
@@ -119,18 +156,26 @@ class StrategyExpansion:
 
         Per-event values follow the scenario's `event`; scale-flagged params are
         multiplied by the strategy scale; run-time-derived params stay as
-        {"from_forcing": ...} markers for src.adaptation_scaling.
+        {"from_forcing": ...} markers for src.adaptation_scaling. A class
+        strategy also gets "class", and "feasibility_limits_m3s" if its family
+        gives them.
         """
         event = self.scenario_defs[scenario].get("event")
         if event is not None and event not in STRATEGY_EVENTS:
             raise ValueError(
                 f"scenario {scenario!r}: event must be one of {STRATEGY_EVENTS}, got {event!r}"
             )
-        return {
+        out = {
             "measures": self._resolve_measures(
                 strategy, event, f"{strategy}/{scenario}"
             )
         }
+        sdef = self.defs[strategy]
+        if sdef["scale"] is None:
+            out["class"] = sdef["class"]
+            if sdef.get("feasibility_limits_m3s"):
+                out["feasibility_limits_m3s"] = dict(sdef["feasibility_limits_m3s"])
+        return out
 
     def _resolve_measures(self, strategy, event, where):
         sdef = self.defs[strategy]
@@ -165,7 +210,7 @@ class StrategyExpansion:
                 raise ValueError(
                     f"{where}: {value!r} only allowed on a param flagged `scale: true` in measures.yml"
                 )
-            return {"from_forcing": value, "scale": scale}
+            return {"from_forcing": value, "scale": 1.0 if scale is None else scale}
 
         if isinstance(value, dict) and set(value) == {"fixed"}:
             value, scalable = value["fixed"], False
@@ -180,7 +225,8 @@ class StrategyExpansion:
         if not scalable:
             return value
 
-        value = float(value) * scale
+        # scale None: a class strategy, whose values are absolute
+        value = float(value) if scale is None else float(value) * scale
         spec = self.measures[measure]["params"][param]
         lo, hi = spec.get("min"), spec.get("max")
         if (lo is not None and value < lo) or (hi is not None and value > hi):
@@ -224,35 +270,98 @@ def expand_strategies(
     if not families:
         raise ValueError(f"{strategies_file} defines no strategies (besides 'scales')")
 
-    defs = {}
-    for fam, fdef in families.items():
-        require_keys(fdef or {}, ("measures",), f"{strategies_file}: {fam}")
-        for m, mparams in fdef["measures"].items():
+    def _check_measures(where, mdefs):
+        for m, mparams in mdefs.items():
             if m not in measures:
                 raise ValueError(
-                    f"strategy {fam!r}: measure {m!r} not defined in {measures_file}"
+                    f"strategy {where!r}: measure {m!r} not defined in {measures_file}"
                 )
             for p in FILE_PARAMS:
                 if isinstance((mparams or {}).get(p), str):
                     auto_line_name(mparams[p])
+
+    def _add(name, entry):
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            raise ValueError(
+                f"strategy name {name!r} invalid (use letters/digits/_/- only)"
+            )
+        if name in defs:
+            raise ValueError(
+                f"strategy name {name!r} generated twice -- check family names/scales/classes"
+            )
+        defs[name] = entry
+
+    defs = {}
+    for fam, fdef in families.items():
+        fdef = fdef or {}
+        methods = tuple(fdef.get("methods", METHODS))
+        if not methods or not set(methods) <= set(METHODS):
+            raise ValueError(
+                f"{strategies_file}: {fam}.methods must be a non-empty subset of {list(METHODS)}, "
+                f"got {list(methods)}"
+            )
+        if "classes" in fdef:
+            if "measures" in fdef:
+                raise ValueError(
+                    f"{strategies_file}: {fam} gives both `measures` and `classes`; use one"
+                )
+            if not isinstance(fdef["classes"], dict) or not fdef["classes"]:
+                raise ValueError(f"{strategies_file}: {fam}.classes is empty")
+            limits = fdef.get("feasibility_limits_m3s")
+            if limits is not None and (
+                not isinstance(limits, dict)
+                or not limits
+                or not all(isinstance(v, (int, float)) for v in limits.values())
+                or list(limits.values()) != sorted(limits.values())
+            ):
+                raise ValueError(
+                    f"{strategies_file}: {fam}.feasibility_limits_m3s must map classes to "
+                    f"increasing discharges, got {limits!r}"
+                )
+            for cls, centry in fdef["classes"].items():
+                centry = dict(centry) if isinstance(centry, dict) else {}
+                options = {k: centry.pop(k) for k in CLASS_OPTIONS if k in centry}
+                if not centry:
+                    raise ValueError(
+                        f"{strategies_file}: {fam}.classes.{cls} needs a measures mapping"
+                    )
+                design_slr_m = options.get("design_slr_m")
+                if design_slr_m is not None and (
+                    not isinstance(design_slr_m, (int, float)) or design_slr_m < 0
+                ):
+                    raise ValueError(
+                        f"{strategies_file}: {fam}.classes.{cls}.design_slr_m must be a "
+                        f"number >= 0, got {design_slr_m!r}"
+                    )
+                _check_measures(f"{fam}_{cls}", centry)
+                _add(
+                    f"{fam}_{cls}",
+                    {
+                        "family": fam,
+                        "scale": None,
+                        "class": cls,
+                        "methods": methods,
+                        "design_slr_m": design_slr_m,
+                        "feasibility_limits_m3s": limits,
+                        "measures": centry,
+                    },
+                )
+            continue
+        require_keys(fdef, ("measures",), f"{strategies_file}: {fam}")
+        _check_measures(fam, fdef["measures"])
         for s in scales:
-            name = f"{fam}_{scale_tag(s)}"
-            if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
-                raise ValueError(
-                    f"strategy name {name!r} invalid (use letters/digits/_/- only)"
-                )
-            if name in defs:
-                raise ValueError(
-                    f"strategy name {name!r} generated twice -- check family names/scales"
-                )
             # `measures` stays the raw family definition: strategy_measure_input_paths
             # and water_retention_excess_volume_input only read measure names and
             # `locations` strings, which never vary per scale or event.
-            defs[name] = {
-                "family": fam,
-                "scale": float(s),
-                "measures": fdef["measures"],
-            }
+            _add(
+                f"{fam}_{scale_tag(s)}",
+                {
+                    "family": fam,
+                    "scale": float(s),
+                    "methods": methods,
+                    "measures": fdef["measures"],
+                },
+            )
 
     expansion = StrategyExpansion(
         families=families,

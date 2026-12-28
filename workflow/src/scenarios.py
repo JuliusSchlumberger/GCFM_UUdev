@@ -19,6 +19,7 @@ scenario already written by hand keeps its entry; it must match the template.
 from __future__ import annotations
 
 import fnmatch
+import re
 from pathlib import Path
 
 import yaml
@@ -112,6 +113,32 @@ def design_scenario(defs: dict, name: str) -> str:
             f"({', '.join(EVENT_KEYS)} must match; only slr_m may differ)"
         )
     return design
+
+
+SLR_NAME_RE = re.compile(r"^(?P<event>.+)_(?P<tag>\d+)SLR$")
+
+
+def slr_variant(defs: dict, name: str, slr_m: float) -> str:
+    """Return the scenario that is `name`'s flood event at `slr_m`.
+
+    coast_100_1SLR at 0.3 -> coast_100_03SLR. Raises ValueError if `name` is not
+    an <event>_<tag>SLR scenario, or the variant is undefined or a different
+    flood event.
+    """
+    m = SLR_NAME_RE.match(name)
+    if m is None:
+        raise ValueError(
+            f"scenario {name!r} is not an <event>_<tag>SLR scenario, so it has no "
+            f"variant at slr_m={slr_m}"
+        )
+    target = slr_scenario_name(m["event"], slr_m)
+    if target not in defs:
+        raise ValueError(
+            f"scenario {name!r}: {target!r} (slr_m={slr_m}) is not defined"
+        )
+    if not _same_event(defs[name], defs[target]):
+        raise ValueError(f"scenario {name!r}: {target!r} is a different flood event")
+    return target
 
 
 def match_scenarios(patterns: list[str], defs: dict) -> list[str]:

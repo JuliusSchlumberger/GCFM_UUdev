@@ -159,3 +159,164 @@ def test_inlet_resolves_like_locations(tmp_path):
 def test_unknown_auto_line_fails_at_expansion():
     with pytest.raises(ValueError, match="unknown adaptation line 'moat'"):
         _expand(_strategies(crest=1.0, locations="auto/moat"))
+
+
+def _with_classes(**classes):
+    strategies = _strategies(crest=4.0)
+    strategies["wall_fixed"] = {"classes": classes}
+    return strategies
+
+
+def test_class_family_gives_one_strategy_per_class_next_to_the_scales():
+    exp = _expand(
+        _with_classes(low={"dike": {"crest": 1.0}}, innov={"dike": {"crest": 3.0}})
+    )
+    assert list(exp.defs) == [
+        "wall_05", "wall_1", "pump_05", "pump_1", "wall_fixed_low", "wall_fixed_innov",
+    ]  # fmt: skip
+    assert exp.defs["wall_fixed_low"] == {
+        "family": "wall_fixed",
+        "scale": None,
+        "class": "low",
+        "methods": ("pre", "post"),
+        "design_slr_m": None,
+        "feasibility_limits_m3s": None,
+        "measures": {"dike": {"crest": 1.0}},
+    }
+    assert exp.defs["wall_05"]["scale"] == 0.5  # scale families unchanged
+    assert exp.strategy_def_for("wall_fixed_low", "plain") == {
+        "measures": {"dike": {"crest": 1.0}},
+        "class": "low",
+    }
+    assert "class" not in exp.strategy_def_for("wall_05", "plain")
+
+
+def test_class_design_slr_and_feasibility_limits_are_strategy_options():
+    strategies = _with_classes(
+        crest03SLR={"design_slr_m": 0.3, "pumps": {"discharge": "mean_discharge"}}
+    )
+    strategies["wall_fixed"]["feasibility_limits_m3s"] = {"low": 600, "innov": 2400}
+    exp = _expand(strategies)
+    sdef = exp.defs["wall_fixed_crest03SLR"]
+    assert sdef["design_slr_m"] == 0.3
+    assert sdef["measures"] == {"pumps": {"discharge": "mean_discharge"}}
+    assert exp.strategy_def_for("wall_fixed_crest03SLR", "coast") == {
+        "measures": {
+            "pumps": {"discharge": {"from_forcing": "mean_discharge", "scale": 1.0}}
+        },
+        "class": "crest03SLR",
+        "feasibility_limits_m3s": {"low": 600, "innov": 2400},
+    }
+
+
+@pytest.mark.parametrize(
+    "option, value, match",
+    [
+        ("design_slr_m", -0.1, "design_slr_m must be a number >= 0"),
+        ("design_slr_m", "0.3", "design_slr_m must be a number >= 0"),
+        (
+            "feasibility_limits_m3s",
+            {"low": 1200, "known": 600},
+            "increasing discharges",
+        ),
+        ("feasibility_limits_m3s", {}, "increasing discharges"),
+    ],
+)
+def test_bad_class_options_fail_at_expansion(option, value, match):
+    if option == "design_slr_m":
+        strategies = _with_classes(low={"design_slr_m": value, "dike": {"crest": 1.0}})
+    else:
+        strategies = _with_classes(low={"dike": {"crest": 1.0}})
+        strategies["wall_fixed"][option] = value
+    with pytest.raises(ValueError, match=match):
+        _expand(strategies)
+
+
+def test_class_with_only_options_and_no_measures_fails():
+    with pytest.raises(ValueError, match="classes.low needs a measures mapping"):
+        _expand(_with_classes(low={"design_slr_m": 0.3}))
+
+
+@pytest.mark.parametrize(
+    "q, cls",
+    [
+        (0.0, "low"),
+        (599.9, "low"),
+        (600.0, "known"),
+        (1545.6, "innov"),
+        (2400.0, "infeasible"),
+    ],
+)
+def test_feasibility_class_is_the_first_limit_above_the_discharge(q, cls):
+    from src.adaptation_strategies import feasibility_class
+
+    assert feasibility_class(q, {"low": 600, "known": 1200, "innov": 2400}) == cls
+
+
+def test_family_methods_default_to_both_and_can_be_limited():
+    strategies = _with_classes(low={"dike": {"crest": 1.0}})
+    strategies["wall_fixed"]["methods"] = ["post"]
+    exp = _expand(strategies)
+    assert exp.defs["wall_fixed_low"]["methods"] == ("post",)
+    assert exp.defs["wall_05"]["methods"] == ("pre", "post")
+
+
+@pytest.mark.parametrize("methods", [[], ["post", "rerun"]])
+def test_bad_family_methods_fail_at_expansion(methods):
+    strategies = _strategies(crest=4.0)
+    strategies["wall"]["methods"] = methods
+    with pytest.raises(ValueError, match="wall.methods must be a non-empty subset"):
+        _expand(strategies)
+
+
+def test_class_values_are_absolute_and_derived_keywords_resolve_at_scale_1():
+    exp = _expand(
+        _with_classes(
+            low={"dike": {"crest": 2.5}},
+            known={"pumps": {"discharge": "max_discharge", "keep": {"fixed": 3}}},
+        )
+    )
+    assert exp.strategy_def_for("wall_fixed_low", "plain")["measures"]["dike"] == {
+        "crest": 2.5
+    }
+    assert exp.strategy_def_for("wall_fixed_known", "coast")["measures"]["pumps"] == {
+        "discharge": {"from_forcing": "max_discharge", "scale": 1.0},
+        "keep": 3,
+    }
+
+
+def test_class_value_out_of_range_fails_at_expansion():
+    with pytest.raises(ValueError, match=r"crest=12 outside \[0.0, 10.0\]"):
+        _expand(_with_classes(low={"dike": {"crest": 12.0}}))
+
+
+@pytest.mark.parametrize(
+    "family, match",
+    [
+        ({"classes": {}}, "classes is empty"),
+        ({"classes": {"low": {}}}, "classes.low needs a measures mapping"),
+        (
+            {"measures": {"dike": {"crest": 1.0}}, "classes": {"low": {"dike": {}}}},
+            "both `measures` and `classes`",
+        ),
+        ({"classes": {"low": {"moat": {}}}}, "'moat' not defined in measures.yml"),
+    ],
+)
+def test_bad_class_family_fails_at_expansion(family, match):
+    strategies = _strategies(crest=4.0)
+    strategies["wall_fixed"] = family
+    with pytest.raises(ValueError, match=match):
+        _expand(strategies)
+
+
+def test_class_name_clashing_with_a_scale_strategy_fails():
+    # scale family wall_fixed_low x scale 1.0 and class family wall_fixed x
+    # class low_1 both give wall_fixed_low_1
+    with pytest.raises(ValueError, match="'wall_fixed_low_1' generated twice"):
+        _expand(
+            {
+                "scales": [1.0],
+                "wall_fixed_low": {"measures": {"dike": {"crest": 4.0}}},
+                "wall_fixed": {"classes": {"low_1": {"dike": {"crest": 1.0}}}},
+            }
+        )

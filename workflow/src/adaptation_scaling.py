@@ -5,6 +5,9 @@ Entry point: resolve_forcing_params. Markers are left by strategy_def_for()
 
   max_coastal_water_level  scale x max of the baseline sfincs.bzs (all points, all times)
   max_discharge           scale x max of the baseline sfincs.dis (all sources, all times)
+  mean_discharge          scale x the basin's mean river discharge: the spin-up's
+                          sfincs.dis (rule run_spinup, mean river conditions)
+                          summed over its sources, averaged over time
   max_river_water_level    scale x max baseline zsmax in the grid cells along the
                           measure's own `locations` polyline (first zsmax output
                           step dropped: it holds the restart start-up shock,
@@ -55,6 +58,18 @@ def _max_of_timeseries_file(path: Path, what: str) -> float:
         )
     data = np.loadtxt(path, ndmin=2)
     return float(data[:, 1:].max())
+
+
+def mean_river_discharge(spinup_sfincs_root: str | Path) -> float:
+    """Return the basin's mean river discharge [m3/s]: the spin-up's sfincs.dis, summed and averaged.
+
+    The spin-up runs at mean river discharge (00_common.smk checks its
+    scenario), with the same inflow points as every event run.
+    """
+    path = Path(spinup_sfincs_root) / "sfincs.dis"
+    if not path.exists():
+        raise FileNotFoundError(f"mean_discharge needs {path} (rule run_spinup)")
+    return float(np.loadtxt(path, ndmin=2)[:, 1:].sum(axis=1).mean())
 
 
 def read_polyline(locations: Path | gpd.GeoDataFrame, crs) -> gpd.GeoDataFrame:
@@ -216,9 +231,11 @@ def resolve_forcing_params(
     skeleton_weir: str | Path,
     adaptation_root: str | Path,
     log: logging.Logger,
+    spinup_sfincs_root: str | Path | None = None,
 ) -> dict:
     """Return a copy of `strategy_def` with every {"from_forcing": ...}
     marker replaced by its value for this scenario (see module docstring).
+    spinup_sfincs_root: the basin's spin_up/ folder, needed by mean_discharge only.
     """
     baseline_sfincs_root = Path(baseline_sfincs_root)
     inp = parse_sfincs_inp(baseline_sfincs_root / "sfincs.inp")
@@ -255,6 +272,12 @@ def resolve_forcing_params(
                     cache[key] = _max_of_timeseries_file(
                         baseline_sfincs_root / "sfincs.dis", where
                     )
+                elif kind == "mean_discharge":
+                    if spinup_sfincs_root is None:
+                        raise ValueError(
+                            f"{where}: mean_discharge needs spinup_sfincs_root"
+                        )
+                    cache[key] = mean_river_discharge(spinup_sfincs_root)
                 elif kind == "max_river_water_level":
                     cache[key] = _max_river_water_level(
                         locations, Path(baseline_map_nc), dx_m, crs, where, log

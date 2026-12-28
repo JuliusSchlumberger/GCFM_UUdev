@@ -5,7 +5,7 @@ import os
 from src.io import load_catalogue, catalogue_entry,read_geometry, raw_input_path, site_setting, require_keys
 from src.io import general_path as _gen_path
 from src.river_forcing import derive_forcing_mode
-from src.scenarios import design_scenario as _design_scenario, load_scenarios, match_scenarios
+from src.scenarios import design_scenario as _design_scenario, load_scenarios, match_scenarios, slr_variant
 from src.hydromt_sfincs_patch import MASK_FILES, SUBGRID_TABLE_FILES
 from src.adaptation_strategies import (
     ADAPTATION_LINE_NAMES, FILE_PARAMS, expand_strategies, location_path, resolve_locations,
@@ -451,6 +451,33 @@ def basin_strategy_def(wildcards):
     )
 
 
+def adapt_design_scenario(strategy, scenario):
+    """Return the scenario a strategy is sized on when evaluated on `scenario`.
+
+    The strategy's own `design_slr_m` (a class option): the scenario's flood event
+    at that SLR; else the scenario's design_scenario().
+    """
+    design_slr_m = STRATEGY_DEFS[strategy].get("design_slr_m")
+    if design_slr_m is None:
+        return design_scenario(scenario)
+    return slr_variant(SCENARIO_DEFS, scenario, design_slr_m)
+
+
+def uses_mean_discharge(strategy):
+    """Return whether a strategy needs the basin's mean discharge (spin-up run)."""
+    sdef = STRATEGY_DEFS[strategy]
+    return bool(sdef.get("feasibility_limits_m3s")) or any(
+        "mean_discharge" in str(params) for params in sdef["measures"].values()
+    )
+
+
+def spinup_input(wildcards):
+    """Return the spin-up restart (its folder holds sfincs.dis) if the strategy needs it, else []."""
+    if uses_mean_discharge(wildcards.strategy):
+        return results_path(f"{wildcards.basin_id}/spin_up/{RST_FNAME}")
+    return []
+
+
 def water_retention_excess_volume_input(wildcards):
     """Return baseline_excess_volume.json if the strategy uses water retention, else [].
 
@@ -486,6 +513,18 @@ METHODS = list(config.get("target_method", ["pre", "post"]))
 _unknown_methods = sorted(set(METHODS) - {"pre", "post"})
 if _unknown_methods:
     raise ValueError(f"target_method {_unknown_methods} invalid -- only 'pre'/'post' supported")
+# A family's `methods:` (default both) limits the methods its strategies run with.
+_not_supported = [
+    f"{s} ({m})" for s in STRATEGIES for m in METHODS if m not in STRATEGY_DEFS[s]["methods"]
+]
+if _not_supported:
+    raise ValueError(
+        f"target_strategies x target_method not supported by the family's `methods:` in "
+        f"{config['adaptation']['strategies_file']}: {_not_supported}"
+    )
+for _s in STRATEGIES:
+    for _name in SCENARIOS:
+        adapt_design_scenario(_s, _name)  # fail at DAG construction on a missing design run
 
 
 wildcard_constraints:

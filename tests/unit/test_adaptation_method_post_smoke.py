@@ -320,3 +320,131 @@ def test_urban_raising_residual_at_or_below_threshold_is_dry(tmp_path):
     np.testing.assert_allclose(
         _read(out["out_raster"]), _rows([NODATA, 0.08, 0.18, 0.7, 1.2]), rtol=1e-4
     )
+
+
+def test_urban_raising_by_height_lowers_every_urban_cell_whatever_the_design_map(
+    tmp_path,
+):
+    from src.adaptation_method_post import apply_urban_raising
+
+    event, design, landuse = _design_maps(tmp_path)
+    out = apply_urban_raising(
+        event,
+        "",
+        str(tmp_path / "a"),
+        raise_height=1.0,
+        hmin=0.05,
+        landuse_path=landuse,
+        design_flood_map_path=design,  # ignored: cell 3 is lowered too
+    )
+    # urban cells 0-3: 0.9-1 and 0.7-1 dry, 1.5-1 = 0.5, 2.6-1 = 1.6; cell 4 not urban
+    np.testing.assert_allclose(
+        _read(out["out_raster"]), _rows([NODATA, 0.5, 1.6, NODATA, 1.2]), rtol=1e-5
+    )
+    # depth left at or below hmin is dry: 1.5 - 1.45 = 0.05 -> dry; 2.6 - 1.45 = 1.15
+    out = apply_urban_raising(
+        event,
+        "",
+        str(tmp_path / "b"),
+        raise_height=1.45,
+        hmin=0.05,
+        landuse_path=landuse,
+    )
+    np.testing.assert_allclose(
+        _read(out["out_raster"]), _rows([NODATA, NODATA, 1.15, NODATA, 1.2]), rtol=1e-5
+    )
+
+
+@pytest.mark.parametrize(
+    "kw", [{}, {"raise_fraction": 1.0, "raise_height": 1.0}], ids=["neither", "both"]
+)
+def test_urban_raising_needs_exactly_one_of_fraction_and_height(tmp_path, kw):
+    from src.adaptation_method_post import apply_urban_raising
+
+    event, _, landuse = _design_maps(tmp_path)
+    with pytest.raises(
+        ValueError, match="exactly one of raise_fraction and raise_height"
+    ):
+        apply_urban_raising(
+            event, "", str(tmp_path / "a"), landuse_path=landuse, hmin=0.05, **kw
+        )
+
+
+# ── retreat to a destination: the cells flooded on this map move to land dry on it ──
+# Same 2 x 5 grid (cell 1e-4 km2), cells 0-3 urban, cell 4 other land.
+CELL = 1e-4  # km2
+
+
+@pytest.mark.parametrize(
+    "destination, depth_row, room_cells, moved_cells, lulc_row",
+    [
+        # 4 cells flooded, room 0.5 x 4 dry urban cells = 2: the deepest (cell 0) move
+        ("urban", [0.9, 0.2, NODATA, NODATA, NODATA], 2, 2, [60, 50, 50, 50, 60]),
+        # higher water: 6 flooded, room 0.5 x 2 = 1, so fewer can move
+        ("urban", [1.5, 0.8, 0.6, NODATA, NODATA], 1, 1, None),
+        # + other land 1:1 (cell 4, 2 cells): room 4, all 4 flooded move
+        ("delta", [0.9, 0.2, NODATA, NODATA, NODATA], 4, 4, [60, 60, 50, 50, 60]),
+        # everyone flooded leaves the delta, no limit
+        ("outside", [1.5, 0.8, 0.6, NODATA, NODATA], None, 6, [60, 60, 60, 50, 60]),
+    ],
+)
+def test_retreat_to_destination_moves_as_many_as_fit(
+    tmp_path, destination, depth_row, room_cells, moved_cells, lulc_row
+):
+    import json
+
+    import xarray as xr
+    from src.adaptation_method_post import apply_retreat
+
+    land_nc = tmp_path / "land_bed_level.nc"
+    xr.DataArray(
+        np.zeros((2, 5)),
+        dims=("y", "x"),
+        coords={"y": [5.0, -5.0], "x": np.arange(5, 50, 10.0)},
+    ).to_netcdf(land_nc)
+    out = apply_retreat(
+        _write(tmp_path / "flood.tif", _rows(depth_row), "float32", NODATA),
+        str(tmp_path / "out"),
+        scenario_root="",
+        landuse_path=_write(tmp_path / "landuse.tif", LANDUSE, "uint8"),
+        destination=destination,
+        densification=0.5,
+        land_bed_level=str(land_nc),
+        hmin=0.05,
+    )
+    summary = json.loads((tmp_path / "out" / "retreat_summary.json").read_text())
+    assert summary["moved_km2"] == pytest.approx(moved_cells * CELL)
+    if room_cells is None:
+        assert summary["room_km2"] is None
+    else:
+        assert summary["room_km2"] == pytest.approx(room_cells * CELL)
+    lulc = _read(out["landuse_path"])
+    assert (lulc[:, :4] == 60).sum() == moved_cells
+    if lulc_row is not None:
+        np.testing.assert_array_equal(lulc, _rows(lulc_row))
+    np.testing.assert_allclose(_read(out["out_raster"]), _rows(depth_row))  # unchanged
+
+
+def test_retreat_room_refuses_an_unknown_destination():
+    from src.adaptation_method_post import retreat_room
+
+    urban = np.array([True, True])
+    with pytest.raises(ValueError, match="destination must be one of"):
+        retreat_room(~urban, urban, ~urban, "moon", 1.0, 1.0)
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [{}, {"retreat_fraction": 1.0, "destination": "urban"}],
+    ids=["neither", "both"],
+)
+def test_retreat_needs_exactly_one_of_fraction_and_destination(tmp_path, kw):
+    from src.adaptation_method_post import apply_retreat
+
+    event, _, landuse = _design_maps(tmp_path)
+    with pytest.raises(
+        ValueError, match="exactly one of retreat_fraction and destination"
+    ):
+        apply_retreat(
+            event, str(tmp_path / "a"), scenario_root="", landuse_path=landuse, **kw
+        )

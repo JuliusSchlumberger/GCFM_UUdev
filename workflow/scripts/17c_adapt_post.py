@@ -17,8 +17,8 @@ import pandas as pd
 import rioxarray as rxr
 
 from src.adaptation_method_post import dispatch_rules
-from src.adaptation_scaling import resolve_forcing_params
-from src.adaptation_strategies import FILE_PARAMS
+from src.adaptation_scaling import mean_river_discharge, resolve_forcing_params
+from src.adaptation_strategies import FILE_PARAMS, INFEASIBLE, feasibility_class
 from src.domain import load_domain
 from src.log import setup_logging
 from src.plots import plot_inundation_check, plot_max_inundation_map
@@ -43,6 +43,11 @@ design = snakemake.params.design_scenario
 if design != scenario:
     log.info(f"Measures sized on design scenario {design}, evaluated on {scenario}")
 
+# Spin-up folder (basin mean river discharge); only class strategies that need it get it.
+spinup_root = (
+    Path(snakemake.input.spinup_rst).parent if snakemake.input.spinup_rst else None
+)
+
 # Same resolver as 17b_adapt_pre.py, so pre and post see the same crest/discharge
 # values; from the design scenario, so the design stays fixed across its SLR levels.
 strategy_def = resolve_forcing_params(
@@ -52,7 +57,25 @@ strategy_def = resolve_forcing_params(
     skeleton_weir=snakemake.input.skeleton_weir,
     adaptation_root=adaptation_root,
     log=log,
+    spinup_sfincs_root=spinup_root,
 )
+
+# Class strategies: the class column(s) of flood_metrics.csv. With feasibility
+# limits the basin's class follows from its mean river discharge.
+class_columns = {}
+if "class" in strategy_def:
+    class_columns["strategy_class"] = strategy_def["class"]
+    class_columns["feasibility_class"] = strategy_def["class"]
+    if "feasibility_limits_m3s" in strategy_def:
+        mean_q = mean_river_discharge(spinup_root)
+        cls = feasibility_class(mean_q, strategy_def["feasibility_limits_m3s"])
+        class_columns.update(feasibility_class=cls, mean_discharge_m3s=round(mean_q, 1))
+        log.info(
+            f"Basin mean river discharge {mean_q:.1f} m3/s -> feasibility class {cls} "
+            f"(limits {strategy_def['feasibility_limits_m3s']} m3/s)"
+        )
+        if cls == INFEASIBLE:
+            log.warning("Basin is infeasible for this strategy; run kept, class marked")
 
 # Inputs baseline_sfincs_map_nc, attribution_mask_tif and measure_data are for
 # dependency tracking only; they are read indirectly via baseline_sfincs_root.
@@ -75,6 +98,9 @@ for measure_type, raw_params in strategy_def["measures"].items():
         with open(snakemake.input.baseline_excess_volume) as fh:
             resolved["baseline_excess_volume"] = json.load(fh)["baseline_excess_volume"]
     log.info(f"Applying measure {measure_type} with params {resolved}")
+    if measure_type == "retreat" and resolved.get("destination") is not None:
+        # The room for movers is counted on the model's land cells.
+        resolved["land_bed_level"] = str(snakemake.input.land_bed_level)
 
     result = dispatch_rules(
         measure_type,
@@ -147,6 +173,7 @@ row = {
     "scenario": snakemake.wildcards.scenario,
     "strategy": snakemake.wildcards.strategy,
     "method": "post",
+    **class_columns,
     **metrics,
 }
 pd.DataFrame([row]).to_csv(snakemake.output.metrics_csv, index=False)
