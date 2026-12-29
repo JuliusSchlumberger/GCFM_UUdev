@@ -9,6 +9,7 @@ from src.scenarios import design_scenario as _design_scenario, load_scenarios, m
 from src.hydromt_sfincs_patch import MASK_FILES, SUBGRID_TABLE_FILES
 from src.adaptation_strategies import (
     ADAPTATION_LINE_NAMES, FILE_PARAMS, expand_strategies, location_path, resolve_locations,
+    same_design_at_every_slr,
 )
 import geopandas as gpd
 

@@ -3,6 +3,100 @@
 Newest changes first. See `docs/methods.md` for the current description of how
 the pipeline works; this file only describes *what changed and why*.
 
+# 2026-12-29: closed river mouth, pump capacity x levee raise, for the pre method (- KL)
+
+- Why: find out whether pump capacity or levee height limits a closed delta. Modelled
+  with SFINCS, as the post method cannot show partial overtopping or river water
+  collecting behind the closure.
+- `config/adaptation_strategies.yml`: new family `protect_closed_combi` (pre only), 18
+  strategies `<pump>_<raise>`: pumps 600 / 1200 m3/s or the event's max river discharge
+  (`pumpmax`), times today's coastal levee + 0 / 0.2 / 0.5 / 1 / 1.5 / 2 m.
+- New levee parameter `raise_by` [m] (`config/measures.yml`), with `elevation:
+  current_protection`: today's crest per segment + the raise; stretches without a levee
+  (the mouth closure) get the median matched crest + the raise
+  (`src/adaptation_scaling.py`). Without `raise_by` nothing changes.
+- `pre` now accepts SLR levels with a design_scenario (above 0.5 m) for strategies whose
+  design is the same at every SLR (`same_design_at_every_slr`); others are still refused.
+- Basin 123: today's coastal crest 3.37-4.97 m (median 3.42), one river inflow of
+  1545.6 m3/s at every coast_100 SLR level, so pumpmax = 1545.6 m3/s. Peak sea level
+  3.86 / 4.21 / 4.55 / 5.24 / 6.96 m at 0.1 / 0.2 / 0.3 / 0.5 / 1.0 m SLR: the lowest raise
+  above it everywhere is +0.5 / +1 / +1.5 / +2 m / none.
+- Pilot, 9 SFINCS runs at 0.3 m SLR, reduction in urban exposure [%] with today's levee /
+  +1 m / +2 m: pumps 600 m3/s -3.9 / 39.0 / 41.4; 1200 m3/s 7.2 / 77.9 / 80.3; pumpmax
+  17.6 / 93.4 / 95.7. Same 9 at 0.5 m SLR: 600 m3/s 0.0 / 10.4 / 47.0; 1200 m3/s 0.0 /
+  21.7 / 78.4; pumpmax 0.1 / 34.9 / 92.6. The other 9 combinations and SLR levels are not
+  run yet.
+- `analysis/EF_plot_risk_reduction.py protect_closed_combi`: same figure for these pre
+  results, grouped by pump capacity. The SLR legend lists only levels with results.
+- `analysis/EF_plot_ranked.py protect_closed_combi`: the same results ranked, least
+  effective on the left, strip colour = pump capacity (one colour for
+  all of them, "Protect-closed", in the combined figure). Takes families on
+  the command line (then in the output name). The default figure now holds urban raising,
+  retreat and these pump x levee strategies; the rank uses only the SLR levels that every
+  strategy has (now 0.3 and 0.5 m), dots at the other levels are still drawn. No note under
+  the figure; the script prints the levels used. Vertical
+  labels and narrower columns (`COLUMN_IN`); a line per
+  SLR level.
+- Tests: 7 new.
+
+# 2026-12-29: urban raising and retreat ranked in one figure (- KL)
+
+- New `analysis/EF_plot_ranked.py`: all steps of both families in one dot chart,
+  least effective on the left; ranked by the mean reduction over the SLR levels, or by
+  the reduction at one level (`RANK_BY`). Effectiveness only, no cost. Reuses
+  `EF_plot_risk_reduction.py`; writes `90_EF_plot_ranked_<EVENT>.png/.csv`.
+- Basin 123, coast_100, mean reduction [%]: out of delta 100; up to 75 % leave 87.1;
+  +3.5 m 79.2; +3 m 76.2; up to 50 % leave 72.1; +2.5 m 70.5; +2 m 62.0; up to 25 %
+  leave 52.4; +1.5 m 50.9; +1 m 37.5; safer land 32.4; +0.5 m 18.8; safer urban 14.8.
+- Tests: 2 new.
+
+# 2026-12-29: retreat in six steps, with a share that may leave the delta (- KL)
+
+- Why: the same kind of figure as for home elevation. Steps inside the delta alone do
+  not help, as almost no dry land is left from 0.5 m SLR; the steps in between are
+  therefore set by how much may leave the delta.
+- New retreat parameter `outside_share` (`config/measures.yml`, 0 to 1, post only):
+  flooded urban area first moves to dry land in the delta; what does not fit leaves,
+  up to this share of the urban area flooded at that SLR; the rest stays exposed.
+  `adaptation_method_post.retreat_room` / `_retreat_to_destination`;
+  `retreat_summary.json` also gives `outside_share` and `left_delta_km2`. Default 0:
+  existing results unchanged.
+- `config/adaptation_strategies.yml`: `retreat_dest` classes low / known / innov renamed
+  urban / delta / outside, with delta_25out / delta_50out / delta_75out in between.
+  Old results are kept.
+- `analysis/EF_plot_risk_reduction.py`: takes families on the command line (then in the
+  output name); retreat steps form one group.
+- Reduction in urban exposure [%], basin 123, coast_100 at 0.1 / 0.2 / 0.3 / 0.5 /
+  1.0 m SLR (30 adapt_metrics_post jobs, no SFINCS):
+  - urban: 54.8 / 14.9 / 4.2 / 0.0 / 0.0
+  - delta: 100 / 51.3 / 10.5 / 0.1 / 0.0
+  - + up to 25 % leave: 100 / 76.3 / 35.5 / 25.1 / 25.0
+  - + up to 50 % leave: 100 / 100 / 60.5 / 50.1 / 50.0
+  - + up to 75 % leave: 100 / 100 / 85.5 / 75.1 / 75.0
+  - outside: 100 at every SLR
+- Tests: 4 new; 445 passed.
+
+# 2026-12-29: home elevation tested at seven heights; plot script renamed (- KL)
+
+- Why: show from which raise height home elevation keeps urban exposure below the
+  target at each SLR, instead of one height per feasibility class.
+- `config/adaptation_strategies.yml`: `accommodate_raise` classes low / known / innov
+  replaced by heights 0p5 to 3p5 (0.5 to 3.5 m, steps of 0.5 m). Old results are kept.
+- Post results (no SFINCS) for basin 123, coast_100 at 0.1 / 0.2 / 0.3 / 0.5 / 1.0 m
+  (35 `flood_metrics.csv`).
+- `analysis/fixed_class_reduction.py` renamed to `analysis/EF_plot_risk_reduction.py`,
+  so its outputs are now `90_EF_plot_risk_reduction_<EVENT>.png/.csv`. Plots
+  `accommodate_raise` only for now; heights form one group; strategies no longer in
+  the yml are left out; x label and footnote follow the families plotted. 1 new test.
+- Reduction in urban exposure [%] at 0.1 / 0.2 / 0.3 / 0.5 / 1.0 m SLR:
+  - +0.5 m: 46.9 / 28.8 / 18.0 / 0.6 / 0.0
+  - +1.0 m: 79.7 / 59.4 / 45.0 / 3.4 / 0.0
+  - +1.5 m: 91.5 / 83.4 / 67.5 / 12.0 / 0.0
+  - +2.0 m: 96.7 / 94.4 / 86.9 / 31.9 / 0.1
+  - +2.5 m: 98.6 / 97.9 / 95.5 / 60.3 / 0.2
+  - +3.0 m: 99.5 / 99.4 / 98.6 / 83.1 / 0.5
+  - +3.5 m: 99.7 / 99.8 / 99.6 / 94.8 / 2.4
+
 # 2026-12-28: conceptual figure of the home elevation and retreat methods (- KL)
 
 - New `analysis/method_schematic.py`: a toy delta with three cities at a lower and a

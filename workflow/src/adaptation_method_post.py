@@ -919,23 +919,42 @@ def retreat_room(
     destination: str,
     densification: float,
     cell_km2: float,
+    outside_share: float = 0.0,
 ) -> dict:
     """Return the urban area flooded, the room for it on dry land and the area moved [km2].
 
     room = densification x dry urban area (destination urban), + dry other land 1:1
-    (destination delta), unlimited (None) outside the delta. moved = min(flooded, room).
+    (destination delta), unlimited (None) outside the delta. Flooded urban area that
+    does not fit leaves the delta, up to outside_share x flooded (left_delta).
+    moved = min(flooded, room) + left_delta.
     """
     if destination not in RETREAT_DESTINATIONS:
         raise ValueError(
             f"retreat destination must be one of {RETREAT_DESTINATIONS}, got {destination!r}"
         )
+    if not 0.0 <= outside_share <= 1.0:
+        raise ValueError(
+            f"retreat outside_share must be in [0, 1], got {outside_share}"
+        )
     flooded = float((urban & wet).sum() * cell_km2)
     if destination == "outside":
-        return dict(urban_flooded_km2=flooded, room_km2=None, moved_km2=flooded)
+        return dict(
+            urban_flooded_km2=flooded,
+            room_km2=None,
+            moved_km2=flooded,
+            left_delta_km2=flooded,
+        )
     room = densification * float((urban & ~wet).sum() * cell_km2)
     if destination == "delta":
         room += float((other & ~wet).sum() * cell_km2)
-    return dict(urban_flooded_km2=flooded, room_km2=room, moved_km2=min(flooded, room))
+    inside = min(flooded, room)
+    left = min(flooded - inside, outside_share * flooded)
+    return dict(
+        urban_flooded_km2=flooded,
+        room_km2=room,
+        moved_km2=inside + left,
+        left_delta_km2=left,
+    )
 
 
 def _retreat_to_destination(
@@ -948,13 +967,15 @@ def _retreat_to_destination(
     hmin: float,
     urban_code: int,
     target_code: int,
+    outside_share: float = 0.0,
 ) -> dict:
     """Move the urban area flooded on this flood map to land that is dry on it.
 
     Each run is its own what-if: no other SLR level is read. The deepest flooded
-    urban cells move, as many as fit (retreat_room), and become `target_code` in the
-    returned landuse raster; the rest stay urban and exposed. The flood map is
-    copied unchanged. Writes retreat_summary.json.
+    urban cells move, as many as fit plus those that may leave the delta
+    (retreat_room), and become `target_code` in the returned landuse raster; the rest
+    stay urban and exposed. The flood map is copied unchanged. Writes
+    retreat_summary.json.
     """
     import json
 
@@ -975,7 +996,9 @@ def _retreat_to_destination(
     other = land & ~np.isin(lulc, (urban_code, *NO_DESTINATION_CODES))
     cell_km2 = abs(prof["transform"].a * prof["transform"].e) / 1e6
 
-    areas = retreat_room(wet, urban, other, destination, densification, cell_km2)
+    areas = retreat_room(
+        wet, urban, other, destination, densification, cell_km2, outside_share
+    )
     n_move = int(np.floor(areas["moved_km2"] / cell_km2 + 1e-9))
     idx = np.flatnonzero(urban & wet)
     movers = idx[np.argsort(-depth.ravel()[idx], kind="stable")[:n_move]]
@@ -988,6 +1011,7 @@ def _retreat_to_destination(
     summary = dict(
         destination=destination,
         densification=densification,
+        outside_share=outside_share,
         **{k: None if v is None else round(v, 6) for k, v in areas.items()},
     )
     with open(out_dir / "retreat_summary.json", "w") as fh:
@@ -995,7 +1019,8 @@ def _retreat_to_destination(
     room = "unlimited" if areas["room_km2"] is None else f"{areas['room_km2']:.1f} km2"
     print(
         f"  Retreat to {destination}: {areas['moved_km2']:.1f} of "
-        f"{areas['urban_flooded_km2']:.1f} km2 flooded urban moved (room {room})."
+        f"{areas['urban_flooded_km2']:.1f} km2 flooded urban moved (room {room}), "
+        f"of which {areas['left_delta_km2']:.1f} km2 left the delta."
     )
     return {
         "method": "flood_map",
@@ -1017,6 +1042,7 @@ def apply_retreat(
     design_flood_map_path: str = None,
     destination: str = None,
     densification: float = 0.0,
+    outside_share: float = 0.0,
     land_bed_level: str = None,
     hmin: float = None,
     **kwargs,
@@ -1034,7 +1060,8 @@ def apply_retreat(
 
     destination (urban / delta / outside) with densification: the urban cells the
     evaluated map floods move to land dry on that same map, as many as fit (needs
-    land_bed_level and hmin), see _retreat_to_destination.
+    land_bed_level and hmin), see _retreat_to_destination. outside_share: those that
+    do not fit leave the delta, up to this share of the flooded urban area.
 
     No risk_metrics.csv is written: 17c_adapt_post.py computes every metric once,
     at the end of the measure chain, from the final flood and landuse rasters.
@@ -1058,6 +1085,7 @@ def apply_retreat(
             hmin,
             urban_code,
             target_code,
+            float(outside_share),
         )
 
     out_dir = Path(output_dir)

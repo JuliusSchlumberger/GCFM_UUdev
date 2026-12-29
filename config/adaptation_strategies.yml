@@ -76,30 +76,66 @@ protect_closed:
     pumps:         {discharge: max_discharge, # same for all flood events
                     locations: auto/pump_river_mouth}
 
-# Fixed coastal levee crests, each sized on the event's max boundary water level at
-# design_slr_m and kept at every SLR; pumps match the basin's mean river discharge.
-# The basin's feasibility class follows from that discharge (pump capacity):
-# below low / known / innov [m3/s], above innov infeasible.
-protect_closed_fixed:
-  methods: [post]
-  feasibility_limits_m3s: {low: 600, known: 1200, innov: 2400}
+# Closed river mouth: pump capacity x levee raise, modelled (pre). <pump>_<raise>:
+# pumps 600 / 1200 m3/s or the event's max river discharge; today's coastal levee + raise
+# [m], the same at every SLR. The mouth closure gets the median coastal crest + raise.
+protect_closed_combi:
+  methods: [pre]
   classes:
-    crest0SLR:
-      design_slr_m: 0
-      coastal_levee: {elevation: max_coastal_water_level, locations: auto/coastal_protection_weir_PC, merge: false}
-      pumps:         {discharge: mean_discharge, locations: auto/pump_river_mouth}
-    crest03SLR:
-      design_slr_m: 0.3
-      coastal_levee: {elevation: max_coastal_water_level, locations: auto/coastal_protection_weir_PC, merge: false}
-      pumps:         {discharge: mean_discharge, locations: auto/pump_river_mouth}
-    crest05SLR:
-      design_slr_m: 0.5
-      coastal_levee: {elevation: max_coastal_water_level, locations: auto/coastal_protection_weir_PC, merge: false}
-      pumps:         {discharge: mean_discharge, locations: auto/pump_river_mouth}
-    crest1SLR:
-      design_slr_m: 1.0
-      coastal_levee: {elevation: max_coastal_water_level, locations: auto/coastal_protection_weir_PC, merge: false}
-      pumps:         {discharge: mean_discharge, locations: auto/pump_river_mouth}
+    pump600_0p0:
+      coastal_levee: {elevation: current_protection, raise_by: 0, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: 600, locations: auto/pump_river_mouth}
+    pump600_0p2:
+      coastal_levee: {elevation: current_protection, raise_by: 0.2, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: 600, locations: auto/pump_river_mouth}
+    pump600_0p5:
+      coastal_levee: {elevation: current_protection, raise_by: 0.5, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: 600, locations: auto/pump_river_mouth}
+    pump600_1p0:
+      coastal_levee: {elevation: current_protection, raise_by: 1.0, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: 600, locations: auto/pump_river_mouth}
+    pump600_1p5:
+      coastal_levee: {elevation: current_protection, raise_by: 1.5, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: 600, locations: auto/pump_river_mouth}
+    pump600_2p0:
+      coastal_levee: {elevation: current_protection, raise_by: 2.0, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: 600, locations: auto/pump_river_mouth}
+    pump1200_0p0:
+      coastal_levee: {elevation: current_protection, raise_by: 0, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: 1200, locations: auto/pump_river_mouth}
+    pump1200_0p2:
+      coastal_levee: {elevation: current_protection, raise_by: 0.2, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: 1200, locations: auto/pump_river_mouth}
+    pump1200_0p5:
+      coastal_levee: {elevation: current_protection, raise_by: 0.5, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: 1200, locations: auto/pump_river_mouth}
+    pump1200_1p0:
+      coastal_levee: {elevation: current_protection, raise_by: 1.0, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: 1200, locations: auto/pump_river_mouth}
+    pump1200_1p5:
+      coastal_levee: {elevation: current_protection, raise_by: 1.5, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: 1200, locations: auto/pump_river_mouth}
+    pump1200_2p0:
+      coastal_levee: {elevation: current_protection, raise_by: 2.0, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: 1200, locations: auto/pump_river_mouth}
+    pumpmax_0p0:
+      coastal_levee: {elevation: current_protection, raise_by: 0, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: max_discharge, locations: auto/pump_river_mouth}
+    pumpmax_0p2:
+      coastal_levee: {elevation: current_protection, raise_by: 0.2, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: max_discharge, locations: auto/pump_river_mouth}
+    pumpmax_0p5:
+      coastal_levee: {elevation: current_protection, raise_by: 0.5, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: max_discharge, locations: auto/pump_river_mouth}
+    pumpmax_1p0:
+      coastal_levee: {elevation: current_protection, raise_by: 1.0, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: max_discharge, locations: auto/pump_river_mouth}
+    pumpmax_1p5:
+      coastal_levee: {elevation: current_protection, raise_by: 1.5, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: max_discharge, locations: auto/pump_river_mouth}
+    pumpmax_2p0:
+      coastal_levee: {elevation: current_protection, raise_by: 2.0, locations: auto/coastal_protection_weir_PC, merge: false}
+      pumps:         {discharge: max_discharge, locations: auto/pump_river_mouth}
 
 # -----------------------------------------------------------------------------------------------
 # ACCOMMODATE
@@ -108,11 +144,22 @@ accommodate:
     urban_raising: {raise_fraction: 1.0}
 
 # Fixed raise of every urban cell per feasibility class [m]
+# accommodate_raise:
+#   classes:
+#     low:   {urban_raising: {raise_height: 0.5}}
+#     known: {urban_raising: {raise_height: 1.0}}
+#     innov: {urban_raising: {raise_height: 2.0}}
+
 accommodate_raise:
   classes:
-    low:   {urban_raising: {raise_height: 0.5}}
-    known: {urban_raising: {raise_height: 1.0}}
-    innov: {urban_raising: {raise_height: 2.0}}
+    0p5: {urban_raising: {raise_height: 0.5}}
+    1p0: {urban_raising: {raise_height: 1}}
+    1p5: {urban_raising: {raise_height: 1.5}}
+    2p0: {urban_raising: {raise_height: 2}}
+    2p5: {urban_raising: {raise_height: 2.5}}
+    3p0: {urban_raising: {raise_height: 3}}
+    3p5: {urban_raising: {raise_height: 3.5}}
+
 
 # -----------------------------------------------------------------------------------------------
 # RETREAT
@@ -125,9 +172,22 @@ retreat:
 # low: into dry urban land, each km2 taking `densification` km2 more; known: also onto dry
 # non-urban land (not water/wetland), 1 km2 per km2; innov (upper bound): all of them
 # leave the delta.
+# retreat_dest:
+#   methods: [post]
+#   classes:
+#     low:   {retreat: {destination: urban, densification: 0.2}}
+#     known: {retreat: {destination: delta, densification: 0.2}}
+#     innov: {retreat: {destination: outside}}
+
+# Steps of increasing retreat. urban / delta / outside: as low / known / innov above.
+# delta_<x>out: as delta, and the flooded urban area that no longer fits leaves the delta,
+# up to `outside_share` of the urban area flooded at that SLR; the rest stays exposed.
 retreat_dest:
   methods: [post]
   classes:
-    low:   {retreat: {destination: urban, densification: 0.2}}
-    known: {retreat: {destination: delta, densification: 0.2}}
-    innov: {retreat: {destination: outside}}
+    urban:       {retreat: {destination: urban, densification: 0.2}}
+    delta:       {retreat: {destination: delta, densification: 0.2}}
+    delta_25out: {retreat: {destination: delta, densification: 0.2, outside_share: 0.25}}
+    delta_50out: {retreat: {destination: delta, densification: 0.2, outside_share: 0.50}}
+    delta_75out: {retreat: {destination: delta, densification: 0.2, outside_share: 0.75}}
+    outside:     {retreat: {destination: outside}}

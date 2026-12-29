@@ -115,6 +115,24 @@ def test_current_protection_is_unscaled_max_of_matched_crests(baseline):
     assert v == {"current": True, "fill_crest": 4.0}
 
 
+@pytest.mark.parametrize("raise_by", [0, 0.2])
+def test_current_protection_with_raise_by_gives_new_stretches_median_plus_raise(
+    baseline, raise_by
+):
+    strategy = {
+        "measures": {
+            "coastal_levee": {
+                "elevation": {"from_forcing": "current_protection"},
+                "raise_by": raise_by,
+                "locations": "levee.geojson",
+            }
+        }
+    }
+    levee = resolve_forcing_params(strategy, **baseline)["measures"]["coastal_levee"]
+    assert levee["elevation"] == pytest.approx(3.5 + raise_by)  # crests 3.0 and 4.0
+    assert levee["raise_by"] == raise_by
+
+
 def _levee(kind, scale):
     return {
         "measures": {

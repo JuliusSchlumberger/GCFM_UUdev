@@ -699,7 +699,13 @@ retreated nor raised; a raised cell keeps the event depth above its design depth
 plus `freeboard` (dry at or below `flood_threshold`, 0.05 m). Levees and barriers
 compare their fixed crest with the event's water level; pumps compare their fixed
 capacity with the event's discharge. `pre` always sizes on its own scenario, so a
-scenario with another design scenario is rejected for `pre` at DAG construction.
+scenario with another design scenario is rejected for `pre` at DAG construction,
+unless the design is the same at every SLR (levees and pumps given as numbers,
+`current_protection` with or without `raise_by`, or a river discharge).
+
+`raise_by` [m] with `elevation: current_protection` puts a fixed raise on today's
+levee; stretches without one, such as a river-mouth closure, get the median crest of
+that levee plus the raise.
 
 `lagoon_storage` (advance) only acts in `post`; in `pre` the offshore barrier's
 weir encloses the lagoon itself. The lagoon is the coastline (`locations`) x

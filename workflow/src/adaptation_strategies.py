@@ -13,6 +13,9 @@ when measures.yml flags it `scale: true`. A param value is one of:
 - current_protection: today's baseline weir crest, never scaled
 - {fixed: x}: x, never scaled
 
+A levee with elevation current_protection may give `raise_by` [m]: today's crest
+plus that amount (src.adaptation_scaling).
+
 A family may give `classes:` instead of `measures:`: {<class>: {<measure>:
 {<param>: value}}}, one strategy <family>_<class> per entry (e.g. low, known,
 innov), not expanded over `scales`. Class values are absolute, never scaled
@@ -65,6 +68,19 @@ def feasibility_class(mean_discharge_m3s: float, limits: dict) -> str:
         if mean_discharge_m3s < float(limit):
             return cls
     return INFEASIBLE
+
+
+def same_design_at_every_slr(strategy_def: dict) -> bool:
+    """Return whether a strategy's design does not depend on the scenario's sea level.
+
+    True for levees and pumps given as numbers, today's crest (+ raise_by) or a river
+    discharge, which an event's SLR levels share. The pre method, which sizes on the
+    scenario it runs, may then run SLR levels that have a design_scenario.
+    """
+    return all(
+        m in ("coastal_levee", "river_levee", "pumps") and "water_level" not in str(p)
+        for m, p in strategy_def["measures"].items()
+    )
 
 
 FILE_PARAMS = ("locations", "inlet")

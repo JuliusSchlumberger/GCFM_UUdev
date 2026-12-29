@@ -15,7 +15,10 @@ Entry point: resolve_forcing_params. Markers are left by strategy_def_for()
   current_protection      {"current": True, "fill_crest": <m>}, never scaled;
                           the levee measure keeps each matched baseline weir
                           segment's crest and gives fill_crest (the highest
-                          matched crest) to stretches with no baseline levee
+                          matched crest) to stretches with no baseline levee.
+                          With a `raise_by` [m] in the strategy: today's levee +
+                          raise_by; stretches with no baseline levee get the median
+                          matched crest + raise_by
 
 A coastal_levee/river_levee `elevation` resolved from max_coastal_water_level
 or max_river_water_level also gets a sibling `raise_by` = scale x the largest
@@ -115,23 +118,33 @@ def _matched_weir_segments(
 
 # takes existing heights on the line.
 def _current_protection(
-    locations: Path, skeleton_weir: Path, crs, where: str, log
-) -> dict:
+    locations: Path,
+    skeleton_weir: Path,
+    crs,
+    where: str,
+    log,
+    raise_by: float | None = None,
+) -> dict | float:
+    """Return the current_protection marker, or with raise_by the crest [m] of new stretches."""
     segs, line = _matched_weir_segments(locations, skeleton_weir, crs, where)
     crests = segs["elevation"].to_numpy()
     covered = shapely.union_all(
         [g.buffer(MAX_MATCH_DISTANCE_M) for g in segs.geometry.values]
     )
     unmatched_length = line.difference(covered).length
-    fill_crest = float(
-        crests.max()
-    )  # fill crests go to stretches without exisitng levee
+    # fill_crest goes to stretches without existing levee
+    if raise_by is None:
+        fill_crest = float(crests.max())
+    else:
+        fill_crest = round(float(np.median(crests)) + float(raise_by), 4)
     log.info(
         f"{where} = current_protection: {len(segs)} baseline weir segments on "
         f"{locations.name}, crest min/median/max {crests.min():.2f}/{np.median(crests):.2f}/"
-        f"{fill_crest:.2f} m; {unmatched_length:.0f} m of polyline without a baseline "
+        f"{crests.max():.2f} m, raised by {raise_by or 0:g} m; {unmatched_length:.0f} m of polyline without a baseline "
         f"levee gets fill_crest {fill_crest:.2f} m"
     )
+    if raise_by is not None:
+        return fill_crest
     return {"current": True, "fill_crest": fill_crest}
 
 
@@ -258,7 +271,12 @@ def resolve_forcing_params(
 
             if kind == "current_protection":
                 params[param] = _current_protection(
-                    locations, Path(skeleton_weir), crs, where, log
+                    locations,
+                    Path(skeleton_weir),
+                    crs,
+                    where,
+                    log,
+                    params.get("raise_by"),
                 )
                 continue
 

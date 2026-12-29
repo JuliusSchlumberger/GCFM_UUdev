@@ -232,6 +232,26 @@ def test_bad_class_options_fail_at_expansion(option, value, match):
         _expand(strategies)
 
 
+@pytest.mark.parametrize(
+    ("measures", "same"),
+    [
+        (
+            {
+                "coastal_levee": {"elevation": "current_protection", "raise_by": 0.5},
+                "pumps": {"discharge": "max_discharge"},
+            },
+            True,
+        ),
+        ({"coastal_levee": {"elevation": "max_coastal_water_level"}}, False),
+        ({"retreat": {"retreat_fraction": 1.0}}, False),  # picks cells on a flood map
+    ],
+)
+def test_same_design_at_every_slr(measures, same):
+    from src.adaptation_strategies import same_design_at_every_slr
+
+    assert same_design_at_every_slr({"measures": measures}) is same
+
+
 def test_class_with_only_options_and_no_measures_fails():
     with pytest.raises(ValueError, match="classes.low needs a measures mapping"):
         _expand(_with_classes(low={"design_slr_m": 0.3}))

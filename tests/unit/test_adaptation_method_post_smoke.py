@@ -425,6 +425,33 @@ def test_retreat_to_destination_moves_as_many_as_fit(
     np.testing.assert_allclose(_read(out["out_raster"]), _rows(depth_row))  # unchanged
 
 
+@pytest.mark.parametrize(
+    "outside_share, moved, left",
+    [
+        (0.0, 3, 0),  # 10 flooded, 3 fit
+        (0.25, 5.5, 2.5),  # + 25 % of the 10 flooded, not of the 7 left over
+        (0.75, 10, 7),  # only the 7 that do not fit leave
+    ],
+)
+def test_retreat_outside_share_caps_who_leaves_once_full(outside_share, moved, left):
+    from src.adaptation_method_post import retreat_room
+
+    # cells 0-9 urban and flooded, 10-11 urban and dry, 12-13 other land and dry
+    i = np.arange(14)
+    got = retreat_room(i < 10, i < 12, i >= 12, "delta", 0.5, 1.0, outside_share)
+    assert got["room_km2"] == pytest.approx(3)  # 0.5 x 2 + 2
+    assert got["moved_km2"] == pytest.approx(moved)
+    assert got["left_delta_km2"] == pytest.approx(left)
+
+
+def test_retreat_outside_share_unused_while_there_is_room():
+    from src.adaptation_method_post import retreat_room
+
+    i = np.arange(6)
+    got = retreat_room(i < 2, i < 2, i >= 2, "delta", 0.0, 1.0, 0.5)
+    assert got["moved_km2"] == 2 and got["left_delta_km2"] == 0
+
+
 def test_retreat_room_refuses_an_unknown_destination():
     from src.adaptation_method_post import retreat_room
 

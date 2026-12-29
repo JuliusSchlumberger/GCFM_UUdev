@@ -1,24 +1,30 @@
 """Plot how much each fixed-size class strategy cuts urban exposure at each SLR.
 
 Set BASIN_ID, EVENT, SLR_LEVELS and FAMILIES below, then run:
-    python analysis/fixed_class_reduction.py
+    python analysis/EF_plot_risk_reduction.py                # FAMILIES
+    python analysis/EF_plot_risk_reduction.py retreat_dest   # these families instead
 
 The strategies of the `classes:` families in config/adaptation_strategies.yml
-follow one rule at every SLR level (post method): a home raise or levee keeps its
-size; a retreat moves the people flooded at that level, as many as fit on dry land.
-Groups on x = feasibility class (low, known, innov), strategies within each group; a strategy with
+follow one rule at every SLR level: a home raise or levee keeps its
+size; a retreat moves the urban area flooded at that level, as much as fits on dry
+land, plus a share that may leave the delta.
+Only strategies still in the yml are plotted. Groups on x = feasibility class (low,
+known, innov), strategies within each group; the steps of a family in STEP_GROUPS
+(0p5, 1p0, ...; urban, delta, ...) form one group. A strategy with
 feasibility_limits_m3s (protect_closed_fixed) sits only in the basin's own class
 (feasibility_class column of flood_metrics.csv, from its mean river discharge),
-one dot column per design crest. y = reduction in urban exposure against the
+one dot column per design crest. PRE_FAMILIES (protect_closed_combi) are read from
+their SFINCS re-runs and grouped by pump capacity, one dot column per levee raise;
+only finished runs are plotted. y = reduction in urban exposure against the
 unadapted run at the SAME SLR level,
     100 x (urban_exposed_km2 unadapted - adapted) / unadapted.
 One dot per SLR level, joined by a vertical stem; dashed line = TARGET_PCT.
 
 Reads each finished run's flood_metrics.csv:
   unadapted: <results_dir>/<basin>/runs/<EVENT>_<tag>SLR/metrics/flood_metrics.csv
-  adapted:   <results_dir>/<basin>/runs/<EVENT>_<tag>SLR/adaptation/post/<strategy>/flood_metrics.csv
-Writes 90_fixed_class_reduction_<EVENT>.png and .csv to
-<results_dir>/<basin>/figures/analysis/.
+  adapted:   <results_dir>/<basin>/runs/<EVENT>_<tag>SLR/adaptation/<post|pre>/<strategy>/flood_metrics.csv
+Writes 90_EF_plot_risk_reduction_<EVENT>.png and .csv to
+<results_dir>/<basin>/figures/analysis/ (<EVENT>_<families> if given on the command line).
 """
 
 import sys
@@ -42,11 +48,30 @@ BASIN_ID = "123"
 EVENT = "coast_100"  # flood event without the SLR tag
 SLR_LEVELS = [0.1, 0.2, 0.3, 0.5, 1.0]  # m, global SLR
 FAMILIES = [
-    "accommodate_raise",
-    "retreat_dest",
-]  # x order; protect_closed_fixed also works
-CLASSES = {"low": "Low-resource", "known": "Current known", "innov": "Innovative"}
-HIGHLIGHT = ["low", "known"]  # classes with the green band; others faded by FADE
+    "accommodate_raise"
+    # "retreat_dest",
+]  # x order; protect_closed_fixed and protect_closed_combi also work
+
+CLASSES = {
+    "raise": "Urban raising",
+    "retreat": "Retreat",
+    "low": "Low-resource",
+    "known": "Current known",
+    "innov": "Innovative",
+    "pump600": "Pumps 600 m³/s",
+    "pump1200": "Pumps 1200 m³/s",
+    "pumpmax": "Pumps at max river discharge",
+}
+
+# family -> group of its classes that are steps, not feasibility classes
+STEP_GROUPS = {"accommodate_raise": "raise", "retreat_dest": "retreat"}
+
+# families modelled with SFINCS (pre method); classes are <group>_<step>
+PRE_FAMILIES = ["protect_closed_combi"]
+
+# classes with the green band; others faded by FADE
+HIGHLIGHT = ["raise", "retreat", "low", "known", "pump600", "pump1200", "pumpmax"]
+
 FADE = 0  # how far the other classes are blended to white (0 = not, 1 = white)
 TARGET_PCT = 70  # acceptable residual exposure: dashed line and shaded band above it
 METRIC = "urban_exposed_km2"
@@ -80,6 +105,12 @@ def strategy_labels(strategies_yml, runs_dir):
                     "delta": "Retreat\n(to safer land)",
                     "outside": "Retreat\n(out of delta)",
                 }.get(dest, f"Retreat\n({dest})")
+                share = m["retreat"].get("outside_share", 0)
+                if share:
+                    labels[name] = f"Safer land +\nup to {share:.0%}\nleave delta"
+            elif fam in PRE_FAMILIES:
+                up = m["coastal_levee"]["raise_by"]
+                labels[name] = f"Levee\n+{up:g} m" if up else "Current\nlevee"
             elif "coastal_levee" in m:
                 design = slr_scenario_name(EVENT, entry["design_slr_m"])
                 crest = max_boundary_level(runs_dir, design)
@@ -97,6 +128,12 @@ def max_boundary_level(runs_dir, scenario):
     return float(bzs[:, 1:].max())
 
 
+def max_river_discharge(runs_dir, scenario):
+    """Return the max total river discharge [m3/s] of a run's sfincs.dis."""
+    dis = np.atleast_2d(np.loadtxt(runs_dir / scenario / "sfincs" / "sfincs.dis"))
+    return float(dis[:, 1:].sum(axis=1).max())
+
+
 def load_reductions(runs_dir):
     """Return one row per SLR level and class strategy with its exposure reduction."""
     rows = []
@@ -108,12 +145,20 @@ def load_reductions(runs_dir):
             continue
         base = float(pd.read_csv(base_csv)[METRIC].iloc[0])
         for fam in FAMILIES:
-            post = runs_dir / scenario / "adaptation" / "post"
-            for csv in sorted(post.glob(f"{fam}_*/flood_metrics.csv")):
+            method = "pre" if fam in PRE_FAMILIES else "post"
+            folder = runs_dir / scenario / "adaptation" / method
+            for csv in sorted(folder.glob(f"{fam}_*/flood_metrics.csv")):
                 r = pd.read_csv(csv).iloc[0]
+                if fam in PRE_FAMILIES:  # pre metrics have no class columns
+                    cls = csv.parent.name[len(fam) + 1 :]
+                    r["strategy"], r["strategy_class"] = csv.parent.name, cls
+                    r["feasibility_class"] = cls.split("_")[0]
                 if "strategy_class" not in r:
                     continue  # not a class strategy (e.g. a scale family sharing the prefix)
                 adapted = float(r[METRIC])
+                group = r["feasibility_class"]
+                if fam in STEP_GROUPS and group not in CLASSES:
+                    group = STEP_GROUPS[fam]
                 rows.append(
                     dict(
                         slr_m=slr,
@@ -121,7 +166,7 @@ def load_reductions(runs_dir):
                         family=fam,
                         strategy=r["strategy"],
                         strategy_class=r["strategy_class"],
-                        group=r["feasibility_class"],
+                        group=group,
                         mean_discharge_m3s=r.get("mean_discharge_m3s", np.nan),
                         unadapted_km2=base,
                         adapted_km2=adapted,
@@ -129,7 +174,7 @@ def load_reductions(runs_dir):
                     )
                 )
     if not rows:
-        raise FileNotFoundError(f"no post results for {FAMILIES} under {runs_dir}")
+        raise FileNotFoundError(f"no results for {FAMILIES} under {runs_dir}")
     d = pd.DataFrame(rows)
     out = ~d.group.isin(list(CLASSES))
     for s in sorted(set(d.strategy[out])):
@@ -187,7 +232,7 @@ def dot_offsets(values):
     return offsets
 
 
-def plot(d, labels, out):
+def plot(d, labels, out, max_discharge=None):
     """Dot-stem chart: reduction per strategy at each SLR, grouped by class."""
     from src.plots import save_figure  # GIS imports; not needed for the tables
 
@@ -204,6 +249,8 @@ def plot(d, labels, out):
             ax.fill_between(
                 [left, right], TARGET_PCT, top, color=BAND_GREEN, zorder=0, lw=0
             )
+    if lo < 0:
+        ax.axhline(0, color=AXIS, lw=1, zorder=1)  # below: worse than no action
     ax.axhline(TARGET_PCT, color=TARGET_GREEN, ls="--", lw=1.2, zorder=1)
     ax.text(
         xmax - 0.05,
@@ -267,7 +314,15 @@ def plot(d, labels, out):
     ax.set_ylabel(
         "Effectiveness (% less urban exposure than no action)", color=INK, fontsize=9
     )
-    ax.set_xlabel("Resources required  →", color=INK, fontsize=9, labelpad=8)
+    families = set(d.family)
+    xlabel = "Resources required  →"
+    if families == {"accommodate_raise"}:
+        xlabel = "Height urban areas are raised  →"
+    elif families == {"retreat_dest"}:
+        xlabel = "Extent of retreat  →"
+    elif families == {"protect_closed_combi"}:
+        xlabel = "Coastal levee raise, per pump capacity  →"
+    ax.set_xlabel(xlabel, color=INK, fontsize=9, labelpad=8)
     ax.grid(axis="y", color=GRID, lw=0.8, zorder=0)
     ax.set_axisbelow(True)
     for side in ("top", "right"):
@@ -288,6 +343,7 @@ def plot(d, labels, out):
             label=f"{s:g} m",
         )
         for s, c in zip(SLR_LEVELS, SLR_COLOURS)
+        if s in set(d.slr_m)
     ]
     leg = ax.legend(
         handles=handles,
@@ -302,10 +358,23 @@ def plot(d, labels, out):
     plt.setp(leg.get_texts(), color=INK)
 
     q = d.mean_discharge_m3s.dropna()
-    note = (
-        "Home elevation: same raise at every sea level. Retreat: people flooded at that sea level "
-        "move, as many as fit\non land still dry at that level. Post-processed, no SFINCS re-run."
-    )
+    note = ""
+    if "accommodate_raise" in families:
+        note += "Urban elevation: same raise at every sea level. "
+    if "retreat_dest" in families:
+        note += (
+            "Retreat: urban area flooded at that sea level moves, as much as fits "
+            "on land still dry at that level.\n"
+            "Up to x% leave delta: share of the flooded urban area that may leave "
+            "once the dry land is full. "
+        )
+    if "protect_closed_combi" in families:
+        note += "River mouth closed, river water pumped out; re-run with SFINCS."
+        if max_discharge:
+            note += f" Max river discharge in this event: {max_discharge:.0f} m³/s."
+        note += "\nBelow 0: more urban area flooded than with no action. "
+    if families - set(PRE_FAMILIES):
+        note += "Post-processed, no SFINCS re-run."
     if len(q):
         own = d.group[d.mean_discharge_m3s.notna()].iloc[0]
         note += (
@@ -319,16 +388,24 @@ def plot(d, labels, out):
 
 def main():
     """Tabulate and plot the exposure reduction of the class strategies."""
+    quantity = EVENT
+    if sys.argv[1:]:
+        FAMILIES[:] = sys.argv[1:]
+        quantity = "_".join([EVENT, *FAMILIES])
     runs_dir = site_path("results_dir") / BASIN_ID / "runs"
     d = load_reductions(runs_dir)
     labels = strategy_labels(
         REPO_ROOT / "config" / "adaptation_strategies.yml", runs_dir
     )
-    csv = analysis_path(BASIN_ID, __file__, f"{EVENT}.csv")
-    png = analysis_path(BASIN_ID, __file__, f"{EVENT}.png")
+    d = d[d.strategy.isin(labels)]  # only strategies still in the yml
+    csv = analysis_path(BASIN_ID, __file__, f"{quantity}.csv")
+    png = analysis_path(BASIN_ID, __file__, f"{quantity}.png")
     d.round(3).to_csv(csv, index=False)
     print(d.round(1).to_string(index=False))
-    plot(d, labels, png)
+    q_max = None
+    if set(d.family) & set(PRE_FAMILIES):
+        q_max = max(max_river_discharge(runs_dir, sc) for sc in set(d.scenario))
+    plot(d, labels, png, max_discharge=q_max)
     print(f"\nWrote {png}\n  and {csv}")
 
 

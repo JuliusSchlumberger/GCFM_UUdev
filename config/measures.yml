@@ -98,6 +98,10 @@ adaptation_measures:
         max: null
         type: bool
         required_for: []
+      raise_by: # [m] on top of today's crest, with elevation: current_protection and merge: false
+        min: 0
+        max: 10
+        required_for: []
 
   # Protect-closed
   coastal_levee:
@@ -115,6 +119,10 @@ adaptation_measures:
         min: null
         max: null
         type: bool
+        required_for: []
+      raise_by: # [m] on top of today's crest, with elevation: current_protection and merge: false
+        min: 0
+        max: 10
         required_for: []
 
   urban_raising:
@@ -144,4 +152,8 @@ adaptation_measures:
       densification: # [-] extra urban area a km2 of dry urban land takes in (destination urban / delta)
         min: 0
         max: 5
+        required_for: []
+      outside_share: # [-] share of the flooded urban area that may leave the delta once the dry land is full
+        min: 0
+        max: 1
         required_for: []

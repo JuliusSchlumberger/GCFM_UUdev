@@ -1,4 +1,4 @@
-"""Smoke tests for the table helpers in analysis/fixed_class_reduction.py."""
+"""Smoke tests for the table helpers in analysis/EF_plot_risk_reduction.py."""
 
 import sys
 from pathlib import Path
@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
 
-import fixed_class_reduction as fcr  # noqa: E402
+import EF_plot_risk_reduction as fcr  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -71,6 +71,46 @@ def test_load_reductions(runs, monkeypatch):
     assert red["retreat_dest_known", 1.0] == pytest.approx(75)
     assert red["protect_closed_fixed_crest0SLR", 1.0] == pytest.approx(0)
     assert set(d.group) == {"low", "known", "innov"}
+
+
+def test_steps_of_a_family_form_one_group(runs, monkeypatch):
+    monkeypatch.setattr(fcr, "SLR_LEVELS", [0.1])
+    _write(
+        runs
+        / "coast_100_01SLR/adaptation/post/accommodate_raise_1p5/flood_metrics.csv",
+        strategy="accommodate_raise_1p5",
+        strategy_class="1p5",
+        feasibility_class="1p5",
+        urban_exposed_km2=20.0,
+    )
+    _write(
+        runs
+        / "coast_100_01SLR/adaptation/post/retreat_dest_delta_25out/flood_metrics.csv",
+        strategy="retreat_dest_delta_25out",
+        strategy_class="delta_25out",
+        feasibility_class="delta_25out",
+        urban_exposed_km2=20.0,
+    )
+    d = fcr.load_reductions(runs).set_index("strategy")
+    assert d.group["accommodate_raise_1p5"] == "raise"
+    assert d.group["retreat_dest_delta_25out"] == "retreat"
+    assert d.group["accommodate_raise_low"] == "low"
+
+
+def test_modelled_family_read_from_pre_and_grouped_by_pump(runs, monkeypatch):
+    monkeypatch.setattr(fcr, "SLR_LEVELS", [0.1])
+    monkeypatch.setattr(fcr, "FAMILIES", ["protect_closed_combi"])
+    pre = runs / "coast_100_01SLR/adaptation/pre"
+    for cls, km2 in (("pump600_0p0", 110.0), ("pumpmax_2p0", 5.0)):
+        _write(
+            pre / f"protect_closed_combi_{cls}" / "flood_metrics.csv",
+            urban_exposed_km2=km2,
+        )
+    d = fcr.load_reductions(runs).set_index("strategy")
+    low, top = "protect_closed_combi_pump600_0p0", "protect_closed_combi_pumpmax_2p0"
+    assert d.group.to_dict() == {low: "pump600", top: "pumpmax"}
+    assert d.reduction_pct[low] == pytest.approx(-10)  # worse than no action
+    assert d.reduction_pct[top] == pytest.approx(95)
 
 
 def test_infeasible_left_out(runs, monkeypatch):
