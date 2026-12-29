@@ -47,7 +47,6 @@ from src.figure_style import (
     map_projection,
     panel_letters,
     style_context,
-    warning_footnote,
     write_caption,
 )
 from src.figure_style import save_figure as save_figure_deliverable
@@ -282,30 +281,6 @@ _SAVE_ATTEMPTS = 5
 _SAVE_RETRY_WAIT_S = 1.0
 # Errnos of a transient Windows file lock; any other OSError (ENOSPC, ...) is final.
 _LOCK_ERRNOS = (errno.EINVAL, errno.EACCES)
-
-
-def stamp_unstable(png_path: str | Path, note: str) -> None:
-    """Overlay a red warning banner on a saved figure of an unstable SFINCS run."""
-    img = plt.imread(str(png_path))
-    h, w = img.shape[:2]
-    dpi = 100
-    fig = plt.figure(figsize=(w / dpi, h / dpi), dpi=dpi)
-    ax = fig.add_axes((0, 0, 1, 1))
-    ax.imshow(img)
-    ax.set_axis_off()
-    ax.text(
-        0.5,
-        0.985,
-        note,
-        transform=ax.transAxes,
-        ha="center",
-        va="top",
-        fontsize=max(10, w // 70),
-        color="white",
-        fontweight="bold",
-        bbox=dict(boxstyle="round,pad=0.4", fc="#c0392b", ec="none"),
-    )
-    save_figure(fig, png_path, dpi=dpi)
 
 
 def save_figure(fig, output_path, *, close: bool = True, **savefig_kwargs) -> None:
@@ -622,7 +597,6 @@ def plot_run_forcing(
     output_path: str | Path,
     basin_id: str,
     run_label: str,
-    unstable_note: str | None = None,
     coastal_crest_m: float | None = None,
     coastal_protection_rp_yr: float | None = None,
     river_protection_m3s: np.ndarray | None = None,
@@ -723,8 +697,6 @@ def plot_run_forcing(
         axes[1].set_xlabel("Time since model start (days)")
         axes[1].set_xlim(0.0, end_day)
         panel_letters(axes)
-        if unstable_note:
-            warning_footnote(fig, unstable_note)
         save_figure_deliverable(fig, output_path)
         plt.close(fig)
 
@@ -765,8 +737,7 @@ def plot_run_forcing(
         + wl_text
         + "\n(b) River discharge (orange): "
         + q_text
-        + "\nTime in days since the model start (tstart), up to its end (tstop)."
-        + (f"\nWarning: {unstable_note}" if unstable_note else ""),
+        + "\nTime in days since the model start (tstart), up to its end (tstop).",
     )
 
 
@@ -1150,7 +1121,10 @@ def plot_network_edits(
             layout="constrained",
         )
         gs = fig.add_gridspec(1, 2, width_ratios=[1.3, 1.0])
-        ax_map = fig.add_subplot(gs[0], projection=map_projection(utm))
+        ax_map = fig.add_subplot(
+            gs[0],
+            projection=map_projection(utm, (x_lim[0], y_lim[0], x_lim[1], y_lim[1])),
+        )
         ax_w = fig.add_subplot(gs[1])
         land = gpd.read_file(land_polygons_path).to_crs(utm)
         draw_land(ax_map, land.clip((x_lim[0], y_lim[0], x_lim[1], y_lim[1])), zorder=0)
@@ -2428,7 +2402,11 @@ def _model_map_figure(model_crs, frame_bounds, pad_frac: float = 0.03):
             map_figure_height_mm(x_lim[1] - x_lim[0], y_lim[1] - y_lim[0])
         ),
         layout="constrained",
-        subplot_kw={"projection": map_projection(model_crs)},
+        subplot_kw={
+            "projection": map_projection(
+                model_crs, (x_lim[0], y_lim[0], x_lim[1], y_lim[1])
+            )
+        },
     )
     return fig, ax, x_lim, y_lim
 
@@ -2465,15 +2443,13 @@ def plot_max_inundation_map(
     basin_id: str = "",
     run_label: str = "",
     hmin_m: float | None = None,
-    unstable_note: str | None = None,
 ) -> None:
     """Plot max inundation depth of a SFINCS run in the model CRS, with land, rivers and domain.
 
     da_hmax (postprocessing.compute_max_inundation) uses NaN for dry or
     outside the land domain and must carry a CRS; domain_poly is in WGS84.
     hmin_m (the wet threshold da_hmax was made with) only goes into the
-    caption. unstable_note is written as a red footnote. Writes PNG, PDF and
-    the caption file.
+    caption. Writes PNG, PDF and the caption file.
     """
     model_crs = da_hmax.raster.crs
     # North-up in the model CRS, max-aggregated to the plot resolution.
@@ -2514,8 +2490,6 @@ def plot_max_inundation_map(
                 ),
             ],
         )
-        if unstable_note:
-            warning_footnote(fig, unstable_note)
         save_figure_deliverable(fig, output_path)
         plt.close(fig)
 
@@ -2529,8 +2503,7 @@ def plot_max_inundation_map(
         "Light grey: dry land; white: sea. "
         "Black line: model domain; steel-blue lines: river network. "
         f"Map in the model CRS ({model_crs.to_string() if model_crs else 'unknown'}); "
-        "light grey lines: longitude/latitude graticule (degrees); scale bar in the lower left."
-        + (f"\nWarning: {unstable_note}" if unstable_note else ""),
+        "light grey lines: longitude/latitude graticule (degrees); scale bar in the lower left.",
     )
 
 

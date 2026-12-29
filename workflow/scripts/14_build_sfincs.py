@@ -304,7 +304,8 @@ else:
     log.info("Initial conditions: forwarding skeleton's own spatially-varying inifile")
 
 # ── water-level boundary forcing (surge) ──
-# Each station is matched to the nearest boundary cell (mask=2) within the buffer.
+# Stations keep their own coordinates; SFINCS interpolates each boundary cell
+# (mask=2) from its two nearest stations.
 if forcing_mode == "river_only":
     sf.water_level.create_boundary_points_from_mask(
         bnd_dist=flat_boundary_point_spacing_m

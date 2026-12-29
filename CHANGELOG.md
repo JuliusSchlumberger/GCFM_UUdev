@@ -3,6 +3,32 @@
 Newest changes first. See `docs/methods.md` for the current description of how
 the pipeline works; this file only describes *what changed and why*.
 
+# 2026-12-29: unstable flags removed, logs under results_dir, analysis mouths at round 1's sea levels (- JS)
+
+> **⚠ KIARA, PLEASE REVIEW:** rules 17b/17c (adaptation pre and post): `flood_metrics.csv` loses the columns `unstable` and `spinup_unstable`, so `metrics_comparison.csv` (rule 18) does too. The post inundation-ratio figure no longer gets a red "Check stability" banner. Adaptation logs move to `<results_dir>/{basin_id}/logs/runs/{scenario}/adaptation/`.
+
+- **Unstable flags (TODO X64):** an unstable or unsettled spin-up, event or adaptation run stops its rule, so the flags, banners and footnotes for unstable runs could never fire.
+  - Removed: `src.sfincs_run.stability_note`, `src.plots.stamp_unstable`, `src.figure_style.{run_stability_path, unstable_flood_maps, unstable_metric_rows, flag_unstable, warning_footnote}`, and the `unstable_note` argument of `plot_run_forcing` and `plot_max_inundation_map`.
+  - Their uses are gone from rules 16 and 17c and from `analysis/{flood_map_attribution, pre_post_floodmap, pre_post_heatmap, pre_post_response_figures, redraw_pipeline_figures}.py`.
+  - `stability_metrics` returns `max_swing_m` and `alpha` only, so `flood_metrics.csv` loses `unstable` and `spinup_unstable`. Nothing ever wrote `spinup_unstable` to stability.csv.
+  - `stability.csv` keeps its `unstable` column: rules 13a and 15 stop on it.
+- **Logs (TODO B85):** every rule logs to `<results_dir>/{basin_id}/logs/` (same layout below it as the repo's `logs/{basin_id}/` before), and the analysis-suite rules to `<results_dir>/logs/analysis_suite/`. A run on another `results_dir` no longer overwrites the logs of the first. The run report reads the basin's logs from there (new rule-20 param `logs_root`); docs/running.md says where. The repo's `logs/` stays as it is and is no longer written.
+- **gvf_gap.py dropped (TODO B91):** it read round 1's `sfincs_map.nc`, which round 1 writes only under `crest_source: round1`, so on current runs it had nothing to read. The GVF vs round 1 comparison stays in rule 11 under `crest_source: round1`: `round1/gvf_nodes.csv` (GVF level beside SFINCS `zsmax_m` and `zs_end_m` per node), `gvf_summary.json` and `gvf_weir_edges.csv`. Only the per-reach gap table and scatter of the script go. `_basin_inputs.map_cells`, used by it alone, is removed; docs/river_depth_gvf.md cites `gvf_nodes.csv` for the gap numbers.
+- **Analysis mouth levels (TODO B80):** `analysis/surface_options.py` now gives each sea mouth rule 11's GVF sea level: the held level of the closest round-1 sea forcing point, from round 1's `sfincs.bnd`/`sfincs.bzs` without the river exits (`_basin_inputs.mouth_sea_levels_m`, replacing `calibration_sea_level_m`). Before, every mouth got the highest station storm tide. On 1248635 the 6 mouths get 4.71, 4.71, 3.77, 3.77, 3.77, 3.62 m, identical to rule 11's "GVF sea ends" log line; before, all 6 had 4.76 m, so the levels drop by 0.05 to 1.14 m. The figure was not redrawn.
+- **Effect:** no model output changes. Rules 16, 17b and 17c write two fewer metrics columns once they rerun. Changed log paths alone do not rerun a job.
+- **Checks:** pytest 639 passed (two tests of the removed banner and spin-up flag dropped, one test of the metrics columns added); code health OK (124 files); ruff on the 17 changed Python files 195 → 192 (fewer F821 `snakemake`); dry runs on Ebro: preprocess 15, build 24 (baseline), analysis_suite 38.
+
+# 2026-12-29: TODO triage; map frames past the UTM zone edge, report and log fixes (- JS)
+
+- **TODO.md:** 18 rows removed. Done or superseded: B22 (shapely warning absent from all 9 latest rule-07a logs), B26, B32, B32b, B33, B35, B40, B42, B51, B63, B64, B65. Fixed here: B29, B57, B76, B86, B89. B59 merged into B87; B86's GVF split and pass-count reporting moved to B81.
+- **Maps (B89):** `src.figure_style.map_projection(crs, frame_bounds)` widens the cartopy projection's bounds to the map frame. `ccrs.epsg` bounds a UTM projection by its zone (6°) and clips everything outside it, so the 4267691 flood maps lost the bird's-foot delta east of 90° W, and the latitude labels were drawn along the zone edge inside the frame. Both map callers in `src.plots` (model maps, network-edit map) pass their frame. Checked: a point at 89.2° W, 29.2° N lies outside the old projection's domain and inside the new one. Basins inside one zone draw the same maps as before.
+- **Run report (B86):** the rows "bifurcation split" and "round 1 steady" appear only when rule 11 runs SFINCS round 1 (`crest_source: round1`). With `crest_source: gvf` they said "no bifurcation on the seeds' paths" and "steady_check.csv not written" in every report.
+- **Stale unstable map (B57):** `run_sfincs_subprocess` deletes a `sfincs_map.unstable.nc` from an earlier failed run before SFINCS starts.
+- **Rule 11 log (B76):** the round summary "Period max water level (cross-section)" ignores cross-sections outside the mesh (it printed nan) and says how many have no level.
+- **Comment (B29):** rule 14 says that stations keep their own coordinates and SFINCS interpolates each boundary cell from its two nearest stations.
+- **Effect:** no model output changes. Rule 20 reruns once under the params trigger.
+- **Checks:** pytest 640 passed; code health OK (124 files); ruff on the 6 changed Python files 136 before and after; dry-run Ebro build 24 jobs.
+
 # 2026-12-26: coast band of the mesh narrowed from 500 to 200 m (- JS)
 
 - **Change:** `sfincs.mesh.coast_band_half_width_m` in `config/config.yml` 500 -> 200: the 100 m coast cells reach 200 m either side of the sea's edge.

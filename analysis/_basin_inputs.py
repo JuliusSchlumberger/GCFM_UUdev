@@ -214,35 +214,28 @@ def read_json(path: Path) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def calibration_sea_level_m(basin_id: str) -> float:
-    """Return rule 11's calibration sea level: the highest station storm tide at the FLOPROS coastal RP."""
-    import xarray as xr
-    from src.surge import storm_tide_at_rp_interpolated
+def mouth_sea_levels_m(basin_id: str, net, mouths) -> dict[int, float]:
+    """Return rule 11's GVF sea level per mouth node: the closest round-1 sea forcing point's held level.
 
-    rp = read_json(basin_paths(basin_id)["protection_levels"]).get(
-        "surge_protection_rp_yr"
+    Round 1's sfincs.bnd/bzs, river exit points left out, level at the last bzs time.
+    """
+    from src.gvf_network import idw_levels
+    from src.river_exit import read_sea_bzs, sea_bnd_indices
+
+    round1 = basin_paths(basin_id)["round1"]
+    bnd = np.loadtxt(round1 / "sfincs.bnd", ndmin=2)[:, :2]
+    sea_xy = bnd[sea_bnd_indices(round1, len(bnd))]
+    held_m = read_sea_bzs(round1)[-1, 1:]
+    mouths = sorted(int(m) for m in mouths)
+    levels = idw_levels(
+        np.asarray(net.node_x)[mouths],
+        np.asarray(net.node_y)[mouths],
+        sea_xy[:, 0],
+        sea_xy[:, 1],
+        held_m,
+        1,
     )
-    rp = float(rp) if rp is not None and np.isfinite(float(rp)) else None
-    if rp is None:
-        return calm_sea_level_m(basin_id)
-    with xr.open_dataset(
-        basin_paths(basin_id)["surge_forcing"], decode_times=False
-    ) as ds:
-        return float(np.max(storm_tide_at_rp_interpolated(ds, rp)))
-
-
-def map_cells(map_path) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Return (x, y, zs[time, cell], time_s) of a SFINCS sfincs_map.nc, per active mesh cell."""
-    from src.sfincs_map import model_mesh, read_map
-
-    cells = np.flatnonzero(model_mesh(Path(map_path).parent).active)
-    zs = read_map(map_path, "zs", cells, decode_times=False)
-    return (
-        zs["x"].values,
-        zs["y"].values,
-        zs.values.astype(float),
-        zs[zs.dims[0]].values.astype(float),
-    )
+    return dict(zip(mouths, levels.tolist()))
 
 
 def raster_at(path, x: np.ndarray, y: np.ndarray, crs=None) -> np.ndarray:

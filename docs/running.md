@@ -241,7 +241,7 @@ One line per check, worst first: FAIL beyond its limit, NEAR within
 
 | stage | check | limit (config) |
 |---|---|---|
-| calibration | bifurcation split: worst \|SFINCS - routed share\| per bifurcation, round 1 | none (INFO) |
+| calibration | bifurcation split: worst \|SFINCS - routed share\| per bifurcation, round 1 (both calibration rows only with `crest_source: round1`) | none (INFO) |
 | calibration | round 1 steady: largest rise of a centreline cell still to come at the run end, extrapolated from the last three window means | `steady_check.tol_m` |
 | spin-up | level swing, steady (level change), length | `alpha_reversal_max_m`, `steady_check.tol_m`, `spinup.max_days` |
 | event | level swing on the river network, per scenario | `alpha_reversal_max_m` |
@@ -249,9 +249,10 @@ One line per check, worst first: FAIL beyond its limit, NEAR within
 | boundary | upstream distance: forcing point beyond the sea's influence, per forcing point; GVF at SWL_ext, GVF at each target's storm tide, and the SFINCS event of each target with the river at Mean (`analysis/upstream_boundary.py`) | `testing.upstream_boundary_check` |
 | metrics | flood extent per scenario; compound volume >= its river and coastal counterparts; more SLR >= less SLR | none |
 
-Below the checks, every distinct warning in the basin's logs, with library
+Below the checks, every distinct warning in the basin's logs
+(`<results_dir>/{basin_id}/logs/`), with library
 noise matching `run_report.log_ignore` left out. Rules that must stop on a
-failed check (unstable runs, bifurcation splits) still stop on their own; the
+failed check (unstable or unsettled runs) still stop on their own; the
 report never fails.
 
 ### Figures

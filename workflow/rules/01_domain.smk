@@ -12,6 +12,6 @@ rule determine_model_domain:
         delta_buffer_m = config["domain"]["delta_buffer_m"],
     threads: rule_threads("determine_model_domain")
     log:
-        "logs/{basin_id}/01_determine_model_domain.log"
+        results_path("{basin_id}/logs/01_determine_model_domain.log")
     script:
         "../scripts/01_determine_model_domain.py"

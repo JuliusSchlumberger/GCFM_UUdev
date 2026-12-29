@@ -28,6 +28,6 @@ rule build_adaptation_lines:
         closure                    = config["adaptation"]["lines"],
     threads: rule_threads("build_adaptation_lines")
     log:
-        "logs/{basin_id}/12c_build_adaptation_lines.log"
+        results_path("{basin_id}/logs/12c_build_adaptation_lines.log")
     script:
         "../scripts/12c_build_adaptation_lines.py"

@@ -731,10 +731,13 @@ def _run_calibration_round(round_label: str, round_root: Path):
             period_max_zs, _read_cross_section_period_max_zs(round_root)
         )
         end_hr, chunk = next_hr, chunk + 1
+    # Cross-sections outside the mesh have no level.
+    n_nan = int(np.isnan(period_max_zs).sum())
     log.info(
-        f"[{round_label}] Period max water level (cross-section): min={period_max_zs.min():.3f} m, "
-        f"max={period_max_zs.max():.3f} m, median={np.median(period_max_zs):.3f} m "
-        f"(over {end_hr:.0f} h, {chunk} run(s))"
+        f"[{round_label}] Period max water level (cross-section): "
+        f"min={np.nanmin(period_max_zs):.3f} m, max={np.nanmax(period_max_zs):.3f} m, "
+        f"median={np.nanmedian(period_max_zs):.3f} m, {n_nan} of {period_max_zs.size} "
+        f"without a level (over {end_hr:.0f} h, {chunk} run(s))"
     )
     return period_max_zs, zs, times_s, end_hr
 

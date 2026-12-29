@@ -34,6 +34,6 @@ rule build_sfincs:
         spin_up_root       = lambda wildcards: os.path.dirname(spinup_path(wildcards.basin_id, wildcards.scenario, RST_FNAME)),
     threads: rule_threads("build_sfincs")
     log:
-        "logs/{basin_id}/runs/{scenario}/14_build_sfincs.log"
+        results_path("{basin_id}/logs/runs/{scenario}/14_build_sfincs.log")
     script:
         "../scripts/14_build_sfincs.py"

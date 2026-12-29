@@ -44,6 +44,6 @@ rule prepare_landuse:
     resources:
         raw_io=1,
     log:
-        "logs/{basin_id}/05_prepare_landuse.log"
+        results_path("{basin_id}/logs/05_prepare_landuse.log")
     script:
         "../scripts/05_prepare_landuse.py"

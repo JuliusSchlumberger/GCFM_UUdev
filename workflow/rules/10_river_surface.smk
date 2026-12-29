@@ -42,6 +42,6 @@ rule river_surface:
         gebco_max_depth_m = config["terrain"]["gebco_max_depth_m"],
     threads: rule_threads("river_surface")
     log:
-        "logs/{basin_id}/10_river_surface.log"
+        results_path("{basin_id}/logs/10_river_surface.log")
     script:
         "../scripts/10_river_surface.py"

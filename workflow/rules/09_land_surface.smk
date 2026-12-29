@@ -37,6 +37,6 @@ rule grid_align_landuse:
         resolution_m = lambda wildcards: grid_resolution_m(wildcards.basin_id),
     threads: rule_threads("grid_align_landuse")
     log:
-        "logs/{basin_id}/09_land_surface.log"
+        results_path("{basin_id}/logs/09_land_surface.log")
     script:
         "../scripts/09_land_surface.py"

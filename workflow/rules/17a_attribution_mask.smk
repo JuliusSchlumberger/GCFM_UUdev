@@ -25,5 +25,5 @@ rule attribution_mask:
         reference_root  = lambda wildcards: calibration_reference_root(wildcards.basin_id),
         hmin = config["metrics"]["hmin"],
     threads: rule_threads("attribution_mask")
-    log: "logs/{basin_id}/runs/{scenario}/17a_attribution_mask.log"
+    log: results_path("{basin_id}/logs/runs/{scenario}/17a_attribution_mask.log")
     script: "../scripts/17a_attribution_mask.py"

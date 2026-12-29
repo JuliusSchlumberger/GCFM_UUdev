@@ -36,6 +36,6 @@ rule run_event:
         run_label                  = lambda wildcards: run_label(wildcards.scenario),
     threads: rule_threads("run_event")
     log:
-        "logs/{basin_id}/runs/{scenario}/15_run_event.log"
+        results_path("{basin_id}/logs/runs/{scenario}/15_run_event.log")
     script:
         "../scripts/15_run_event.py"

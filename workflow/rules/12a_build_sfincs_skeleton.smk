@@ -70,6 +70,6 @@ rule build_sfincs_skeleton:
         mouth_section_margin_m = config["sfincs"]["observation_points"]["mouth_section_margin_m"],
     threads: rule_threads("build_sfincs_skeleton")
     log:
-        "logs/{basin_id}/12a_build_sfincs_skeleton.log"
+        results_path("{basin_id}/logs/12a_build_sfincs_skeleton.log")
     script:
         "../scripts/12a_build_sfincs_skeleton.py"

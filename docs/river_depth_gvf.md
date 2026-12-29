@@ -75,7 +75,7 @@ the same bed:
 
 **With advection off** (rules 11 and 12a, `sfincs.advection: 0`), the median
 gap is 0.33 m (Ebro, per-reach medians 0.06–0.51 m, 95th percentile 0.50 m;
-`analysis/gvf_gap.py`) and 0.31 m (Chao Phraya, 101 reaches, 5th-95th
+rule 11 round 1's `gvf_nodes.csv`, `zs_end_m - gvf_level_m`) and 0.31 m (Chao Phraya, 101 reaches, 5th-95th
 percentile -0.36 to 0.87 m, SFINCS higher on 75 % of them), and the splits match the widths within 0.04. On the Ebro, SFINCS stands above the 1D level
 everywhere, and the gap grows upstream: 0.06–0.12 m on the three lowest reaches,
 0.25 m on the next, 0.42–0.51 m on the four upper reaches up to the inflow. On the Chao Phraya

@@ -21,6 +21,6 @@ rule get_protection_levels:
     resources:
         raw_io=1,
     log:
-        "logs/{basin_id}/03_protection_levels.log"
+        results_path("{basin_id}/logs/03_protection_levels.log")
     script:
         "../scripts/03_get_protection_levels.py"

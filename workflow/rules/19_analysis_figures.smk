@@ -63,7 +63,7 @@ rule analysis_preprocess:
         min_channel_width_m    = config["river_processing"]["min_channel_width_m"],
     threads: rule_threads("analysis_preprocess")
     log:
-        "logs/{basin_id}/19a_analysis_preprocess.log"
+        results_path("{basin_id}/logs/19a_analysis_preprocess.log")
     script:
         "../scripts/19a_analysis_preprocess.py"
 
@@ -117,7 +117,7 @@ rule analysis_calibration:
         animation_fps              = config["sfincs"]["sanity_checks"]["animation_fps"],
     threads: rule_threads("analysis_calibration")
     log:
-        "logs/{basin_id}/19b_analysis_calibration.log"
+        results_path("{basin_id}/logs/19b_analysis_calibration.log")
     script:
         "../scripts/19b_analysis_calibration.py"
 
@@ -137,6 +137,6 @@ rule analysis_run_event:
         min_inundation_depth_m = config["sfincs"]["sanity_checks"]["min_inundation_depth_m"],
     threads: rule_threads("analysis_run_event")
     log:
-        "logs/{basin_id}/runs/{scenario}/19c_analysis_run_event.log"
+        results_path("{basin_id}/logs/runs/{scenario}/19c_analysis_run_event.log")
     script:
         "../scripts/13b_sanity_checks.py"

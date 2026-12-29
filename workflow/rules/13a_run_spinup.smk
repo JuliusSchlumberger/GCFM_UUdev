@@ -46,6 +46,6 @@ rule run_spinup:
         slr = r"-?[0-9]+(\.[0-9]+)?",
     threads: rule_threads("run_spinup")
     log:
-        "logs/{basin_id}/13a_run_spinup_slr{slr}.log"
+        results_path("{basin_id}/logs/13a_run_spinup_slr{slr}.log")
     script:
         "../scripts/13a_run_spinup.py"

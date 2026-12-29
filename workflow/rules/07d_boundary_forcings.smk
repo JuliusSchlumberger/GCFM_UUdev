@@ -84,6 +84,6 @@ rule get_boundary_forcings:
     resources:
         raw_io=1,
     log:
-        "logs/{basin_id}/07d_boundary_forcings.log"
+        results_path("{basin_id}/logs/07d_boundary_forcings.log")
     script:
         "../scripts/07d_get_boundary_forcings.py"

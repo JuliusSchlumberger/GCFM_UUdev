@@ -23,6 +23,6 @@ rule clean_river_network:
         open_sea_stop        = config["river_processing"]["open_sea_stop"],
     threads: rule_threads("clean_river_network")
     log:
-        "logs/{basin_id}/08_clean_river_network.log"
+        results_path("{basin_id}/logs/08_clean_river_network.log")
     script:
         "../scripts/08_clean_river_network.py"

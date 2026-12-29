@@ -15,6 +15,6 @@ rule land_bed_level:
         skeleton_root = lambda wildcards: results_path(f"{wildcards.basin_id}/sfincs_skeleton"),
     threads: rule_threads("land_bed_level")
     log:
-        "logs/{basin_id}/12b_land_bed_level.log"
+        results_path("{basin_id}/logs/12b_land_bed_level.log")
     script:
         "../scripts/12b_land_bed_level.py"

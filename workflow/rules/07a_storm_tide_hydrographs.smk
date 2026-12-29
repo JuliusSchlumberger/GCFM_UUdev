@@ -27,7 +27,7 @@ rule select_surge_stations:
     resources:
         raw_io=1,
     log:
-        "logs/{basin_id}/07a_select_surge_stations.log"
+        results_path("{basin_id}/logs/07a_select_surge_stations.log")
     script:
         "../scripts/07a_select_surge_stations.py"
 
@@ -44,7 +44,7 @@ rule extract_gtsm_series:
     resources:
         raw_io=1,
     log:
-        "logs/{basin_id}/07b_extract_gtsm_series.log"
+        results_path("{basin_id}/logs/07b_extract_gtsm_series.log")
     script:
         "../scripts/07b_extract_gtsm_series.py"
 
@@ -65,6 +65,6 @@ rule storm_tide_hydrographs:
     resources:
         raw_io=1,
     log:
-        "logs/{basin_id}/07c_storm_tide_hydrographs.log"
+        results_path("{basin_id}/logs/07c_storm_tide_hydrographs.log")
     script:
         "../scripts/07c_storm_tide_hydrographs.py"

@@ -36,7 +36,6 @@ from src.postprocessing import (
     read_land_bed_level,
 )
 from src.sfincs_map import model_mesh
-from src.sfincs_run import read_stability, stability_note
 
 log = logging.getLogger(__name__)
 
@@ -102,24 +101,17 @@ def run_jobs(root: Path, basin_id: str, figures: Path) -> dict[str, Callable]:
         label: str,
         hmax_of: Callable,
         hmin_m: float,
-        stability: Path | None,
     ):
         def job() -> None:
             forcing_png = figures / f"20_forcing_timeseries__{label}.png"
             depth_png = figures / f"40_run_max_flood_depth__{label}.png"
-            note = (
-                stability_note(read_stability(stability))
-                if stability and stability.exists()
-                else None
-            )
             spinup = label.startswith("spinup")
-            # rule 13a labels every spin-up forcing figure "spinup" and flags it when unstable
+            # rule 13a labels every spin-up forcing figure "spinup"
             plot_run_forcing(
                 run_root,
                 forcing_png,
                 basin_id,
                 "spinup" if spinup else label,
-                unstable_note=note if spinup else None,
             )
             da_hmax, _ = hmax_of(hmin_m)
             if da_hmax is None:
@@ -133,7 +125,6 @@ def run_jobs(root: Path, basin_id: str, figures: Path) -> dict[str, Callable]:
                 basin_id=basin_id,
                 run_label=label.replace("_slr", " slr "),
                 hmin_m=hmin_m,
-                unstable_note=note,
             )
 
         return job
@@ -147,7 +138,6 @@ def run_jobs(root: Path, basin_id: str, figures: Path) -> dict[str, Callable]:
                 r, land_bed_level(r, calib / "ocean_mask_on_grid.tif"), hmin=h
             ),
             0.0,
-            None,
         )
 
     skeleton_bed = root / "sfincs_skeleton" / "land_bed_level.nc"
@@ -160,7 +150,6 @@ def run_jobs(root: Path, basin_id: str, figures: Path) -> dict[str, Callable]:
                 r, read_land_bed_level(skeleton_bed), hmin=h
             ),
             0.0,
-            spin_root / "stability.csv",
         )
 
     for run_root in sorted((root / "runs").glob("*/sfincs")):
@@ -174,7 +163,6 @@ def run_jobs(root: Path, basin_id: str, figures: Path) -> dict[str, Callable]:
                 r, read_land_bed_level(skeleton_bed), hmin=h
             ),
             float(load_config()["metrics"]["hmin"]),
-            run_root / "stability.csv",
         )
     return jobs
 

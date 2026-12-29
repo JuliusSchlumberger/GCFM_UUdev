@@ -31,6 +31,6 @@ rule sanity_checks:
         slr = r"-?[0-9]+(\.[0-9]+)?",
     threads: rule_threads("sanity_checks")
     log:
-        "logs/{basin_id}/13b_sanity_checks_slr{slr}.log"
+        results_path("{basin_id}/logs/13b_sanity_checks_slr{slr}.log")
     script:
         "../scripts/13b_sanity_checks.py"

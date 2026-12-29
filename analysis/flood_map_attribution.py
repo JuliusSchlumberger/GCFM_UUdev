@@ -34,9 +34,7 @@ sys.path.insert(0, str(REPO_ROOT / "workflow"))
 from src.figure_style import (  # noqa: E402
     EVENT_STYLE,
     draw_land,
-    flag_unstable,
     land_legend_handle,
-    unstable_flood_maps,
 )
 from src.plots import draw_depth_map, read_raster_reprojected_for_plot  # noqa: E402
 
@@ -158,12 +156,6 @@ def main() -> None:
             framealpha=0.9,
         )
         fig.tight_layout()
-        flag_unstable(
-            fig,
-            unstable_flood_maps(
-                {scen: basin_root / "runs" / scen / "visuals" / "max_flood_depth.tif"}
-            ),
-        )
         out_path = analysis_path(BASIN_ID, __file__, f"flood_map_{scen}.png")
         fig.savefig(out_path, dpi=150, bbox_inches="tight")
         plt.close(fig)
@@ -229,15 +221,6 @@ def main() -> None:
 
     # fig.suptitle(f"Flood depth and source attribution by event -- basin {BASIN_ID}", fontsize=14)
     fig.tight_layout()
-    flag_unstable(
-        fig,
-        unstable_flood_maps(
-            {
-                s: basin_root / "runs" / s / "visuals" / "max_flood_depth.tif"
-                for s in SCENARIOS
-            }
-        ),
-    )
     out_path = analysis_path(BASIN_ID, __file__, "attribution_comparison.png")
     fig.savefig(out_path, dpi=150, bbox_inches="tight")
     plt.close(fig)

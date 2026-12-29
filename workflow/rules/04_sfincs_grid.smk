@@ -14,6 +14,6 @@ rule build_sfincs_grid:
         resolution_m = lambda wildcards: grid_resolution_m(wildcards.basin_id),
     threads: rule_threads("build_sfincs_grid")
     log:
-        "logs/{basin_id}/04_build_sfincs_grid.log"
+        results_path("{basin_id}/logs/04_build_sfincs_grid.log")
     script:
         "../scripts/04_build_sfincs_grid.py"

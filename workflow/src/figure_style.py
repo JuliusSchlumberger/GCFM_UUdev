@@ -182,12 +182,21 @@ def panel_letters(axes, start: int = 0, xy: tuple[float, float] = (0.0, 1.01)) -
         )
 
 
-def map_projection(crs):
-    """Return the cartopy projection of a projected CRS (pyproj/rasterio CRS or EPSG code)."""
+def map_projection(crs, frame_bounds: tuple[float, float, float, float]):
+    """Return the cartopy projection of a projected CRS, its bounds covering frame_bounds.
+
+    frame_bounds (x0, y0, x1, y1) in the CRS. cartopy bounds an EPSG projection
+    by the CRS's area of use and clips everything outside it (a UTM zone's
+    6 degrees), so a frame reaching past the zone edge would be cut there.
+    """
     import cartopy.crs as ccrs
     from pyproj import CRS
 
-    return ccrs.epsg(CRS.from_user_input(crs).to_epsg())
+    proj = ccrs.epsg(CRS.from_user_input(crs).to_epsg())
+    x0, x1, y0, y1 = proj.bounds
+    fx0, fy0, fx1, fy1 = frame_bounds
+    proj.bounds = (min(x0, fx0), max(x1, fx1), min(y0, fy0), max(y1, fy1))
+    return proj
 
 
 def map_axes(ax) -> None:
@@ -235,79 +244,6 @@ def write_caption(figure_path, text: str) -> None:
     """Write the figure's description next to it, as <figure>.txt."""
     Path(figure_path).with_suffix(".txt").write_text(
         text.strip() + "\n", encoding="utf-8"
-    )
-
-
-def run_stability_path(flood_map_tif) -> Path:
-    """Return the stability.csv of the SFINCS run a max_flood_depth.tif comes from.
-
-    Baseline maps (runs/<scenario>/visuals/) and post maps (derived from the
-    baseline run) point at runs/<scenario>/sfincs/; pre maps at their own run.
-    """
-    folder = Path(flood_map_tif).parent
-    if folder.name == "visuals":
-        return folder.parent / "sfincs" / "stability.csv"
-    if folder.parent.name == "pre":
-        return folder / "sfincs" / "stability.csv"
-    if folder.parent.name == "post":
-        return folder.parents[2] / "sfincs" / "stability.csv"
-    raise ValueError(f"not a run's max_flood_depth.tif: {flood_map_tif}")
-
-
-def unstable_flood_maps(flood_maps: dict) -> list[str]:
-    """Return the labels of {label: max_flood_depth.tif} whose run (or spin-up) is unstable.
-
-    Runs without a stability.csv (made before the check) are reported on stdout.
-    """
-    import pandas as pd
-
-    unstable = []
-    for name, tif in flood_maps.items():
-        path = run_stability_path(tif)
-        if not path.exists():
-            print(f"  stability unchecked (no {path})")
-            continue
-        row = pd.read_csv(path).iloc[0]
-        if bool(row["unstable"]) or bool(row.get("spinup_unstable", False)):
-            unstable.append(name)
-    return unstable
-
-
-def unstable_metric_rows(metrics) -> list[str]:
-    """Return 'scenario method strategy' of the unstable rows of a metrics_comparison table."""
-    if "unstable" not in metrics:
-        print("  stability unchecked (metrics without an 'unstable' column)")
-        return []
-    rows = metrics[metrics["unstable"].fillna(False).astype(bool)]
-    return [
-        " ".join(
-            str(v) for v in (r.scenario, r.method, r.strategy) if v != "no strategy"
-        )
-        for r in rows.itertuples()
-    ]
-
-
-def flag_unstable(fig, labels: list[str]) -> str | None:
-    """Write a red footnote naming the unstable SFINCS runs a figure draws on; return it."""
-    if not labels:
-        return None
-    note = "Check stability (river-network level swings): " + ", ".join(labels)
-    warning_footnote(fig, note)
-    return note
-
-
-def warning_footnote(fig, note: str) -> None:
-    """Write a red warning along the figure's bottom edge (PNG and PDF alike)."""
-    # Inside the figure's bottom edge, so saves without bbox_inches="tight" keep it.
-    fig.text(
-        0.5,
-        0.003,
-        note,
-        ha="center",
-        va="bottom",
-        color="#c0392b",
-        fontsize=9,
-        fontweight="bold",
     )
 
 

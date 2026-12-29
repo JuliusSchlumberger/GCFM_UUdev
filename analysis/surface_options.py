@@ -11,7 +11,8 @@ merged DEM and land use, SWOT levels from SWORD v17c), written to
 Per option: surface minus SWOT on observed nodes; forward check (GVF level at
 the design discharge minus the surface); share of nodes on the slope floor;
 depth median, p95 and maximum; crest height (rule 11's: the GVF level at the
-calibration discharge with the sea at the calibration storm tide, floored at the
+calibration discharge with each mouth at rule 11's GVF sea level (the closest
+round-1 sea forcing point's held level), floored at the
 coastal protection crest, plus freeboard_m) above the DEM at the river centre;
 the 1D Froude number at Q_bankfull x peak_ratio; bankfull freeboard (bank top, bank_freeboard.bank_top, minus the GVF level at
 Q_bankfull on the bed).
@@ -39,9 +40,9 @@ import xarray as xr
 from _basin_inputs import (
     DEFAULT_BASINS,
     basin_paths,
-    calibration_sea_level_m,
     calm_sea_level_m,
     load_config,
+    mouth_sea_levels_m,
     network_end_levels,
     node_class,
     pct,
@@ -150,7 +151,6 @@ def basin(basin_id: str, cfg: dict, peak_ratio: float = 1.0) -> list[dict]:
     p = basin_paths(basin_id)
     depth_net = gpd.read_file(p["rivers_depth"])
     q_calib = reach_q_dict(depth_net, depth_net["q_calib"].to_numpy(float))
-    sea_calib = calibration_sea_level_m(basin_id)
     with xr.open_dataset(p["surge_forcing"], decode_times=False) as ds:
         coastal_crest = (
             float(ds["coastal_protection_crest_m"].values)
@@ -208,14 +208,15 @@ def basin(basin_id: str, cfg: dict, peak_ratio: float = 1.0) -> list[dict]:
             mouths = {int(m) for m in bed.mouths}
             ends = network_end_levels(bed)
             # crest as rule 11 sets it: the level at the calibration discharge
-            # with the sea at the calibration storm tide, floored at the coastal crest
+            # with each mouth at its GVF sea level, floored at the coastal crest
+            sea_calib = mouth_sea_levels_m(basin_id, net, mouths)
             level_calib = forward_network(
                 net,
                 bed.bed_m,
                 bed.width_m,
                 {r: q_calib.get(r, 0.0) for r in net.reach_ids},
                 n,
-                {e: sea_calib if e in mouths else v for e, v in ends.items()},
+                {e: sea_calib.get(e, v) for e, v in ends.items()},
             )
             crest_above_dem = (
                 np.maximum(level_calib, coastal_crest) + freeboard - bed.fathom_level_m

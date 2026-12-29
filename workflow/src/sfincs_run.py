@@ -672,10 +672,15 @@ def run_sfincs_subprocess(
     subprocess only; SFINCS defaults to 1 thread when it is unset, so pass
     ``snakemake.threads`` (rule threads from config ``resources``).
     None/0 leaves the environment unchanged.
-    Raises RuntimeError on timeout or non-zero exit code.
+    Raises RuntimeError on timeout or non-zero exit code. Deletes a
+    sfincs_map.unstable.nc left in ``cwd`` by an earlier failed run.
     """
     sfincs_exe = Path(sfincs_exe).resolve()
     log.info(f"Running {label}: {sfincs_exe}")
+    stale_map = Path(cwd) / UNSTABLE_MAP_NAME
+    if stale_map.exists():
+        stale_map.unlink()
+        log.info(f"{label}: removed {stale_map} of an earlier failed run")
 
     env = None
     if n_threads:
@@ -894,47 +899,22 @@ def river_network_steady(
     }
 
 
-def stability_note(row: dict) -> str | None:
-    """Return the one-line warning stamped on figures of an unstable run, None if stable.
-
-    row: a stability.csv row (river_network_stability), optionally with
-    spinup_unstable, the verdict of the spin-up the run restarts from.
-    """
-    notes = []
-    if row.get("unstable", True):
-        notes.append(
-            f"hourly level swing {row['max_swing_m']:.2f} m on the river network "
-            f"({row['cells_over']} cells, alpha {row['alpha']:g})"
-        )
-    if not row.get("steady", True):
-        notes.append(f"spin-up not steady after {row['spinup_hr']:.0f} h")
-    if row.get("spinup_unstable", False):
-        notes.append("spin-up unstable or not steady")
-    return "Check stability: " + " | ".join(notes) if notes else None
-
-
 def read_stability(path: str | Path) -> dict:
     """Return the single row of a run's stability.csv (river_network_stability)."""
     df = pd.read_csv(path)
     if len(df) != 1:
         raise ValueError(f"{path}: expected one row, found {len(df)}")
     row = df.iloc[0].to_dict()
-    for key in ("unstable", "steady", "spinup_unstable"):
+    for key in ("unstable", "steady"):
         if key in row:
             row[key] = bool(row[key])
     return row
 
 
 def stability_metrics(path: str | Path) -> dict:
-    """Return the flood_metrics.csv columns of a run's stability.csv.
-
-    unstable is true when the run or the spin-up it restarts from is unstable.
-    """
+    """Return the flood_metrics.csv columns of a run's stability.csv."""
     row = read_stability(path)
-    spinup = bool(row.get("spinup_unstable", False))
     return {
-        "unstable": bool(row["unstable"]) or spinup,
-        "spinup_unstable": spinup,
         "max_swing_m": float(row["max_swing_m"]),
         "alpha": float(row["alpha"]),
     }

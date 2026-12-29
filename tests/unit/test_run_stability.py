@@ -8,13 +8,10 @@ import xarray as xr
 
 matplotlib.use("Agg")
 import geopandas as gpd  # noqa: E402
-import matplotlib.pyplot as plt  # noqa: E402
 from shapely.geometry import LineString  # noqa: E402
-from src.plots import stamp_unstable  # noqa: E402
 from src.sfincs_run import (  # noqa: E402
     river_network_stability,
     stability_metrics,
-    stability_note,
 )
 
 
@@ -53,14 +50,13 @@ def test_swinging_river_cell_marks_the_run_unstable(tmp_path):
     assert (s["x"], s["y"]) == (450.0, 250.0)
 
 
-def test_quiet_river_is_stable_and_has_no_note(tmp_path):
+def test_quiet_river_is_stable(tmp_path):
     run, rivers = _run_dir(tmp_path, 0.1)
     s = river_network_stability(run, rivers, 1.0)
     assert not s["unstable"]
-    assert stability_note(s | {"spinup_unstable": False}) is None
 
 
-def test_unstable_spinup_taints_the_event_metrics(tmp_path):
+def test_metrics_carry_the_swing_and_alpha(tmp_path):
     path = tmp_path / "stability.csv"
     pd.DataFrame(
         [
@@ -72,24 +68,10 @@ def test_unstable_spinup_taints_the_event_metrics(tmp_path):
                 "x": 0,
                 "y": 0,
                 "unstable": False,
-                "spinup_unstable": True,
             }
         ]
     ).to_csv(path, index=False)
-    m = stability_metrics(path)
-    assert m["unstable"] and m["spinup_unstable"]
-    assert "spin-up unstable" in stability_note(pd.read_csv(path).iloc[0].to_dict())
-
-
-def test_stamp_keeps_the_figure_size(tmp_path):
-    png = tmp_path / "fig.png"
-    fig, ax = plt.subplots(figsize=(4, 3), dpi=100)
-    ax.plot([0, 1], [0, 1])
-    fig.savefig(png, dpi=100)
-    plt.close(fig)
-    before = plt.imread(str(png)).shape[:2]
-    stamp_unstable(png, "Check stability: test")
-    assert plt.imread(str(png)).shape[:2] == before
+    assert stability_metrics(path) == {"max_swing_m": 0.1, "alpha": 0.25}
 
 
 def _settling_run(tmp_path, end_step_m):
@@ -119,10 +101,8 @@ def test_river_still_moving_at_the_end_is_not_steady(tmp_path, step_m):
     assert s["max_level_change_m"] == pytest.approx(0.2)
 
 
-def test_settled_river_is_steady_and_a_not_steady_spinup_is_noted(tmp_path):
+def test_settled_river_is_steady(tmp_path):
     from src.sfincs_run import river_network_steady
 
     run, rivers = _settling_run(tmp_path, 0.01)
     assert river_network_steady(run, rivers, 12.0, 0.05)["steady"]
-    row = {"unstable": False, "steady": False, "spinup_hr": 336.0}
-    assert "not steady after 336 h" in stability_note(row)

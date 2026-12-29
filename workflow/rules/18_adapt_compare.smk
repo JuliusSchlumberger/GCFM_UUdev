@@ -22,5 +22,5 @@ rule adapt_compare:
     output:
         comparison_csv = results_path("{basin_id}/runs/metrics_comparison.csv"),
     threads: rule_threads("adapt_compare")
-    log: "logs/{basin_id}/runs/18_adapt_compare.log"
+    log: results_path("{basin_id}/logs/runs/18_adapt_compare.log")
     script: "../scripts/18_adapt_compare.py"

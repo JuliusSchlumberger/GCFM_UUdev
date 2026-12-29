@@ -30,8 +30,11 @@ calib_root = Path(params.calib_root)
 runs_root = Path(params.runs_root)
 swing_max_m = float(params.swing_max_m)
 
-rows = bifurcation_rows(calib_root / "round1" / "bifurcation_split.csv")
-rows += calibration_steady_rows(calib_root / "round1" / "steady_check.csv", near)
+rows = []
+# crest_source gvf without verify_crests runs no SFINCS round 1: no split, no steady test.
+if params.round1_run:
+    rows += bifurcation_rows(calib_root / "round1" / "bifurcation_split.csv")
+    rows += calibration_steady_rows(calib_root / "round1" / "steady_check.csv", near)
 for tag, path in zip(params.slr_tags, inp.spinup_stability):
     rows += spinup_rows(
         Path(path), tag, swing_max_m, float(params.steady_tol_m),
@@ -67,7 +70,7 @@ rows += upstream_rows(
 )
 
 table = check_table(rows)
-logs_root = Path("logs") / basin_id
+logs_root = Path(params.logs_root)
 warnings = log_warnings(params.log_files, params.report["log_ignore"], logs_root)
 table.to_csv(out.report_csv, index=False, float_format="%.4g")
 text = format_report(basin_id, table, warnings)

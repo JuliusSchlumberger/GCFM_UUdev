@@ -45,7 +45,7 @@ rule suite_gvf_setup_basin:
     output:
         [f"{_S_DIR}/gvf_setup/{{basin_id}}/{n}" for n in ["nodes.csv", "surface_options.csv"]]
         + ([f"{_S_DIR}/gvf_setup/{{basin_id}}/froude_sfincs_{_S_RIVER}.npz"] if _S_VMAX else []),
-    log: "logs/analysis_suite/gvf_setup_{basin_id}.log"
+    log: results_path("logs/analysis_suite/gvf_setup_{basin_id}.log")
     shell: f"python analysis/gvf_setup.py compute {{wildcards.basin_id}} --river {_S_RIVER} > {{log}} 2>&1"
 
 
@@ -55,7 +55,7 @@ rule suite_gvf_setup_figures:
     output:
         _s_figures("gvf_setup", ["concept", "froude_1d", f"froude_sfincs_{_S_RIVER}", "bed_alternatives"]
                    + [f"long_profile_{b}" for b in _S_BASINS]),
-    log: "logs/analysis_suite/gvf_setup_figures.log"
+    log: results_path("logs/analysis_suite/gvf_setup_figures.log")
     shell:
         f"python analysis/gvf_setup.py figures {_S_ARGS} --river {_S_RIVER} "
         f"--fr-ok {SUITE['froude']['acceptable']} --fr-limit {SUITE['froude']['limit']} > {{log}} 2>&1"
@@ -70,7 +70,7 @@ rule suite_travel_time:
     output:
         summary = f"{_S_DIR}/travel_time/summary.csv",
         figures = _s_figures("travel_time", ["travel_time"]),
-    log: "logs/analysis_suite/travel_time.log"
+    log: results_path("logs/analysis_suite/travel_time.log")
     shell: f"python analysis/travel_time.py {_S_ARGS} --coast {_S_COAST} --river {_S_RIVER} > {{log}} 2>&1"
 
 
@@ -81,7 +81,7 @@ rule suite_upstream_boundary:
     output:
         summary = f"{_S_DIR}/upstream_boundary/summary.csv",
         figures = _s_figures("upstream_boundary", ["upstream_boundary"]),
-    log: "logs/analysis_suite/upstream_boundary.log"
+    log: results_path("logs/analysis_suite/upstream_boundary.log")
     shell: f"python analysis/upstream_boundary.py {_S_ARGS} --coast {_S_COAST} > {{log}} 2>&1"
 
 
@@ -94,7 +94,7 @@ rule suite_depth_run:
     wildcard_constraints:
         scale = r"[0-9.]+",
     threads: workflow.cores
-    log: "logs/analysis_suite/depth_run_{basin_id}_{scale}.log"
+    log: results_path("logs/analysis_suite/depth_run_{basin_id}_{scale}.log")
     shell:
         f"python analysis/depth_sensitivity.py run {{wildcards.basin_id}} --scale {{wildcards.scale}} "
         f"--scenarios {_S_COAST} {_S_RIVER} --cores {{threads}} --runs-root {_S_DEPTH_ROOT} > {{log}} 2>&1"
@@ -108,7 +108,7 @@ rule suite_depth_figure:
     output:
         summary = f"{_S_DIR}/depth_sensitivity/summary.csv",
         figures = _s_figures("depth_sensitivity", ["depth_sensitivity"]),
-    log: "logs/analysis_suite/depth_sensitivity.log"
+    log: results_path("logs/analysis_suite/depth_sensitivity.log")
     shell:
         f"(python analysis/depth_sensitivity.py summary {_S_ARGS} --scales {' '.join(_S_SCALES)} "
         f"--scenarios {_S_COAST} {_S_RIVER} --runs-root {_S_DEPTH_ROOT} "

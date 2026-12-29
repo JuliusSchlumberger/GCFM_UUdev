@@ -45,7 +45,7 @@ rule adapt_apply_pre:
         adapted_root       = lambda wildcards: results_path(
             f"{wildcards.basin_id}/runs/{wildcards.scenario}/adaptation/pre/{wildcards.strategy}/sfincs_skeleton"),
     threads: rule_threads("adapt_apply_pre")
-    log: "logs/{basin_id}/runs/{scenario}/adaptation/pre/{strategy}/17b_adapt_pre.log"
+    log: results_path("{basin_id}/logs/runs/{scenario}/adaptation/pre/{strategy}/17b_adapt_pre.log")
     script: "../scripts/17b_adapt_pre.py"
 
 
@@ -80,7 +80,7 @@ rule adapt_build_forcing_pre:
         spin_up_root  = lambda wildcards: results_path(
             f"{wildcards.basin_id}/runs/{wildcards.scenario}/adaptation/pre/{wildcards.strategy}/sfincs_skeleton"),
     threads: rule_threads("adapt_build_forcing_pre")
-    log: "logs/{basin_id}/runs/{scenario}/adaptation/pre/{strategy}/14_build_sfincs.log"
+    log: results_path("{basin_id}/logs/runs/{scenario}/adaptation/pre/{strategy}/14_build_sfincs.log")
     script: "../scripts/14_build_sfincs.py"
 
 
@@ -113,7 +113,7 @@ rule adapt_run_event_pre:
         **run_event_params(),
         run_label     = lambda wildcards: run_label(wildcards.scenario, "pre", wildcards.strategy),
     threads: rule_threads("adapt_run_event_pre")
-    log: "logs/{basin_id}/runs/{scenario}/adaptation/pre/{strategy}/15_run_event.log"
+    log: results_path("{basin_id}/logs/runs/{scenario}/adaptation/pre/{strategy}/15_run_event.log")
     script: "../scripts/15_run_event.py"
 
 
@@ -140,5 +140,5 @@ rule adapt_flood_metrics_pre:
         strategy_def    = basin_strategy_def,
         adaptation_root = lambda wildcards: adaptation_data_root(),
     threads: rule_threads("adapt_flood_metrics_pre")
-    log: "logs/{basin_id}/runs/{scenario}/adaptation/pre/{strategy}/16_flood_metrics.log"
+    log: results_path("{basin_id}/logs/runs/{scenario}/adaptation/pre/{strategy}/16_flood_metrics.log")
     script: "../scripts/16_flood_metrics.py"

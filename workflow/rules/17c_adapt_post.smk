@@ -31,5 +31,5 @@ rule adapt_metrics_post:
         urban_code           = config["metrics"]["urban_landuse_code"],
         run_label            = lambda wildcards: run_label(wildcards.scenario, "post", wildcards.strategy),
     threads: rule_threads("adapt_metrics_post")
-    log: "logs/{basin_id}/runs/{scenario}/adaptation/post/{strategy}/17c_adapt_post.log"
+    log: results_path("{basin_id}/logs/runs/{scenario}/adaptation/post/{strategy}/17c_adapt_post.log")
     script: "../scripts/17c_adapt_post.py"

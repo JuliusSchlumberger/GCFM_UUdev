@@ -18,6 +18,6 @@ rule get_river_network:
     resources:
         raw_io=1,
     log:
-        "logs/{basin_id}/02_river_network.log"
+        results_path("{basin_id}/logs/02_river_network.log")
     script:
         "../scripts/02_get_river_network.py"

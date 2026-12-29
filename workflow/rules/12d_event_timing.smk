@@ -24,6 +24,6 @@ rule event_timing:
         froude_cap        = config["river_processing"]["river_depth_modelling"]["bed"]["froude_cap"],
     threads: rule_threads("event_timing")
     log:
-        "logs/{basin_id}/runs/{scenario}/12d_event_timing.log"
+        results_path("{basin_id}/logs/runs/{scenario}/12d_event_timing.log")
     script:
         "../scripts/12d_event_timing.py"

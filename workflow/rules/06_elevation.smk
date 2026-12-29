@@ -59,6 +59,6 @@ rule get_elevation:
     resources:
         raw_io=1,
     log:
-        "logs/{basin_id}/06_elevation.log"
+        results_path("{basin_id}/logs/06_elevation.log")
     script:
         "../scripts/06_get_elevation.py"

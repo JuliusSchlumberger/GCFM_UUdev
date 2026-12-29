@@ -36,7 +36,6 @@ from pre_post_heatmap import (
     land_mask,
     wet_map,
 )
-from src.figure_style import flag_unstable, unstable_flood_maps
 
 sys.path.insert(0, str(REPO_ROOT / "workflow"))
 from src.plots import read_raster_reprojected_for_plot  # noqa: E402
@@ -246,13 +245,6 @@ def plot_event_measure(
     for artist in below:
         artist.set_in_layout(True)
 
-    flag_unstable(
-        fig,
-        unstable_flood_maps(
-            {"baseline": baseline_tif}
-            | {f"pre {s}": tif_path(runs, event, "PRE", s) for s in strategies}
-        ),
-    )
     out = analysis_path(BASIN_ID, __file__, f"{event}_{measure}.png")
     fig.savefig(out, dpi=300, bbox_inches="tight", facecolor="white")
     plt.close(fig)

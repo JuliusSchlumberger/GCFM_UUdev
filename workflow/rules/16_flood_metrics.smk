@@ -4,7 +4,7 @@
 rule compute_flood_metrics:
     input:
         sfincs_map_nc = results_path("{basin_id}/runs/{scenario}/sfincs/sfincs_map.nc"),
-        # Swing check of the run: unstable flag in the metrics, banner on the map.
+        # The run's largest river-network swing and alpha go into the metrics.
         stability     = results_path("{basin_id}/runs/{scenario}/sfincs/stability.csv"),
         # Raw landuse for the urban_code (50) check.
         landuse       = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_landuse_channels.tif"),
@@ -22,6 +22,6 @@ rule compute_flood_metrics:
         run_label       = lambda wildcards: run_label(wildcards.scenario),
     threads: rule_threads("compute_flood_metrics")
     log:
-        "logs/{basin_id}/{scenario}/16_flood_metrics.log"
+        results_path("{basin_id}/logs/{scenario}/16_flood_metrics.log")
     script:
         "../scripts/16_flood_metrics.py"

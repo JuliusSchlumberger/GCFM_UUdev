@@ -130,6 +130,6 @@ rule modelled_depth_estimation:
         sfincs_build       = sfincs_build,
     threads: rule_threads("modelled_depth_estimation")
     log:
-        "logs/{basin_id}/11_depth_estimation_modelled.log"
+        results_path("{basin_id}/logs/11_depth_estimation_modelled.log")
     script:
         "../scripts/11_depth_estimation_modelled.py"

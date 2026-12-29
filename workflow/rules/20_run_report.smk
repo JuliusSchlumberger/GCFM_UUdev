@@ -42,7 +42,7 @@ def _report_logs(wildcards):
     for r in workflow.rules:
         for pattern in r.log:
             pattern = str(pattern)
-            if (not pattern.startswith("logs/{basin_id}/") or "{strategy}" in pattern
+            if (not pattern.startswith(results_path("{basin_id}/logs/")) or "{strategy}" in pattern
                     or r.name in ("upstream_boundary_check", "run_report")):
                 continue
             fields = sorted(set(_re.findall(r"{(\w+)}", pattern)))
@@ -72,7 +72,7 @@ rule upstream_boundary_check:
         gvf    = " ".join(_REPORT_GVF),
         sfincs = " ".join(_REPORT_SFINCS),
     log:
-        "logs/{basin_id}/20_upstream_boundary_check.log"
+        results_path("{basin_id}/logs/20_upstream_boundary_check.log")
     shell:
         "python analysis/upstream_boundary.py {wildcards.basin_id} --report-csv {output} "
         "--gvf-scenarios {params.gvf} --sfincs-scenarios {params.sfincs} > {log} 2>&1"
@@ -93,6 +93,8 @@ rule run_report:
         report_csv = results_path("{basin_id}/run_report/run_report.csv"),
     params:
         calib_root       = lambda wildcards: results_path(f"{wildcards.basin_id}/preprocessing_inputs/depth_crest_calibration"),
+        round1_run       = 1 in CALIB_ROUNDS,
+        logs_root        = lambda wildcards: results_path(f"{wildcards.basin_id}/logs"),
         runs_root        = lambda wildcards: results_path(f"{wildcards.basin_id}/runs"),
         scenarios        = SCENARIOS,
         slr_tags         = SPINUP_SLR_TAGS if config["sfincs"]["spinup"]["enabled"] else [],
@@ -106,6 +108,6 @@ rule run_report:
         report           = config["run_report"],
         log_files        = _report_logs,
     log:
-        "logs/{basin_id}/20_run_report.log"
+        results_path("{basin_id}/logs/20_run_report.log")
     script:
         "../scripts/20_run_report.py"

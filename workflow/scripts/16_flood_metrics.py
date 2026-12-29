@@ -1,9 +1,8 @@
 """Compute the max flood depth raster and risk metrics of one SFINCS event run.
 
 Run by rules compute_flood_metrics and adapt_flood_metrics_pre; also draws the
-max flood depth map. The run's swing check (stability.csv) goes into the
-metrics (unstable, spinup_unstable, max_swing_m, alpha) and, for an unstable
-run, onto the map as a red banner.
+max flood depth map. The run's largest river-network swing and its alpha
+(stability.csv) go into the metrics.
 """
 
 from pathlib import Path
@@ -18,7 +17,7 @@ from src.postprocessing import (
     read_land_bed_level,
 )
 from src.raster import FLOAT_GTIFF_COMPRESSION, FLOAT_NODATA
-from src.sfincs_run import read_stability, stability_metrics, stability_note
+from src.sfincs_run import stability_metrics
 
 sfincs_root = Path(snakemake.params.sfincs_root)
 # The subgrid reference raster lives here; sfincs_root only references it.
@@ -39,7 +38,6 @@ da_hmax.raster.to_raster(
     str(tif_path), dtype="float32", nodata=FLOAT_NODATA, **FLOAT_GTIFF_COMPRESSION
 )
 
-stability = read_stability(snakemake.input.stability)
 plot_max_inundation_map(
     da_hmax,
     load_domain(snakemake.input.spec_basins_meta, snakemake.input.domain_gpkg)[2],
@@ -49,7 +47,6 @@ plot_max_inundation_map(
     basin_id=snakemake.wildcards.basin_id,
     run_label=snakemake.params.run_label,
     hmin_m=float(snakemake.params.hmin),
-    unstable_note=stability_note(stability),
 )
 
 # An adapted run's metrics cover the baseline land only: land reclaimed from the
