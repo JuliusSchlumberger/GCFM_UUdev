@@ -315,32 +315,20 @@ def inundation_stats(da_hmax: xr.DataArray, da_dep: xr.DataArray) -> dict:
 def compute_flood_progression(
     run_dir: str | Path,
     sea_mask_path: str | Path,
-    variable: str = "depth",
     map_file: str = "sfincs_map.nc",
 ) -> xr.DataArray | None:
-    """Return an instantaneous time series for a flood-progression animation.
+    """Return the instantaneous water depth series for a flood-progression animation.
 
-    ``variable="depth"``: ``h = max(zs - zb, 0)`` at cell resolution (one frame
-    per ``dtmapout``, NO subgrid downscaling), masked to exclude open sea via
-    ``sea_mask_path`` (pass ``zsini_sea_cells_on_grid.tif``, on the same coarse
-    grid as ``zb``). ``variable="level"``: raw ``zs``, unmasked, since water
-    level is meaningful over sea too. ``map_file``: another map in ``run_dir``
-    (a spin-up chunk's sfincs_map_chunkNN.nc).
-    Returns None when ``zs`` is not in the output, or for depth when ``zb`` is missing.
+    ``h = max(zs - zb, 0)`` at cell resolution (one frame per ``dtmapout``, NO
+    subgrid downscaling), masked to exclude open sea via ``sea_mask_path``
+    (pass ``zsini_sea_cells_on_grid.tif``, on the same coarse grid as ``zb``).
+    ``map_file``: another map in ``run_dir`` (a spin-up chunk's
+    sfincs_map_chunkNN.nc). Returns None when ``zs`` or ``zb`` is not in the output.
     """
-    if variable not in ("depth", "level"):
-        raise ValueError(f"variable must be 'depth' or 'level', got {variable!r}")
-
     mod = load_sfincs_output(run_dir, map_file)
-    if "zs" not in mod.output.data:
+    if "zs" not in mod.output.data or "zb" not in mod.output.data:
         return None
     da_zs_native = mod.output.data["zs"]
-
-    if variable == "level":
-        return da_zs_native.rename("zs")
-
-    if "zb" not in mod.output.data:
-        return None
     da_zb_native = mod.output.data["zb"].squeeze()
     da_h = (da_zs_native - da_zb_native).clip(min=0.0)
     da_h.name = "h"

@@ -1,18 +1,15 @@
-"""Smoke tests for the data-catalogue helpers in src.io."""
+"""Smoke tests for src.io: site settings, data catalogue, config keys, SFINCS build revision, file helpers."""
 
 from pathlib import Path
 
-import geopandas as gpd
 import pytest
 import src.io
 import yaml
-from shapely.geometry import box
 from src.io import (
     catalogue_entry,
     compress_netcdf,
     load_catalogue,
     raw_input_path,
-    read_geometry,
     require_keys,
     site_setting,
 )
@@ -100,18 +97,6 @@ def test_catalogue_entry_unknown_name_raises_keyerror(tmp_path, monkeypatch):
     assert catalogue_entry(cat, "dem")["file_path"] == "dem/tiles"
     with pytest.raises(KeyError, match="nope"):
         catalogue_entry(cat, "nope")
-
-
-def test_read_geometry_round_trips_gpkg(tmp_path):
-    gdf = gpd.GeoDataFrame(
-        {"id": [1, 2]}, geometry=[box(0, 0, 1, 1), box(1, 1, 2, 2)], crs="EPSG:4326"
-    )
-    path = tmp_path / "polys.gpkg"
-    gdf.to_file(path)
-    back = read_geometry(str(path))
-    assert back.crs == gdf.crs
-    assert back["id"].tolist() == [1, 2]
-    assert back.geometry.geom_equals(gdf.geometry).all()
 
 
 def test_require_keys_names_every_missing_key_path():

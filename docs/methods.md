@@ -11,7 +11,8 @@ delta. One `basin_id` (the `BasinID2` of the delta polygons of Edmonds et al.,
 Rules are numbered in the order they run. Rules 01-11 are basin-level and shared
 by all scenarios. Rules 12-16 split into a basin-level part (skeleton, spin-up)
 and a per-scenario part (forcing, event run, metrics). Rules 17-18 run per
-scenario and strategy. Diagnostics that feed no rule are stand-alone scripts in
+scenario and strategy. Rules 19-20 draw the diagnostic figures and the run
+report. Diagnostics that feed no rule are stand-alone scripts in
 `analysis/` (river-network map, stand-alone upstream-boundary check, bifurcation options).
 
 **01 `determine_model_domain`.** Extracts the basin's delta polygon from the
@@ -161,8 +162,10 @@ FathomDEM water pixels, node medians, the surface, structure junctions by SWORD
 obstruction type, and the SWOT check of the path.
 
 **11 `modelled_depth_estimation`.** Sets river depth, burns the channel and
-calibrates the coastal and riverbank weir crests with a disposable SFINCS model;
-see [River depth and crest calibration](#river-depth-and-crest-calibration).
+sets the coastal and riverbank weir crests: river crests from the 1D GVF level
+by default (`crest_source: gvf`), from a disposable SFINCS run with
+`crest_source: round1`; see
+[River depth and crest calibration](#river-depth-and-crest-calibration).
 Also writes `zsini_sea_cells_on_grid.tif`: land-use sea minus pockets protected
 by the weir, the sea mask of the initial condition, flood metrics and
 adaptation.
@@ -201,6 +204,12 @@ metrics and attribution read it, so its non-null pixels are the land domain of
 every flood statistic; `adapt_apply_pre` writes the same file for each adapted
 skeleton.
 
+**12d `event_timing`.** Per scenario, at its own sea level: the peak travel
+times from the main inflow and from the sea boundary to the main mouth
+(`src.event_timing`), written to `runs/{scenario}/event_timing.csv`. Rule 14
+reads them for the compound lag and the event-run end; see
+[Forcing](#forcing).
+
 **13a `run_spinup`, 13b `sanity_checks`.** One spin-up per basin and `slr_m`
 of the requested scenarios; see [Spin-up](#spin-up). Rule 13b reports the share
 of land pixels wetted during each spin-up and animates it.
@@ -225,6 +234,19 @@ bed (`downscale_floodmap`) as `max_flood_depth.tif`, masks the sea, and writes
 mean and maximum depth, volume.
 
 **12c, 17a-18** adaptation; see [Adaptation](#adaptation).
+
+**19 analysis figures** (`analysis: true`). `analysis_preprocess`,
+`analysis_calibration` and `analysis_run_event` draw diagnostic figures from
+outputs and diagnostic files the production rules already wrote, so switching
+`analysis` on or off reruns no production rule; with `verify_crests: true`,
+`analysis_crest_check` also runs `analysis/check_crest_calibration.py` on round
+2. Figures go to `<results_dir>/{basin_id}/figures/analysis/`.
+
+**20 `upstream_boundary_check`, `run_report`.** Per basin, inputs of `build` and
+`all`: the upstream-boundary verdicts (`analysis/upstream_boundary.py`), and a
+report that collects them with the checks rules 11-16 wrote (stability, flood
+metrics, forcing smoothness) and the warnings in the basin's logs, in
+`<results_dir>/{basin_id}/run_report/`. The Snakefile's `onsuccess` prints it.
 
 **Diagnostics (`analysis/`).** `plot_river_network.py` maps the clipped network.
 `check_upstream_boundary.py` checks that river forcing points lie beyond the
@@ -355,6 +377,7 @@ streaming rows in blocks of 20 M pixels.
 | setting | value |
 |---|---|
 | cell size `dx` | `sfincs.grid.resolution_m` (100 m) for every basin; `resolution_overrides_m` per basin (none set); the mesh cells are this frame cell times powers of two |
+| mesh | quadtree on the `dx` frame (`sfincs.grid.mesh`, `src.mesh_build`); target sizes 400 m away from channels and coast (`base_cell_m`), 100 m within 200 m of the coastline (`coast_cell_m`, `coast_band_half_width_m`), 50 m over the burned channels and 25 m beyond their banks (`channel_cell_m`, `channel_bank_buffer_m`); each level is `dx` times a power of two |
 | subgrid pixel | `dx / sfincs.subgrid.nr_subgrid_pixels` (10 m at the defaults); channels narrower than a cell live in the subgrid tables |
 | orientation | axis-aligned (north-up), `rotation` 0 |
 | extent | the delta polygon's bounds floored/ceiled to multiples of `dx`, so every cell the polygon touches exists and the active mask (`all_touched`) can include it |
@@ -518,9 +541,12 @@ and blends), so a warning points at the generator. Discharge: the largest hour-t
 largest hourly change stays at or below 0.6; a step or the corner of a straight
 ramp gives 1, a 6 h half-cosine ramp 0.46, the design events at most 0.16.
 Water level: no hourly step above 0.05 m may exceed 3 times both neighbouring
-steps. Tides turn sharply at low water (kink ratios up to 1 in the GTSM
-series), so water levels are checked for jumps only; their turns reach 1.8,
-while a 0.3 m step on the Ebro's 2 cm/h tide reaches about 15.
+steps and the point's median hourly step. Tides turn sharply at low water (kink
+ratios up to 1 in the GTSM series), so water levels are checked for jumps only;
+their turns reach 1.8, while a 0.3 m step on the Ebro's 2 cm/h tide reaches
+about 15. The median keeps a double low water on a large tide (1248635: 6-8 cm
+in an hour between two nearly flat hours, median steps 0.2-0.6 m) from
+counting.
 
 Round 2 reports some overtopped edges even though its inputs equal round 1's
 except the crests: lowering the crests from 1000 m changes SFINCS's solution by
@@ -627,15 +653,15 @@ full `width`: the one nearest the crossing (along the reach, within 2 km) that
 lies wholly in active cells. One cell taking a large river whole piles water up
 in it (Rhine at RP 1000: 43 m above the downstream level).
 
-**Crest.** Per weir edge:
-`crest = ceil_cm(max(zsmax_round1(water side), coastal_protection_crest_m) + freeboard_m)`,
-with `freeboard_m` 0. Round 1 has no overbank relief, so its maximum level holds
-the calibration discharge and storm tide including coastal amplification. An
-edge whose water side never wets takes the coastal crest. Crests are rounded up
-to the next centimetre (`src.surge.ceil_crest`). With `crest_source: gvf`, round 1 is
-written but not run and
-`crest = ceil_cm(max(GVF(water side) + gvf_crest_buffer_m, coastal storm tide) + freeboard_m)`:
-the water side takes the 1D GVF level (`src.gvf_network`) of the nearest node in its own
+**Crest.** Per weir edge, with `crest_source: gvf` (the default; round 1 is
+written but not run):
+`crest = ceil_cm(max(GVF(water side) + gvf_crest_buffer_m, coastal storm tide) + freeboard_m)`,
+with `freeboard_m` 0 and `gvf_crest_buffer_m` 0.05 m, rounded up to the next
+centimetre (`src.surge.ceil_crest`). With `crest_source: round1`:
+`crest = ceil_cm(max(zsmax_round1(water side), coastal_protection_crest_m) + freeboard_m)`;
+round 1 has no overbank relief, so its maximum level holds the calibration
+discharge and storm tide including coastal amplification, and an edge whose
+water side never wets takes the coastal crest. With `crest_source: gvf` the water side takes the 1D GVF level (`src.gvf_network`) of the nearest node in its own
 channel-water component, none where its cell bed is not below that level. The GVF ends each
 sea mouth at the held level of round 1's closest water-level forcing point (`sfincs.bnd`),
 so it starts from the boundary SFINCS is forced with; round 1's forcing is set whether or
@@ -701,7 +727,7 @@ floodplain by about 9 min.
 **Weir geometry** (`src.protection_weir.build_coastal_protection_weir`). One
 continuous line along the coast and both river banks, built on the model grid
 edges between land and water-like cells (sea plus channel). Land or water
-patches smaller than `min_component_area_m2` (300,000 m², 30 cells at 100 m) are found with 8-connectivity
+patches smaller than `min_component_area_m2` (300,000 m², 30 frame cells of 100 m) are found with 8-connectivity
 and dissolved into the other class, so no ring is drawn around them and no gap
 is left in the larger feature. With `unprotected_ocean_wetlands: true`, wetland
 classes 80/90/95 touching the open sea stay seaward of the dike. Weir discharge
@@ -726,12 +752,11 @@ crossings in the same cell stop the rule. Extreme-value analysis
   for the crossing to be forced (`has_glofas`). Any other fit failure stops the
   rule.
 
-*GloFAS is used uncorrected; GRDC gauges were evaluated and are not used.* The
-evaluation matched the 15 inflows of the 8 basins with river forcing against
-6,503 GRDC stations (four GRDC exports, 2026). A gauge counted when it lay
-outside the domain, its drainage area was within ±30 % of the inflow's SWORD
-`facc`, and its record held at least 10 complete years in 1979–2025. Reasons
-for not using it:
+*GloFAS is used uncorrected, not bias-corrected against GRDC gauges.* The
+gauge match: the 15 inflows of the 8 basins with river forcing against 6,503
+GRDC stations (four GRDC exports); a gauge matches when it lies outside the
+domain, its drainage area is within ±30 % of the inflow's SWORD `facc`, and its
+record holds at least 10 complete years in 1979–2025. Reasons:
 
 - Few inflows have a gauge. One inflow has one at the inflow (Ebro, Tortosa,
   4.7 km, 39 overlap years); two more have one on the same river 21–41 km away
@@ -755,11 +780,11 @@ for not using it:
   extrapolates with the slope of the two largest overlap values, so the
   100-year discharge depends on a few days of record.
 
-The evaluation stopped at this inventory; flood quantiles of GloFAS and the
-gauges were not compared. `analysis/inspect_grdc_correlation.py` plots GloFAS
-against the nearest GRDC gauge of each inflow (`<results_dir>/{basin_id}/figures/analysis/`). The quantile-mapping code in rule 07d
-(`boundary_forcings.river.bias_correction`) remains and stays off
-(`enabled: false`).
+Flood quantiles of GloFAS and the gauges are not compared.
+`analysis/inspect_grdc_correlation.py` plots GloFAS against the nearest GRDC
+gauge of each inflow (`<results_dir>/{basin_id}/figures/analysis/`). Rule 07d
+can quantile-map GloFAS to a gauge (`boundary_forcings.river.bias_correction`);
+it is off (`enabled: false`).
 
 **River (rule 14).** A scenario's return period is looked up in the table by
 log-RP interpolation. `event_hydrograph.source: glofas_event` uses the real
@@ -829,32 +854,52 @@ the mean over the surge stations of the storm-tide peak level at its
 
 **Event timeline (rule 14, `src.sfincs_run.event_timeline`).** The run starts at
 the restart and has two parts:
-- river event: the ramp from the mean to `Q_start`, the flood from its crossing
-  of `Q_start` to its peak, and after the peak until the main inflow falls below
-  `Q_start` again (at most `river_fall_max_hr`, 100 h), plus the river travel
-  time to the main mouth;
-- surge event: the blend from the calm sea (`hydrograph.ramp_hr`), then each
-  limb until the storm-tide envelope (tidal high water plus the surge, above the
-  calm level) falls below `protection_fraction` (0.5) of the coastal protection
-  level at the station where it stays above longest, at least `window_hr`
-  (60 h) and at most `max_window_hr` (`src.surge.surge_event_window`), plus the
-  surge travel time to the main mouth. SLR raises the calm level, not the
-  envelope, so it does not lengthen the event. Ebro: protection 0.45 m above
-  calm, 100-year event 69 h before and 91 h after the peak; Chao Phraya: 2.18 m,
-  64 h and 60 h.
+- river event: the ramp from the mean to `Q_start` and the flood from its
+  crossing of `Q_start` to its peak (`src.event_timing.event_window`);
+- surge event: the blend from the calm sea (`hydrograph.ramp_hr`), then from
+  where the storm-tide envelope (tidal high water plus the surge, above the
+  MDT-only calm level) first rises above the coastal protection level at any
+  station, at least `window_hr` (60 h) before the peak
+  (`src.surge.surge_event_window`).
+
+Both end by the same rule (`sfincs.boundary_setup.event_end`): 24 h
+(`after_protection_hr`) past the hour from which the driver stays below its
+protection standard, at least 48 h and at most 240 h after the peak, then the
+travel time to the main mouth. River times count at the inflow (peak and fall
+below the protection discharge), surge times at the sea boundary; the travel
+time then carries the end to the main mouth, so the tail means the same on a
+large domain (Chao Phraya, 53-61 h river travel) as on a small one (Ebro,
+15-16 h). The standard is the coastal protection level for
+the envelope and the protection discharge for the main inflow (`Q_start` when
+the basin has no protection level). An event that never reaches it, such as a
+100-year river on 1248635 (1000-year protection), ends after the minimum; a
+driver still above it at 240 h, such as the river on 1416812 (2-year
+protection), is cut there. SLR raises the calm level, not the envelope, so it
+does not lengthen the event. The 24 h leave time for overtopped water to spread;
+the flood metrics are maxima over time, and on the Ebro compound run 95 % of the
+cells peak within 2 h of the surge peak (`analysis/check_event_timing.py`, TODO
+B41). Tidal high water alone stays below the protection level on every
+basin checked (1248635: 2.3 m against 4.23 m), so the tide cannot hold a surge
+event open. Hours after the peak, before the travel time:
+
+| basin | surge RP100 | surge RP500 | river RP100 | river RP500 |
+|---|---|---|---|---|
+| 1248635 | 48 | 48 | 48 | 48 |
+| 1416812 | 48 | 48 | 240 | 240 |
+| 2433835 (Ebro) | 48 | 48 | 63 | 115 |
+| 2444235 | 48 | 48 | 48 | 49 |
+| 4267691 | 48 | 55 | 84 | 163 |
 
 With both, the river peaks `compound.lag_hr` after the surge peak (negative:
 before); `auto` sets it to surge minus river travel time, so both peaks reach the
 main mouth together. The part that needs more time before its peak starts at the
 restart, the other waits in mean conditions (mean discharge, the average tide),
-and the run ends when the later part ends. On the present-day 100-year river
-events the run ends 182 h (Ebro) and 355 h (Chao Phraya) after `tref`. The timeline is set in rule
+and the run ends when the later part ends. The timeline is set in rule
 14, so a new lag or window reruns the event runs only, not the crest
 calibration.
 
 **No tide-gauge bias correction.** The surge forcing is not corrected against
-GESLA v4.1 tide-gauge records. That option was tested on the nine basins and
-rejected for these reasons:
+GESLA v4.1 tide-gauge records. Reasons, on the nine basins:
 
 - **Coverage.** Within 50 km of the domain, outside it, only three basins
   (Rhine–Meuse, Mississippi, Ebro) have an open-coast gauge with ≥ 10 complete
@@ -863,7 +908,7 @@ rejected for these reasons:
 - **Screening.** After deduplication, step detection on the monthly
   gauge − GTSM difference and a hourly cross-correlation lag test, only the
   Rhine–Meuse kept usable gauges (Scheveningen, Cadzand, Brouwersdam,
-  Noordwijk; 21-54 yr). The Gulf of Mexico gauges lag GTSM by 41-90 min (they
+  Noordwijk; 21-54 yr) keeps usable gauges. The Gulf of Mexico gauges lag GTSM by 41-90 min (they
   sit in passes and bays), Tarragona by 47 min (42 km from its GTSM station,
   r = 0.77), and two Sabine-area records share a 9-11 cm datum step.
 - **Datums.** Gauge datums (chart, station, harbour) are not tied to the

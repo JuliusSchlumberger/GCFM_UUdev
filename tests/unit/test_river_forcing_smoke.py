@@ -267,15 +267,13 @@ def _glofas_clip(mean_q: np.ndarray) -> xr.Dataset:
     )
 
 
-def test_containing_cell_is_the_cell_around_the_point():
-    clip = _glofas_clip(np.ones((4, 4)))
-    assert containing_glofas_cell(clip, 4.040, 52.390) == (2, 0)
-    assert containing_glofas_cell(clip, 4.180, 52.320) == (3, 3)
-
-
-def test_point_outside_the_clip_has_no_cell():
-    clip = _glofas_clip(np.ones((4, 4)))
-    assert containing_glofas_cell(clip, 4.400, 52.400) is None
+@pytest.mark.parametrize(
+    ("lon", "lat", "cell"),
+    [(4.040, 52.390, (2, 0)), (4.180, 52.320, (3, 3)), (4.400, 52.400, None)],
+    ids=["inside", "last_cell", "outside_the_clip"],
+)
+def test_containing_cell_is_the_cell_around_the_point(lon, lat, cell):
+    assert containing_glofas_cell(_glofas_clip(np.ones((4, 4))), lon, lat) == cell
 
 
 def test_larger_river_next_door_is_flagged_only_above_the_ratio():

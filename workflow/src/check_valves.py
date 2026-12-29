@@ -16,23 +16,6 @@ CHECK_VALVE_TYPE = (
 SIDE_OFFSET_M = 1.0  # off a weir face, to find the mesh cell on each side
 
 
-def weir_polylines(weir_file: Path) -> list[tuple[list[str], list[list[float]]]]:
-    """Return each polyline of a sfincs.weir file as (its text lines, its points)."""
-    out = []
-    lines = weir_file.read_text().split("\n")
-    i = 0
-    while i < len(lines):
-        s = lines[i].strip()
-        if s and s[0].isalpha():
-            nrow = int(lines[i + 1].split()[0])
-            block = lines[i : i + 2 + nrow]
-            out.append((block, [list(map(float, ln.split()[:2])) for ln in block[2:]]))
-            i += 2 + nrow
-        else:
-            i += 1
-    return out
-
-
 def polyline_faces(pts: list[list[float]], mesh: Mesh) -> list[tuple[int, int]]:
     # Mesh cells (a, b) beside each finest-cell stretch of a face-following polyline,
     # a west/south of b, each pair once.
@@ -48,15 +31,6 @@ def polyline_faces(pts: list[list[float]], mesh: Mesh) -> list[tuple[int, int]]:
             (int(i), int(j)) for i, j in zip(a, b) if i >= 0 and j >= 0 and i != j
         ]
     return list(dict.fromkeys(faces))
-
-
-def weir_faces(weir_file: Path, mesh: Mesh) -> list[tuple[int, int]]:
-    """Return the two mesh cells beside every face of a sfincs.weir file, each pair once."""
-    return list(
-        dict.fromkeys(
-            f for _, pts in weir_polylines(weir_file) for f in polyline_faces(pts, mesh)
-        )
-    )
 
 
 def write_valve_file(

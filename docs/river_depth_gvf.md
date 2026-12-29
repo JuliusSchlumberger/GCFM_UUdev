@@ -50,15 +50,16 @@ changed without changing their content.
    checks the bed but does not set it. On floored reaches the channel is
    shallower than the flat surface needs, so the computed level climbs above
    it. Upstream the excess decays as a backwater curve rather than adding up.
-5. **Flood model:** the bed is burned into the SFINCS subgrid. Rule 11 runs the
-   model with the river walled in to set the dikes along the river to the
-   protection standard.
+5. **Flood model:** the bed is burned into the SFINCS subgrid. The dikes along
+   the river take the steady GVF level at the calibration discharge (the
+   protection standard) plus `gvf_crest_buffer_m` (section 4).
 
 ## 2. Advection off, and when that is valid (`gvf_setup/froude_1d.png`, `froude_sfincs_<river event>.png`)
 
-**Why advection is off.** The rivers are narrower than a 100 m cell and run
-diagonally or meander across the grid, so SFINCS routes them through a staircase
-of cells. With the advection term on, the flow loses momentum at every corner of
+**Why advection is off.** The rivers are narrower than a model cell (50 m
+channel cells on the mesh; the advection-on numbers below are from runs on a
+100 m regular grid) and run diagonally or meander across it, so SFINCS routes
+them through a staircase of cells. With the advection term on, the flow loses momentum at every corner of
 that staircase. The model makes up for the loss with extra water-surface slope,
 so the level rises and the error grows upstream. It is a grid artefact, not
 physics.
@@ -191,9 +192,17 @@ ponds the arm. With the rating boundary rule 11's round 1 on the Rhine–Meuse s
 by 27 h within 0.033 m (mean absolute difference) of the GVF on the 1,326 network nodes
 inside the model, and within 0.01 m along the IJssel exit path.
 
-## 4. Calibration run and crests
+## 4. Crests and the calibration run
 
-- **Run length.** No travel or settling time sizes the run: it lasts ramp + 36 h,
+- **Crests.** River crests take the steady GVF level of the nearest node at the
+  calibration discharge plus `gvf_crest_buffer_m` (0.05 m) on the water side
+  (`crest_source: gvf`, `docs/methods.md`). The GVF runs in passes that update
+  the mesh conveyance and sea links until no node moves more than 5 mm (at most
+  12; otherwise rule 11 stops), and it matches SFINCS round 1 on the
+  Rhine–Meuse within 0.033 m (section 3). Round 1 runs only with
+  `crest_source: round1`; round 2 (`verify_crests: true`) runs the production
+  crests and reports overtopped edges.
+- **Run length** (round 1). No travel or settling time sizes the run: it lasts ramp + 36 h,
   then continues from its restart in 48 h parts until no centreline cell has more
   than 5 cm still to rise (`round1/steady_check.csv`), at most 30 days.
   - Ebro: settled by 22 h.
@@ -279,9 +288,3 @@ production bed:
   between river and coastal flooding rather than cancelling.
 - **Size.** The Ebro river flood is the sensitive case: a 30 % deeper bed
   removes 64 % of the flooded area.
-
-## Open
-
-- Chao Phraya river run ends on the mouth plateau.
-- Held vs hydrograph calibration sea for the crests (TODO B36).
-- Bifurcation 44306300275 network fix.

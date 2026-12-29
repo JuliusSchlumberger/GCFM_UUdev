@@ -7,17 +7,20 @@ import pytest
 from src.river_network import accumulate_discharge, build_downstream_adjacency
 
 
-def _accumulate(net, seeds):
+def _accumulate(net, seeds, width_exponent=1.0):
     q = accumulate_discharge(
-        net, seeds, build_downstream_adjacency(net), width_exponent=1.0
+        net, seeds, build_downstream_adjacency(net), width_exponent=width_exponent
     )
     return dict(zip(net["reach_id"], q))
 
 
-def test_chain_carries_seed_unchanged(network):
-    net = network({"1": {"dn": ["2"]}, "2": {"dn": ["3"]}, "3": {}})
+@pytest.mark.parametrize("n", [3, 250])
+def test_chain_carries_seed_unchanged(network, n):
+    net = network(
+        {str(i): {"dn": [str(i + 1)] if i < n else []} for i in range(1, n + 1)}
+    )
     q = _accumulate(net, {"1": 10.0})
-    assert q == pytest.approx({"1": 10.0, "2": 10.0, "3": 10.0})
+    assert q == pytest.approx({str(i): 10.0 for i in range(1, n + 1)})
 
 
 def test_confluence_sums(network):
@@ -27,13 +30,14 @@ def test_confluence_sums(network):
     assert q["4"] == pytest.approx(15.0)
 
 
-def test_bifurcation_splits_by_width(network):
+@pytest.mark.parametrize("width_exponent", [1.0, 1.67])
+def test_bifurcation_splits_by_width_to_the_exponent(network, width_exponent):
     net = network(
         {"1": {"dn": ["2", "3"]}, "2": {"width": 300.0}, "3": {"width": 100.0}}
     )
-    q = _accumulate(net, {"1": 100.0})
-    assert q["2"] == pytest.approx(75.0)
-    assert q["3"] == pytest.approx(25.0)
+    q = _accumulate(net, {"1": 100.0}, width_exponent)
+    assert q["2"] == pytest.approx(100.0 / (1.0 + (1.0 / 3.0) ** width_exponent))
+    assert q["2"] + q["3"] == pytest.approx(100.0)
 
 
 def test_share_override_replaces_width_share_and_conserves_mass(network):
@@ -101,22 +105,6 @@ def test_bifurcation_with_zero_widths_splits_equally(network):
     assert q["3"] == pytest.approx(50.0)
 
 
-def test_bifurcate_then_rejoin_conserves_mass(network):
-    net = network(
-        {
-            "1": {"dn": ["2", "3"]},
-            "2": {"dn": ["4"], "width": 200.0},
-            "3": {"dn": ["4"], "width": 50.0},
-            "4": {"dn": ["5"]},
-            "5": {},
-        }
-    )
-    q = _accumulate(net, {"1": 100.0})
-    assert q["2"] + q["3"] == pytest.approx(100.0)
-    assert q["4"] == pytest.approx(100.0)
-    assert q["5"] == pytest.approx(100.0)
-
-
 def test_seed_with_upstream_inflow_adds_its_value_once(network, caplog):
     """The 1248635 Drecht case: a seed reach that is also fed from upstream."""
     net = network({"1": {"dn": ["2"]}, "2": {"dn": ["3"]}, "3": {}})
@@ -132,16 +120,6 @@ def test_reaches_not_downstream_of_a_seed_stay_zero(network):
     q = _accumulate(net, {"1": 10.0})
     assert q["3"] == 0.0
     assert q["4"] == 0.0
-
-
-def test_long_chain_beyond_old_iteration_limit(network):
-    """A chain far longer than 100 reaches still accumulates without a hop limit."""
-    n = 250
-    net = network(
-        {str(i): {"dn": [str(i + 1)] if i < n else []} for i in range(1, n + 1)}
-    )
-    q = _accumulate(net, {"1": 7.0})
-    assert q[str(n)] == pytest.approx(7.0)
 
 
 def test_mass_conservation_on_random_dag(network):
@@ -173,19 +151,3 @@ def test_directed_cycle_is_reported_not_fatal(network, caplog):
         q = _accumulate(net, {"1": 10.0})
     assert np.isfinite(list(q.values())).all()
     assert any("directed cycle" in m for m in caplog.messages)
-
-
-def test_bifurcation_splits_by_width_to_the_exponent(network):
-    net = network(
-        {"1": {"dn": ["2", "3"]}, "2": {"width": 100.0}, "3": {"width": 50.0}}
-    )
-    q = dict(
-        zip(
-            net["reach_id"],
-            accumulate_discharge(
-                net, {"1": 100.0}, build_downstream_adjacency(net), width_exponent=1.67
-            ),
-        )
-    )
-    assert q["2"] == pytest.approx(100.0 / (1.0 + 0.5**1.67))
-    assert q["2"] + q["3"] == pytest.approx(100.0)

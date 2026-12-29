@@ -1098,31 +1098,25 @@ def enforce_mouth_width_monotonic(
 MAX_WIDTH_FILL_M = 30.0
 
 
-def fix_width_max_width_order(
-    rivers: gpd.GeoDataFrame, max_width_fill_m: float | None = MAX_WIDTH_FILL_M
-) -> gpd.GeoDataFrame:
+def fix_width_max_width_order(rivers: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     """Swap 'width' (mean) and 'max_width' wherever max_width < width.
 
-    A max_width equal to ``max_width_fill_m`` (SWORD's 30 m fill) never
-    triggers the swap; ``None`` disables that check. NaN rows are unchanged.
+    A max_width equal to MAX_WIDTH_FILL_M (SWORD's fill value) never triggers
+    the swap. NaN rows are unchanged.
     Adds 'width_source': "sword_width", "sword_max_width" (swapped in) or
     "sword_width, max_width fill ignored".
     """
     rivers = rivers.copy()
     if "width_source" not in rivers.columns:
         rivers["width_source"] = "sword_width"
-    is_fill = (
-        np.isclose(rivers["max_width"].astype(float), float(max_width_fill_m))
-        if max_width_fill_m is not None
-        else np.zeros(len(rivers), dtype=bool)
-    )
+    is_fill = np.isclose(rivers["max_width"].astype(float), MAX_WIDTH_FILL_M)
     inverted = rivers["max_width"] < rivers["width"]
     fill_ignored = inverted & is_fill
     invalid = inverted & ~is_fill
     if fill_ignored.any():
         rivers.loc[fill_ignored, "width_source"] = "sword_width, max_width fill ignored"
         log.warning(
-            f"max_width == {max_width_fill_m:g} m (SWORD fill value) below width on "
+            f"max_width == {MAX_WIDTH_FILL_M:g} m (SWORD fill value) below width on "
             f"{int(fill_ignored.sum())}/{len(rivers)} reach(es) -- width kept, not swapped"
         )
     n_invalid = int(invalid.sum())
@@ -1193,7 +1187,6 @@ def apply_swot_median_width(rivers: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
 def normalize_channel_widths(
     rivers: gpd.GeoDataFrame,
     width_column: str = "width",
-    max_width_fill_m: float | None = MAX_WIDTH_FILL_M,
     width_source: str = "sword",
 ) -> gpd.GeoDataFrame:
     """Apply fix_width_max_width_order, select_width_column, then the width source.
@@ -1206,7 +1199,7 @@ def normalize_channel_widths(
         raise ValueError(
             f"width_source must be one of {WIDTH_SOURCES}, got {width_source!r}"
         )
-    rivers = fix_width_max_width_order(rivers, max_width_fill_m=max_width_fill_m)
+    rivers = fix_width_max_width_order(rivers)
     rivers = select_width_column(rivers, width_column=width_column)
     if width_source == "swot_p50":
         rivers = apply_swot_median_width(rivers)
@@ -1263,13 +1256,11 @@ def line_window_cells(
     line: LineString,
     transform,
     shape: tuple[int, int],
-    cell_mask: np.ndarray | None = None,
     along_step_m: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
     """Return (rows, cols, along_m) of grid cells in footprint, None if there are none.
 
-    Cells are those footprint touches (all_touched=True), or, with cell_mask
-    (boolean, `shape`), the set cells within footprint's bounding window.
+    Cells are those footprint touches (all_touched=True).
     rows/cols index the full grid; along_m is the distance of each cell
     centre's projection from line's start (with ``along_step_m``: the chainage
     of the nearest point on the line densified at that step, within half a step
@@ -1288,16 +1279,13 @@ def line_window_cells(
         return None
     window = Window(col_off, row_off, col_stop - col_off, row_stop - row_off)
     win_transform = window_transform(window, transform)
-    if cell_mask is not None:
-        inside = cell_mask[row_off:row_stop, col_off:col_stop]
-    else:
-        inside = geometry_mask(
-            [footprint],
-            out_shape=(row_stop - row_off, col_stop - col_off),
-            transform=win_transform,
-            invert=True,
-            all_touched=True,
-        )
+    inside = geometry_mask(
+        [footprint],
+        out_shape=(row_stop - row_off, col_stop - col_off),
+        transform=win_transform,
+        invert=True,
+        all_touched=True,
+    )
     if not inside.any():
         return None
 

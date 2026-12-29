@@ -1,4 +1,4 @@
-"""Smoke tests for the failure modes of src.plots writers."""
+"""Smoke tests for src.plots: failure modes of the writers and the content of selected figures."""
 
 import errno
 
@@ -7,6 +7,7 @@ import pytest
 import src.plots as plots
 import xarray as xr
 from affine import Affine
+from synthetic import write_tif
 
 
 class _FakeFigure:
@@ -141,7 +142,7 @@ def test_run_forcing_shows_only_tstart_to_tstop(monkeypatch, tmp_path):
     assert "default" in caption and "maximum 0.60 m" in caption
 
 
-def test_storm_tide_shapes_drawn_from_the_hydrograph_file(tmp_path):
+def test_storm_tide_shapes_drawn_from_the_hydrograph_file(monkeypatch, tmp_path):
     import xarray as xr
 
     rp = np.array([1, 10, 50, 100, 250, 1000], dtype=float)
@@ -167,9 +168,10 @@ def test_storm_tide_shapes_drawn_from_the_hydrograph_file(tmp_path):
         attrs={"match_on": "surge_peak"},
     )
     ds.to_netcdf(tmp_path / "h.nc")
-    out = tmp_path / "shapes.png"
-    plots.plot_storm_tide_shapes(tmp_path / "h.nc", "0", out)
-    assert out.stat().st_size > 0
+    figs = []
+    monkeypatch.setattr(plots, "save_figure", lambda fig, *_a, **_k: figs.append(fig))
+    plots.plot_storm_tide_shapes(tmp_path / "h.nc", "0", tmp_path / "shapes.png")
+    assert sum(len(ax.get_lines()) for ax in figs[0].axes) >= len(rp)
 
 
 def test_run_forcing_stops_at_tstop_when_the_file_runs_longer(monkeypatch, tmp_path):
@@ -253,7 +255,6 @@ def test_skeleton_maps_write_three_maps_and_keep_inactive_cells_out(tmp_path):
 
 def test_initial_water_level_counts_sea_river_and_dried_pocket_cells(tmp_path):
     import geopandas as gpd
-    import rasterio
     from rasterio.transform import from_origin
     from shapely.geometry import box
 
@@ -263,19 +264,13 @@ def test_initial_water_level_counts_sea_river_and_dried_pocket_cells(tmp_path):
     zsini[4, :6] = np.linspace(0.5, 3.0, 6)  # river channel, above the calm level
     zsini[0, 11] = -2.0  # isolated sea pocket, dry at bed level
     tif = tmp_path / "zsini.tif"
-    with rasterio.open(
+    write_tif(
         tif,
-        "w",
-        driver="GTiff",
-        height=10,
-        width=12,
-        count=1,
-        dtype="float32",
-        crs="EPSG:32631",
-        transform=from_origin(500_000, 4_501_000, 100, 100),
+        zsini,
+        from_origin(500_000, 4_501_000, 100, 100),
+        "EPSG:32631",
         nodata=-9999.0,
-    ) as dst:
-        dst.write(zsini, 1)
+    )
     land = tmp_path / "land.gpkg"
     gpd.GeoDataFrame(
         geometry=[box(500_000, 4_500_000, 500_600, 4_501_000)], crs=32631

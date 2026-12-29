@@ -29,7 +29,7 @@ RP_YR = 100.0
 PROTECTION_M, HIGH_WATER_M, PEAK_M = 1.0, 0.15, 1.1
 SURGE_TRAVEL_HR = 4.0  # illustrative; rule event_timing computes it per basin
 # Hours over which the surge falls to 1/e of its peak (before, after).
-SLOW_SURGE_HR, SHORT_SURGE_HR = (75.0, 100.0), (20.0, 25.0)
+SLOW_SURGE_HR, SHORT_SURGE_HR = (75.0, 200.0), (20.0, 25.0)
 
 SEA = EVENT_STYLE["coast"]["color"]
 ENVELOPE = OKABE_ITO[6]
@@ -95,25 +95,45 @@ def _bracket(ax, x0: float, x1: float, y: float, text: str, ha: str = "center") 
 
 
 def window_panel(
-    ax, ds: xr.Dataset, before_hr: float, after_hr: float, hg: dict
+    ax,
+    ds: xr.Dataset,
+    before_hr: float,
+    after_hr: float,
+    hg: dict,
+    event_end: dict,
 ) -> None:
-    """Draw the storm tide, its envelope, the threshold and the chosen window."""
+    """Draw the storm tide, its envelope, the protection level and the chosen window."""
     t = ds["hg_time_hr"].values
-    surge = (PEAK_M - HIGH_WATER_M) * ds["hg_surge_shape"].values[0, 0]
-    fraction, min_hr = float(hg["protection_fraction"]), float(hg["window_hr"])
-    ax.axvspan(-min_hr, min_hr, color="0.93", linewidth=0, zorder=0)
-    ax.plot(t, ds["hg_tide_m"].values[0] + surge, color=SEA, lw=0.8)
-    ax.plot(t, HIGH_WATER_M + surge, color=ENVELOPE, linestyle="--")
+    envelope = (
+        HIGH_WATER_M + (PEAK_M - HIGH_WATER_M) * ds["hg_surge_shape"].values[0, 0]
+    )
+    ax.axvspan(
+        -float(hg["window_hr"]),
+        float(event_end["min_after_peak_hr"]),
+        color="0.93",
+        linewidth=0,
+        zorder=0,
+    )
+    ax.plot(t, ds["hg_tide_m"].values[0] + envelope - HIGH_WATER_M, color=SEA, lw=0.8)
+    ax.plot(t, envelope, color=ENVELOPE, linestyle="--")
     ax.axhline(PROTECTION_M, color=CONTEXT, lw=0.8, linestyle=":")
-    ax.axhline(fraction * PROTECTION_M, color=CONTEXT, lw=0.8, linestyle="-.")
+    above = t[(t > 0) & (envelope >= PROTECTION_M)]
+    if above.size:
+        _bracket(
+            ax,
+            float(above[-1]),
+            float(above[-1]) + float(event_end["after_protection_hr"]),
+            1.3,
+            f"{float(event_end['after_protection_hr']):g} h",
+        )
     for x in (-before_hr, after_hr):
         ax.plot([x, x], [-0.3, 1.0], color="0.2", lw=0.8)
     _bracket(ax, -before_hr, 0.0, -0.3, f"before: {before_hr:.0f} h")
     _bracket(ax, 0.0, after_hr, -0.3, f"after: {after_hr:.0f} h")
     ax.set_xlim(-160, 160)
     ax.set_ylim(-0.6, 1.4)
-    ax.set_yticks([0.0, fraction * PROTECTION_M, PROTECTION_M])
-    ax.set_yticklabels(["calm", f"{fraction:g} x protection", "protection level"])
+    ax.set_yticks([0.0, PROTECTION_M])
+    ax.set_yticklabels(["calm", "protection level"])
     ax.set_xlabel("Hours from the surge peak")
 
 
@@ -142,37 +162,39 @@ def timeline_panel(
     ax.set_xlabel("Hours since the restart (end of the spin-up)")
 
 
-def draw(hg: dict):
-    """Return the figure for a boundary_forcings.surge.hydrograph config block."""
+def draw(hg: dict, event_end: dict):
+    """Return the figure for the surge hydrograph and sfincs event_end config blocks."""
     slow, short = (synthetic_surge(s, hg) for s in (SLOW_SURGE_HR, SHORT_SURGE_HR))
     windows = [
-        surge_event_window(
-            ds, RP_YR, float(hg["window_hr"]), float(hg["protection_fraction"]), 1.0
-        )
+        surge_event_window(ds, RP_YR, float(hg["window_hr"]), event_end, 1.0)
         for ds in (slow, short)
     ]
     fig, axes = plt.subplots(3, 1, figsize=figure_size(190.0), layout="constrained")
-    window_panel(axes[0], slow, *windows[0], hg)
-    window_panel(axes[1], short, *windows[1], hg)
+    window_panel(axes[0], slow, *windows[0], hg, event_end)
+    window_panel(axes[1], short, *windows[1], hg, event_end)
     timeline_panel(axes[2], slow, *windows[0], hg)
     axes[0].text(
-        0, 1.22, "slow surge: the threshold sets the window", ha="center", va="bottom"
+        0,
+        1.42,
+        "slow surge: the time above the protection level sets the end",
+        ha="center",
+        va="bottom",
     )
     axes[1].text(
         0,
-        1.22,
-        f"short surge: the {float(hg['window_hr']):g} h minimum sets the window",
+        1.42,
+        "short surge: the minimum sets the end",
         ha="center",
         va="bottom",
     )
     axes[0].annotate(
-        "envelope\n(high water + surge)", (104, 0.65), color=ENVELOPE, fontsize=7
+        "envelope\n(high water + surge)", (-150, 0.6), color=ENVELOPE, fontsize=7
     )
     axes[0].annotate("storm tide", (-118, -0.2), color=SEA, fontsize=7)
     axes[1].text(
         0,
         -0.56,
-        f"minimum ±{float(hg['window_hr']):g} h",
+        f"minimum -{float(hg['window_hr']):g} / +{float(event_end['min_after_peak_hr']):g} h",
         ha="center",
         fontsize=7,
         color=CONTEXT,
@@ -188,30 +210,34 @@ def main() -> int:
         (REPO_ROOT / "config" / "config.yml").read_text(encoding="utf-8")
     )
     hg = cfg["boundary_forcings"]["surge"]["hydrograph"]
-    fig, _ = draw(hg)
+    event_end = cfg["sfincs"]["boundary_setup"]["event_end"]
+    fig, _ = draw(hg, event_end)
     path = analysis_path(None, __file__, "schematic.png")
     save_figure(fig, path)
     plt.close(fig)
     write_caption(
         path,
-        "A coast-only run lasts as long as the surge stays above a fraction of the coastal "
-        "protection level, and at least a minimum time either side of the peak.\n"
+        "A coast-only run ends a fixed time after the surge falls below the coastal protection "
+        "level for good, and lasts at least a minimum time either side of the peak.\n"
         "(a) Slow surge. Solid blue: storm tide (average tide + surge) at the sea boundary. Dashed "
         "orange-red: its envelope, tidal high water + surge. Dotted grey: coastal protection level; "
-        f"dash-dotted grey: {hg['protection_fraction']:g} x that level; all above the calm sea level "
-        "without sea-level rise. Each limb ends where the envelope first falls below the threshold "
-        "away from the peak, at the station where it stays above longest, rounded up to the forcing "
-        "step. Grey band: minimum window.\n"
-        "(b) Short surge, same symbols: the envelope falls below the threshold inside the minimum "
-        f"window, so each limb lasts window_hr ({hg['window_hr']:g} h, or the basin's "
-        "window_overrides_hr). No limb exceeds max_window_hr "
-        f"({hg['max_window_hr']:g} h), the length of the surge shapes.\n"
+        "all above the calm sea level without sea-level rise. Before the peak the event starts where "
+        f"the envelope first rises above the protection level, at least window_hr ({hg['window_hr']:g} h, "
+        "or the basin's window_overrides_hr) before the peak. After the peak it ends "
+        f"after_protection_hr ({event_end['after_protection_hr']:g} h, upper bracket) past the hour from "
+        "which the envelope stays below the protection level at every station, at least "
+        f"min_after_peak_hr ({event_end['min_after_peak_hr']:g} h); rounded up to the forcing step. Grey "
+        "band: minimum window.\n"
+        "(b) Short surge, same symbols: the envelope falls below the protection level so early that "
+        "the minimum sets the end; an event that never reaches it gets the minimum too. No limb "
+        f"exceeds max_after_peak_hr ({event_end['max_after_peak_hr']:g} h) after the peak or "
+        f"max_window_hr ({hg['max_window_hr']:g} h), the length of the surge shapes, before it.\n"
         "(c) Boundary of the run in (a): run length = ramp_hr + before + after + surge travel time, "
         "rounded up to the forcing step. The boundary ramps (half-cosine) from calm to the first value "
         "of the cut hydrograph (dot); the surge travel time is the time of the surge peak from the "
         "boundary to the main river mouth.\n"
-        "The surge, levels and travel time are synthetic; fraction, minimum, maximum and ramp are the "
-        "config.yml values. Functions: src.surge.surge_event_window, src.sfincs_run.event_timeline, "
+        "The surge, levels and travel time are synthetic; window, tail, minimum, maximum and ramp are "
+        "the config.yml values. Functions: src.surge.surge_event_window, src.sfincs_run.event_timeline, "
         "src.surge.build_design_surge_matrix.",
     )
     print(path)

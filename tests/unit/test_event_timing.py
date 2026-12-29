@@ -17,18 +17,38 @@ def _flood():
     return t, 100.0 + 900.0 * np.exp(-(((t - 200.0) / 40.0) ** 2))
 
 
-def test_event_window_starts_and_ends_where_the_flow_crosses_q_start():
+END = {
+    "after_protection_hr": 60.0,
+    "min_after_peak_hr": 72.0,
+    "max_after_peak_hr": 240.0,
+}
+
+
+def test_event_starts_at_q_start_and_ends_a_tail_after_falling_below_protection():
     t, q = _flood()
-    start, end = event_window(t, q, 200.0, 550.0, 168.0, 100.0)
+    t, q = np.arange(0.0, 500.0), np.interp(np.arange(0.0, 500.0), t, q)
+    start, end = event_window(t, q, 200.0, 550.0, 168.0, 550.0, END)
     half = 40.0 * np.sqrt(np.log(2.0))  # q = 550 at 200 +- half
     assert start == pytest.approx(200.0 - half, abs=0.5)
-    assert end == float(np.ceil(200.0 + half))
+    assert end == float(np.ceil(200.0 + half)) + 60.0
 
 
-def test_event_window_is_capped_before_and_after_the_peak():
-    t = np.arange(0.0, 400.0)
-    start, end = event_window(t, np.full(t.size, 900.0), 200.0, 500.0, 50.0, 100.0)
-    assert (start, end) == (150.0, 300.0)
+def test_event_end_waits_for_a_second_peak_above_protection():
+    t = np.arange(0.0, 500.0)
+    q = 100.0 + 900.0 * (
+        np.exp(-(((t - 200.0) / 10.0) ** 2)) + np.exp(-(((t - 260.0) / 10.0) ** 2))
+    )
+    _, end = event_window(t, q, 200.0, 550.0, 168.0, 550.0, END)
+    assert end > 260.0 + 60.0
+
+
+def test_event_end_is_the_minimum_below_protection_and_capped_above_it():
+    t = np.arange(0.0, 500.0)
+    _, low = event_window(t, np.full(t.size, 400.0), 200.0, 300.0, 50.0, 500.0, END)
+    start, high = event_window(
+        t, np.full(t.size, 900.0), 200.0, 500.0, 50.0, 500.0, END
+    )
+    assert (low, start, high) == (272.0, 150.0, 440.0)
 
 
 def test_q_start_is_the_protection_discharge_unless_the_event_stays_below_it():

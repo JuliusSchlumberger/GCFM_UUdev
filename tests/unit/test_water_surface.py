@@ -15,23 +15,9 @@ from src.water_surface import (
     surface_table,
     write_water_surface,
 )
+from synthetic import CRS, reach_table
 
-CRS = "EPSG:32631"
 WATER = 80
-
-
-def _rivers(spec):
-    rows = [
-        {
-            "reach_id": rid,
-            "rch_id_dn": "[" + ", ".join(s.get("dn", [])) + "]",
-            "width": float(s.get("width", 100.0)),
-            "obstr_type": 0,
-            "geometry": LineString(s["xy"]),
-        }
-        for rid, s in spec.items()
-    ]
-    return gpd.GeoDataFrame(rows, geometry="geometry", crs=CRS)
 
 
 def _sampler(profile):
@@ -53,7 +39,7 @@ def _reach_profile(surface, r):
 
 
 def test_median_removes_isolated_peaks_and_dips(water_surface_cfg):
-    rivers = _rivers({"1": {"xy": [(0, 0), (20000, 0)]}})
+    rivers = reach_table({"1": {"xy": [(0, 0), (20000, 0)]}})
 
     def profile(r, a):
         z = 5.0 - 1e-4 * a
@@ -68,7 +54,7 @@ def test_median_removes_isolated_peaks_and_dips(water_surface_cfg):
 
 
 def test_long_slope_smoothing_keeps_the_level_and_lifts_tread_slopes(water_surface_cfg):
-    rivers = _rivers({"1": {"xy": [(0, 0), (40000, 0)]}})
+    rivers = reach_table({"1": {"xy": [(0, 0), (40000, 0)]}})
     # staircase: 10 km flat treads dropping 1 m at each riser
     sample = _sampler(lambda r, a: 4.0 - np.floor(a / 10000.0))
     short, _ = build_water_surface(rivers, sample, water_surface_cfg)
@@ -84,7 +70,7 @@ def test_long_slope_smoothing_keeps_the_level_and_lifts_tread_slopes(water_surfa
 
 
 def test_single_fit_uses_one_length_for_level_and_slope(water_surface_cfg):
-    rivers = _rivers({"1": {"xy": [(0, 0), (40000, 0)]}})
+    rivers = reach_table({"1": {"xy": [(0, 0), (40000, 0)]}})
     sample = _sampler(lambda r, a: 4.0 - np.floor(a / 10000.0))
     single, _ = build_water_surface(
         rivers, sample, dict(water_surface_cfg, surface_fit="single")
@@ -101,7 +87,7 @@ def test_single_fit_uses_one_length_for_level_and_slope(water_surface_cfg):
 def test_stepped_flat_surface_becomes_monotone_with_one_junction_value(
     water_surface_cfg,
 ):
-    rivers = _rivers(
+    rivers = reach_table(
         {
             "1": {"xy": [(0, 0), (10000, 0)], "dn": ["2", "3"]},
             "2": {"xy": [(10000, 0), (20000, 0)]},
@@ -125,7 +111,7 @@ def test_stepped_flat_surface_becomes_monotone_with_one_junction_value(
 
 
 def test_structure_is_smoothed_across_by_default(water_surface_cfg):
-    rivers = _rivers(
+    rivers = reach_table(
         {
             "1": {"xy": [(0, 0), (10000, 0)], "dn": ["2"]},
             "2": {"xy": [(10000, 0), (20000, 0)]},
@@ -179,7 +165,7 @@ def test_conditioning_sets_land_channel_pixels_and_keeps_sea_bed(
     tmp_path, water_surface_cfg
 ):
     paths = _rasters(tmp_path)
-    rivers = _rivers({"1": {"xy": [(0, 300), (3000, 300)], "width": 120.0}})
+    rivers = reach_table({"1": {"xy": [(0, 300), (3000, 300)], "width": 120.0}})
     surface, rivers_o = build_water_surface(
         rivers,
         lambda lines: sample_centrelines(lines, paths["dem"], paths["lu"], WATER),
@@ -197,7 +183,7 @@ def test_conditioning_sets_land_channel_pixels_and_keeps_sea_bed(
 
 
 def test_island_under_the_centreline_is_skipped(tmp_path, water_surface_cfg):
-    rivers = _rivers({"1": {"xy": [(0, 300), (2400, 300)], "width": 120.0}})
+    rivers = reach_table({"1": {"xy": [(0, 300), (2400, 300)], "width": 120.0}})
 
     def surface_and_samples(paths):
         def sample(lines):
@@ -243,7 +229,7 @@ def test_fast_chainage_within_half_a_step_of_the_projection():
 def test_water_surface_profile_tables_drive_the_figure(tmp_path, water_surface_cfg):
     from src.plots import plot_water_surface_profiles, water_surface_profile_tables
 
-    rivers = _rivers(
+    rivers = reach_table(
         {
             "1": {"xy": [(0, 0), (10000, 0)], "dn": ["2"]},
             "2": {"xy": [(10000, 0), (20000, 0)]},
@@ -267,7 +253,7 @@ def test_water_surface_profile_tables_drive_the_figure(tmp_path, water_surface_c
 
 def test_short_high_reach_is_outvoted_by_the_river_around_it(water_surface_cfg):
     # A 400 m lock reach whose FathomDEM pixels are walls (+3 m) between river at 0 m.
-    rivers = _rivers(
+    rivers = reach_table(
         {
             "1": {"xy": [(0, 0), (5000, 0)], "dn": ["2"]},
             "2": {"xy": [(5000, 0), (5400, 0)], "dn": ["3"]},
@@ -314,7 +300,7 @@ def test_surface_round_trip_and_rule_11_rebuilds_the_same_network(
     from src.river_bed import surface_on_network
     from src.river_network import build_downstream_adjacency
 
-    rivers = _rivers(
+    rivers = reach_table(
         {
             "1": {"xy": [(0, 0), (10000, 0)], "dn": ["2", "3"]},
             "2": {"xy": [(10000, 0), (20000, 0)]},
@@ -344,7 +330,7 @@ def test_surface_round_trip_and_rule_11_rebuilds_the_same_network(
 
 def test_mouth_is_pinned_at_the_sea_and_nothing_lies_below_it(water_surface_cfg):
     sea = 0.3
-    rivers = _rivers({"1": {"xy": [(0, 0), (20000, 0)]}})
+    rivers = reach_table({"1": {"xy": [(0, 0), (20000, 0)]}})
     # FathomDEM-like: the lower 8 km flattened to the geoid, below the sea.
     surface, _ = build_water_surface(
         rivers,
@@ -360,7 +346,7 @@ def test_mouth_is_pinned_at_the_sea_and_nothing_lies_below_it(water_surface_cfg)
 
 
 def test_all_sea_reach_takes_the_sea_level_at_its_mouth(water_surface_cfg):
-    rivers = _rivers(
+    rivers = reach_table(
         {
             "1": {"xy": [(0, 0), (10000, 0)], "dn": ["2"]},
             "2": {"xy": [(10000, 0), (15000, 0)]},
@@ -382,7 +368,7 @@ def test_all_sea_reach_takes_the_sea_level_at_its_mouth(water_surface_cfg):
 
 
 def test_no_sea_mouth_fails_loudly(water_surface_cfg):
-    rivers = _rivers({"1": {"xy": [(0, 0), (10000, 0)]}})
+    rivers = reach_table({"1": {"xy": [(0, 0), (10000, 0)]}})
     with pytest.raises(ValueError, match="no sea mouth"):
         build_water_surface(
             rivers,

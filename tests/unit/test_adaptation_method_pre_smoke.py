@@ -1,4 +1,4 @@
-"""Smoke tests for src.adaptation_method_pre parameter validation."""
+"""Smoke tests for src.adaptation_method_pre: parameter validation, levee and retention crests, subgrid rebuild."""
 
 import geopandas as gpd
 import numpy as np

@@ -1,11 +1,16 @@
-"""Smoke tests for the Fortran restart-file patching in src.sfincs_restart."""
+"""Smoke tests for reading, writing and patching Fortran restart files in src.sfincs_restart."""
 
 import struct
 
 import numpy as np
 import pytest
 from src.grid import Mesh
-from src.sfincs_restart import patch_restart_zs, read_ind
+from src.sfincs_restart import (
+    patch_restart_zs,
+    read_ind,
+    read_restart_zs,
+    write_restart_zs,
+)
 
 SHAPE = (4, 5)
 GRID_DEF = {"x0": 0.0, "y0": 0.0, "dx": 10.0, "nmax": 4, "mmax": 5, "epsg": 32631}
@@ -85,3 +90,25 @@ def test_mismatched_record_markers_are_rejected(tmp_path):
         patch_restart_zs(
             rst_path, tmp_path / "x.rst", mesh, np.ones(mesh.n_cells, bool), 0.1
         )
+
+
+def test_restart_zs_round_trips_in_mesh_order(tmp_path):
+    _, rst_path, flat, zs_file, _, mesh = _fixture(tmp_path)
+    zs = read_restart_zs(rst_path, mesh)
+    assert np.isnan(zs[~mesh.active]).all()
+    assert np.array_equal(zs[mesh.active], zs_file)
+    out = tmp_path / "out.rst"
+    write_restart_zs(rst_path, out, mesh, zs + 1.0)
+    np.testing.assert_allclose(
+        read_restart_zs(out, mesh)[mesh.active], zs_file + 1.0, rtol=1e-6
+    )
+    src, dst = rst_path.read_bytes(), out.read_bytes()
+    after_zs = 12 + 8 + 4 * flat.size
+    assert len(src) == len(dst)
+    assert src[:12] == dst[:12] and src[after_zs:] == dst[after_zs:]
+
+
+def test_restart_of_another_mesh_is_rejected(tmp_path):
+    _, rst_path, *_ = _fixture(tmp_path)
+    with pytest.raises(ValueError, match="another mesh"):
+        read_restart_zs(rst_path, Mesh.from_grid_def(GRID_DEF))

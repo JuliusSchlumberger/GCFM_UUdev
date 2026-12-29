@@ -19,6 +19,7 @@ from src.landuse import (
     write_landuse_source,
     write_roughness_raster,
 )
+from synthetic import write_tif
 
 SRC_CODES = (40, 50, 80, LANDUSE_SEA_CODE)
 SRC_NODATA = 0
@@ -34,19 +35,13 @@ def _lc100(tmp_path, nodata_corner=True):
     if nodata_corner:
         codes[:3, :3] = SRC_NODATA
     path = tmp_path / "lc100.tif"
-    with rasterio.open(
+    write_tif(
         path,
-        "w",
-        driver="GTiff",
-        dtype="uint8",
-        count=1,
-        height=N_PX,
-        width=N_PX,
-        crs="EPSG:4326",
-        transform=from_origin(LON0, LAT0, RES_DEG, RES_DEG),
+        codes,
+        from_origin(LON0, LAT0, RES_DEG, RES_DEG),
+        "EPSG:4326",
         nodata=SRC_NODATA,
-    ) as dst:
-        dst.write(codes, 1)
+    )
     return path, codes
 
 
@@ -225,19 +220,7 @@ def test_channel_landuse_turns_land_into_water_and_keeps_sea(tmp_path):
     lu[:, 7:] = LANDUSE_SEA_CODE
     lu[0, 0] = 40
     path, out = tmp_path / "lu.tif", tmp_path / "lu_channels.tif"
-    with rasterio.open(
-        path,
-        "w",
-        driver="GTiff",
-        dtype="uint8",
-        count=1,
-        height=10,
-        width=10,
-        crs=ref["crs"],
-        transform=ref["transform"],
-        nodata=LANDUSE_NODATA,
-    ) as dst:
-        dst.write(lu, 1)
+    write_tif(path, lu, ref["transform"], ref["crs"], nodata=LANDUSE_NODATA)
     t = ref["transform"]
     channel = box(t.c, t.f - 4 * 30.0, t.c + 10 * 30.0, t.f)  # rows 0-3
     converted = write_channel_landuse(path, [channel], ref["crs"], 80, out)

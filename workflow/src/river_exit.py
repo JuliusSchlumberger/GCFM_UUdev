@@ -251,6 +251,24 @@ def sea_bnd_indices(run_dir: str | Path, n_points: int) -> np.ndarray:
     return np.setdiff1d(np.arange(n_points), river_exit_bnd_indices(run_dir))
 
 
+def sea_boundary_cells(
+    run_dir: str | Path, cx, cy, mask, bnd_file: str = "sfincs.bnd"
+) -> np.ndarray:
+    """Return a flag per cell: mask-2 cells whose nearest bnd point of run_dir is open sea.
+
+    SFINCS gives a mask-2 cell the level of its nearest bnd points, so a cell
+    nearest to a river exit point is that exit's boundary, not the sea's.
+    """
+    cx, cy = np.asarray(cx, float), np.asarray(cy, float)
+    out = np.asarray(mask) == 2
+    exits = river_exit_bnd_indices(run_dir)
+    if exits.size and out.any():
+        bnd = np.loadtxt(Path(run_dir) / bnd_file, ndmin=2)[:, :2]
+        _, nearest = cKDTree(bnd).query(np.c_[cx[out], cy[out]])
+        out[np.flatnonzero(out)[np.isin(nearest, exits)]] = False
+    return out
+
+
 def read_sea_bzs(run_dir: str | Path, bzs_file: str = "sfincs.bzs") -> np.ndarray:
     """Return run_dir's bzs table, time (s) column first, with the river exit columns left out."""
     path = Path(run_dir) / bzs_file

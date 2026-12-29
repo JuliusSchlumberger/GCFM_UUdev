@@ -2,40 +2,23 @@
 
 from pathlib import Path
 
-import geopandas as gpd
 import numpy as np
 import pytest
-from shapely.geometry import box
 from src.grid import Mesh
+from synthetic import REFINED_GRID_DEF
 
 EPSG = 32631
-X0, Y0, DX, NMAX, MMAX = 300000.0, 4500000.0, 400.0, 5, 6
+X0, Y0, DX, NMAX, MMAX = (
+    REFINED_GRID_DEF[k] for k in ("x0", "y0", "dx", "nmax", "mmax")
+)
 
 
-def _hydromt_quadtree(tmp_path: Path, refine: bool) -> Path:
+def _one_level_quadtree(tmp_path: Path) -> Path:
     from hydromt_sfincs import SfincsModel
 
     sf = SfincsModel(root=str(tmp_path / "model"), mode="w+")
-    polygons = None
-    if refine:  # a two-level patch inside a one-level patch, away from the domain edge
-        polygons = gpd.GeoDataFrame(
-            {"refinement_level": [1, 2]},
-            geometry=[
-                box(X0 + 900, Y0 + 500, X0 + 1700, Y0 + 1300),
-                box(X0 + 1100, Y0 + 700, X0 + 1300, Y0 + 900),
-            ],
-            crs=EPSG,
-        )
     sf.quadtree_grid.create(
-        x0=X0,
-        y0=Y0,
-        nmax=NMAX,
-        mmax=MMAX,
-        dx=DX,
-        dy=DX,
-        rotation=0.0,
-        epsg=EPSG,
-        refinement_polygons=polygons,
+        x0=X0, y0=Y0, nmax=NMAX, mmax=MMAX, dx=DX, dy=DX, rotation=0.0, epsg=EPSG
     )
     path = tmp_path / "sfincs.nc"
     sf.quadtree_grid.write(str(path))
@@ -55,7 +38,7 @@ def _grid_def() -> dict:
 
 
 def test_one_level_mesh_equals_hydromt_unrefined_quadtree(tmp_path):
-    qt = Mesh.from_quadtree(_hydromt_quadtree(tmp_path, refine=False))
+    qt = Mesh.from_quadtree(_one_level_quadtree(tmp_path))
     reg = Mesh.from_grid_def(_grid_def())
     for name in (
         "level",
@@ -78,16 +61,14 @@ def test_one_level_mesh_has_sfincs_ind_order():
     assert np.array_equal((reg.m - 1) * NMAX + (reg.n - 1), np.arange(NMAX * MMAX))
 
 
-def test_refined_mesh_neighbours_match_hydromt(tmp_path):
-    mesh = Mesh.from_quadtree(
-        _hydromt_quadtree(tmp_path, refine=True)
-    )  # raises if mu/nu arrays differ
+def test_refined_mesh_neighbours_match_hydromt(refined_mesh):
+    mesh = refined_mesh  # reading it raises if the mu/nu arrays differ
     assert set(np.unique(mesh.level)) == {1, 2, 3}
     assert mesh.cell_area_m2.sum() == pytest.approx(NMAX * MMAX * DX**2)
 
 
-def test_refined_faces_cover_every_shared_side(tmp_path, face_segments):
-    mesh = Mesh.from_quadtree(_hydromt_quadtree(tmp_path, refine=True))
+def test_refined_faces_cover_every_shared_side(refined_mesh, face_segments):
+    mesh = refined_mesh
     seg = face_segments(mesh)
     length = np.hypot(seg[:, 2] - seg[:, 0], seg[:, 3] - seg[:, 1])
     assert np.allclose(length, mesh.face_length)
@@ -100,8 +81,8 @@ def test_refined_faces_cover_every_shared_side(tmp_path, face_segments):
     assert not a_right[east].any()
 
 
-def test_faces_lie_on_the_shared_side(tmp_path, face_segments):
-    mesh = Mesh.from_quadtree(_hydromt_quadtree(tmp_path, refine=True))
+def test_faces_lie_on_the_shared_side(refined_mesh, face_segments):
+    mesh = refined_mesh
     seg = face_segments(mesh)
     mid_x, mid_y = 0.5 * (seg[:, 0] + seg[:, 2]), 0.5 * (seg[:, 1] + seg[:, 3])
     eps = 1e-6
@@ -112,8 +93,8 @@ def test_faces_lie_on_the_shared_side(tmp_path, face_segments):
     assert np.array_equal(right, mesh.face_b)
 
 
-def test_locate_returns_the_containing_cell(tmp_path):
-    mesh = Mesh.from_quadtree(_hydromt_quadtree(tmp_path, refine=True))
+def test_locate_returns_the_containing_cell(refined_mesh):
+    mesh = refined_mesh
     rng = np.random.default_rng(0)
     x = rng.uniform(X0, X0 + MMAX * DX, 500)
     y = rng.uniform(Y0, Y0 + NMAX * DX, 500)

@@ -54,7 +54,6 @@ def burn_river_channel(
     margin_m: float = 500.0,
     out_transform=None,
     out_shape: tuple[int, int] | None = None,
-    channel_mask: np.ndarray | None = None,
 ) -> tuple[np.ndarray, object, float, dict]:
     """Burn zbed_anchors' rivbed profile into a channel-only DEM.
 
@@ -71,13 +70,9 @@ def burn_river_channel(
             out_transform is given.
         out_transform, out_shape: Target grid (rule modelled_depth_estimation
             passes the subgrid pixel grid, so HydroMT needs no resampling).
-            Give both or neither.
-        channel_mask: Boolean, shape out_shape; requires out_transform. When
-            given, the burned cells are exactly its cells, not a per-reach
-            polygon rasterization. Build it with build_channel_mask_regular on
-            the same inputs so the calibration corridor, the excavation and the
-            weir corridor are the same cells (rules modelled_depth_estimation
-            and build_sfincs_skeleton).
+            Give both or neither. The burned cells are those of
+            build_channel_mask_regular on the same inputs, so the calibration
+            corridor, the excavation and the weir corridor are the same cells.
 
     Each reach's interpolation gets a synthetic anchor at along=0 and/or
     along=length from its direct neighbours' nearest anchors (averaged at a
@@ -94,14 +89,6 @@ def burn_river_channel(
     if (out_transform is None) != (out_shape is None):
         raise ValueError(
             "out_transform and out_shape must be given together or not at all"
-        )
-    if channel_mask is not None and out_transform is None:
-        raise ValueError(
-            "channel_mask requires out_transform/out_shape (burns onto a known grid)"
-        )
-    if channel_mask is not None and channel_mask.shape != out_shape:
-        raise ValueError(
-            f"channel_mask shape {channel_mask.shape} != out_shape {out_shape}"
         )
 
     rivers_proj = rivers.to_crs(utm_crs) if rivers.crs != utm_crs else rivers.copy()
@@ -237,9 +224,7 @@ def burn_river_channel(
         )
         # all_touched=True as in build_channel_mask_regular; the default
         # (centre inside) would narrow the footprint vs the weir corridor.
-        cells = line_window_cells(
-            buf_poly, line, out_transform, (height_px, width_px), channel_mask
-        )
+        cells = line_window_cells(buf_poly, line, out_transform, (height_px, width_px))
         if cells is None:
             n_reaches_skipped += 1
             continue

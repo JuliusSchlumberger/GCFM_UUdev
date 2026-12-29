@@ -96,31 +96,21 @@ def test_large_surge_on_shallow_flow_reaches_further_than_the_linear_estimate():
     assert influence_length(dist, delta, tol) > l_lin * np.log(a0 / tol)
 
 
-def test_forcing_point_at_the_influence_length_fails_only_with_a_margin():
-    assert boundary_verdict(30000.0, 0.01, 30000.0, 0.05, 5000.0) == (False, "distance")
-    assert boundary_verdict(30000.0, 0.01, 30000.0, 0.05, 0.0) == (True, "pass")
-    assert boundary_verdict(10000.0, 0.2, 30000.0, 0.05, 0.0) == (
-        False,
-        "level+distance",
-    )
-
-
-def test_rise_below_the_influence_threshold_passes_the_level_criterion():
-    assert boundary_verdict(168000.0, 0.12, 138500.0, 0.18, 5000.0) == (True, "pass")
-    assert boundary_verdict(168000.0, 0.18, 138500.0, 0.18, 5000.0) == (False, "level")
-
-
-def test_mouth_bed_above_the_sea_starts_at_the_bed():
-    net, ids, dist = _network()
-    bed, h_n = _uniform_bed(net)
-    bed = bed + 2.0 * h_n  # bed at the mouth above the sea
-    calm, surge = _levels(net, bed, 0.0), _levels(net, bed, 0.5)
-    assert np.isfinite(calm).all()
-    assert calm[ids[-1]] == pytest.approx(bed[ids[-1]])
-    assert np.all((surge - calm)[ids] >= -1e-9)
-
-
 def test_high_gradient_rule_marks_the_band_around_the_threshold_marginal():
     assert high_gradient_rule(12.0, 10.0) == "pass"
     assert high_gradient_rule(10.5, 10.0) == "marginal"
     assert high_gradient_rule(8.5, 10.0) == "fail"
+
+
+@pytest.mark.parametrize(
+    ("args", "verdict"),
+    [
+        ((30000.0, 0.01, 30000.0, 0.05, 5000.0), (False, "distance")),
+        ((30000.0, 0.01, 30000.0, 0.05, 0.0), (True, "pass")),
+        ((10000.0, 0.2, 30000.0, 0.05, 0.0), (False, "level+distance")),
+        ((168000.0, 0.12, 138500.0, 0.18, 5000.0), (True, "pass")),
+        ((168000.0, 0.18, 138500.0, 0.18, 5000.0), (False, "level")),
+    ],
+)
+def test_boundary_verdict_names_the_failed_criteria(args, verdict):
+    assert boundary_verdict(*args) == verdict

@@ -1,3 +1,5 @@
+"""Tests for the profile figure of analysis/surface_options.py."""
+
 import sys
 
 import numpy as np

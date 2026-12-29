@@ -52,13 +52,6 @@ def test_snap_points_drops_far_points_and_moves_near_ones_inside():
     assert out.geometry.iloc[0].equals(Point(0.5, 0.5))
 
 
-def test_snap_points_always_keep_snaps_every_point_inside():
-    pts = _points((3.0, 3.0), (-2.0, 0.5))
-    out, keep = snap_points_into_region(pts, REGION, buffer_deg=0.01, always_keep=True)
-    assert keep.dtype == bool and keep.all()
-    assert all(REGION.contains(g) for g in out.geometry)
-
-
 def test_snap_points_returns_empty_when_none_kept():
     out, keep = snap_points_into_region(_points((5.0, 5.0)), REGION, buffer_deg=0.01)
     assert out.empty

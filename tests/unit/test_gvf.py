@@ -1,9 +1,7 @@
 """Unit tests for the node network (src.gvf_target) and the GVF forward solve (src.gvf_solver)."""
 
-import geopandas as gpd
 import numpy as np
 import pytest
-from shapely.geometry import LineString
 from src.gvf_solver import (
     G,
     critical_depth,
@@ -20,25 +18,9 @@ from src.gvf_target import (
     orient_downstream,
 )
 from src.river_network import build_downstream_adjacency
+from synthetic import reach_table
 
 N = 0.03
-
-
-def _reaches(spec: dict[str, dict]) -> gpd.GeoDataFrame:
-    """Reaches from {id: {"xy": [(x, y), ...], "dn": [...], "wse": .., "width": ..}}."""
-    rows = []
-    for reach_id, s in spec.items():
-        rows.append(
-            {
-                "reach_id": reach_id,
-                "rch_id_dn": "[" + ", ".join(s.get("dn", [])) + "]",
-                "width": float(s.get("width", 100.0)),
-                "wse": float(s.get("wse", 0.0)),
-                "obstr_type": int(s.get("obstr", 0)),
-                "geometry": LineString(s["xy"]),
-            }
-        )
-    return gpd.GeoDataFrame(rows, geometry="geometry", crs="EPSG:32631")
 
 
 def _levels(rivers):
@@ -103,14 +85,14 @@ def _chain_spec():
 
 
 def test_orient_downstream_reverses_upstream_lines():
-    rivers = _reaches(_chain_spec())
+    rivers = reach_table(_chain_spec())
     out, rev = orient_downstream(rivers, build_downstream_adjacency(rivers))
     assert rev == ["2"]
     assert out.geometry.iloc[1].coords[0] == (10000.0, 0.0)
 
 
 def test_rising_level_is_reported_not_a_structure():
-    rivers = _reaches(
+    rivers = reach_table(
         {
             "1": {"xy": [(0, 0), (10000, 0)], "dn": ["2"], "wse": 7.1},
             "2": {"xy": [(10000, 0), (20000, 0)], "wse": 8.3},
@@ -123,7 +105,7 @@ def test_rising_level_is_reported_not_a_structure():
 
 
 def test_lock_with_small_drop_is_a_structure_but_not_without_drop():
-    rivers = _reaches(
+    rivers = reach_table(
         {
             "1": {"xy": [(0, 0), (1000, 0)], "dn": ["2"], "wse": 3.7, "obstr": 2},
             "2": {"xy": [(1000, 0), (2000, 0)], "dn": ["3"], "wse": 3.4},
@@ -136,7 +118,7 @@ def test_lock_with_small_drop_is_a_structure_but_not_without_drop():
 
 
 def test_enforce_non_increasing_on_a_chain():
-    rivers = _reaches({"1": {"xy": [(0, 0), (5000, 0)]}})
+    rivers = reach_table({"1": {"xy": [(0, 0), (5000, 0)]}})
     net = build_node_network(rivers, build_downstream_adjacency(rivers), 500.0)
     v = np.array([3.0, 3.1, 2.9, 3.0, 2.0, 2.2, 1.5, 1.5, 1.6, 1.0, 0.9])
     by_node = np.empty(net.n_nodes)
@@ -150,7 +132,7 @@ def test_smoothing_keeps_a_linear_profile_on_uneven_spacing():
     from src.gvf_target import main_path_slope, smooth_on_network
 
     # A 70 m head reach and a 250 m reach above a 10 km reach, as at the Ebro inflow.
-    rivers = _reaches(
+    rivers = reach_table(
         {
             "1": {"xy": [(-320, 0), (-250, 0)], "dn": ["2"]},
             "2": {"xy": [(-250, 0), (0, 0)], "dn": ["3"]},
@@ -169,7 +151,7 @@ def test_smoothing_keeps_a_linear_profile_on_uneven_spacing():
 def test_smoothing_spreads_a_step_like_a_running_mean_of_the_window():
     from src.gvf_target import smooth_on_network
 
-    rivers = _reaches({"1": {"xy": [(0, 0), (40000, 0)]}})
+    rivers = reach_table({"1": {"xy": [(0, 0), (40000, 0)]}})
     net = build_node_network(rivers, build_downstream_adjacency(rivers), 500.0)
     ids = net.reach_nodes["1"]
     x = net.node_x[ids]
@@ -189,22 +171,6 @@ def test_fit_width_depth_recovers_power_law():
     assert fit_width_depth(w[:2], np.array([3.0, 5.0])) == (4.0, 0.0)
 
 
-def test_values_at_points_follow_the_reach_line_even_when_reversed():
-    from src.river_bed import values_at_points
-
-    rivers = _reaches({"1": {"xy": [(10000, 0), (0, 0)]}})  # line drawn west, flow west
-    net = build_node_network(rivers, build_downstream_adjacency(rivers), 500.0)
-    per_node = np.empty(net.n_nodes)
-    per_node[net.reach_nodes["1"]] = net.reach_chainage[
-        "1"
-    ]  # chainage from the upstream end
-    out = values_at_points(
-        net, per_node, ["1", "1", "x"], np.array([9000.0, 2500.0, 0.0]), np.zeros(3)
-    )
-    assert out[0] == pytest.approx(1000.0) and out[1] == pytest.approx(7500.0)
-    assert np.isnan(out[2])
-
-
 def _uniform_bed(net, s, z0, q, w):
     hn = normal_depth(q, w, N, s)
     bed = z0 - s * net.node_x
@@ -213,7 +179,7 @@ def _uniform_bed(net, s, z0, q, w):
 
 def test_forward_network_returns_normal_depth_on_a_uniform_confluence():
     s, q, w = 1e-4, 700.0, 150.0
-    rivers = _reaches(
+    rivers = reach_table(
         {
             "1": {"xy": [(0, 0), (10000, 0)], "dn": ["3"], "width": w},
             "2": {"xy": [(0, 1), (10000, 0)], "dn": ["3"], "width": w},
@@ -236,7 +202,7 @@ def test_forward_network_returns_normal_depth_on_a_uniform_confluence():
 
 def test_forward_network_backwater_decays_upstream_and_dry_arm_is_flat():
     s, q, w = 1e-4, 700.0, 150.0
-    rivers = _reaches(
+    rivers = reach_table(
         {
             "1": {"xy": [(0, 0), (20000, 0)], "dn": ["2", "3"], "width": w},
             "2": {"xy": [(20000, 0), (40000, 0)], "width": w},
@@ -261,7 +227,7 @@ def test_forward_network_backwater_decays_upstream_and_dry_arm_is_flat():
 def test_grid_path_chainage_is_exact_on_an_axis_and_l1_on_a_diagonal():
     from src.gvf_target import grid_path_chainage
 
-    rivers = _reaches(
+    rivers = reach_table(
         {
             "axis": {"xy": [(50.0, 50.0), (10050.0, 50.0)]},
             "diag": {"xy": [(20000.3, 50.7), (30000.3, 10050.7)]},
@@ -279,8 +245,8 @@ def test_grid_path_gvf_on_a_diagonal_matches_a_straight_reach_of_the_path_length
     from src.gvf_target import grid_path_chainage
 
     q, w, mouth_level = 700.0, 150.0, 0.0
-    diag = _reaches({"1": {"xy": [(0.3, 50.7), (10000.3, 10050.7)], "width": w}})
-    straight = _reaches({"1": {"xy": [(0.0, 0.0), (20000.0, 0.0)], "width": w}})
+    diag = reach_table({"1": {"xy": [(0.3, 50.7), (10000.3, 10050.7)], "width": w}})
+    straight = reach_table({"1": {"xy": [(0.0, 0.0), (20000.0, 0.0)], "width": w}})
     upstream = []
     for rivers, grid in ((diag, True), (straight, False)):
         net = build_node_network(rivers, build_downstream_adjacency(rivers), 500.0)
@@ -302,7 +268,7 @@ def test_grid_path_gvf_on_a_diagonal_matches_a_straight_reach_of_the_path_length
 def test_main_path_slope_at_a_bifurcation_follows_the_larger_arm():
     from src.gvf_target import main_path_slope, main_reaches
 
-    rivers = _reaches(
+    rivers = reach_table(
         {
             "1": {"xy": [(0, 0), (10000, 0)], "dn": ["2", "3"]},
             "2": {"xy": [(10000, 0), (20000, 0)]},
@@ -322,3 +288,18 @@ def test_main_path_slope_at_a_bifurcation_follows_the_larger_arm():
     assert s[j] == pytest.approx(1e-4, rel=1e-6)
     assert s[net.reach_nodes["3"][2]] == pytest.approx(1e-3, rel=1e-6)
     assert main_reaches(net, q) == {"1", "2"}
+
+
+def test_mouth_bed_above_the_sea_starts_at_the_bed():
+    rivers = reach_table({"1": {"xy": [(60000, 0), (0, 0)]}})
+    net = build_node_network(rivers, {"1": []}, 500.0)
+    q, w, s = 500.0, 200.0, 1e-4
+    bed = s * net.node_x + normal_depth(q, w, N, s)  # bed at the mouth above the sea
+    end = int(net.reach_nodes["1"][-1])
+    calm, surge = (
+        forward_network(net, bed, np.full(net.n_nodes, w), {"1": q}, N, {end: sea_m})
+        for sea_m in (0.0, 0.5)
+    )
+    assert np.isfinite(calm).all()
+    assert calm[end] == pytest.approx(bed[end])
+    assert np.all(surge - calm >= -1e-9)

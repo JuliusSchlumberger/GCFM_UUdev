@@ -1,4 +1,4 @@
-"""Smoke tests for geometry forwarding and the weir writer in src.sfincs_run."""
+"""Smoke tests for src.sfincs_run: run-folder files, weir files, discharge points, event windows, remaining rise."""
 
 import os
 from pathlib import Path
@@ -20,6 +20,7 @@ from src.sfincs_run import (
     parse_sfincs_inp,
     place_discharge_points,
     read_discharge_by_crossing,
+    read_weir_file,
     remaining_rise_m,
     update_sfincs_inp,
     write_sfincs_inp,
@@ -77,6 +78,17 @@ def test_weir_file_keeps_centimetre_crest(tmp_path):
     assert len(vertices) == 4
     crests = sorted({r[2] for r in vertices})
     assert crests == ["1.04", "2.37"]
+
+
+def test_read_weir_file_gives_one_line_per_polyline_with_its_highest_crest(tmp_path):
+    path = tmp_path / "sfincs.weir"
+    path.write_text(
+        "weir0\n2 4\n0 0 3.0 0.6\n500 0 3.5 0.6\n"
+        "weir1\n2 4\n500 0 4.0 0.6\n1000 0 4.0 0.6\n"
+    )
+    gdf = read_weir_file(path)
+    assert list(gdf["elevation"]) == [3.5, 4.0]
+    assert all(g.geom_type == "LineString" for g in gdf.geometry)
 
 
 def test_weir_file_skipped_without_weirs(tmp_path):

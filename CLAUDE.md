@@ -69,7 +69,7 @@ Basin `2433835` (Ebro delta), scenario `compound_100_0SLR`; adaptation: strategy
 | lint | `ruff check . --statistics --no-fix` (ruff 0.13.0, pre-commit's copy) | 575 (F821: 540) |
 | unit tests | `pytest -q` | 336 passed (`needs_data` excluded; 0 marked) |
 | code health | `python tests/check_code_health.py` | OK, 82 files |
-| quick-look figures | `pytest -q tests/unit/test_quicklook.py` | 16 PNGs in `.baseline/figures/` (synthetic delta) |
+| quick-look figures | `pytest -q -m quicklook` (excluded from the default run) | 16 PNGs in `.baseline/figures/` (synthetic delta) |
 | preprocess DAG | `snakemake -n preprocess --forceall --cores 1 --config target_basins="[2433835]" target_scenarios="['compound_100_0SLR']"` | 15 jobs (17 with `analysis=True`) |
 | build DAG | same, target `build` | 24 jobs (26 with `analysis=True`) |
 

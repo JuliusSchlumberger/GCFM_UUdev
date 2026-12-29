@@ -18,24 +18,9 @@ from src.raster import (
     vectorize_land_from_landuse,
     vectorize_land_mask_on_grid,
 )
+from synthetic import write_tif
 
 UTM31N = "EPSG:32631"
-
-
-def _write(path, arr, transform, crs, nodata=None):
-    profile = dict(
-        driver="GTiff",
-        height=arr.shape[0],
-        width=arr.shape[1],
-        count=1,
-        dtype=arr.dtype,
-        crs=crs,
-        transform=transform,
-        nodata=nodata,
-    )
-    with rasterio.open(path, "w", **profile) as dst:
-        dst.write(arr, 1)
-    return path
 
 
 def _landuse():
@@ -81,10 +66,10 @@ def test_find_fathomdem_tiles_returns_only_existing_lowercase_tiles(tmp_path):
 def test_merge_tiled_raster_keeps_pixel_lattice_dtype_and_nodata(tmp_path):
     a = np.full((10, 10), 1.0, dtype=np.float32)
     b = np.full((10, 10), 2.0, dtype=np.float32)
-    ta = _write(
+    ta = write_tif(
         tmp_path / "a.tif", a, from_origin(0.0, 1.0, 0.1, 0.1), "EPSG:4326", -9999.0
     )
-    tb = _write(
+    tb = write_tif(
         tmp_path / "b.tif", b, from_origin(1.0, 1.0, 0.1, 0.1), "EPSG:4326", -9999.0
     )
     out = tmp_path / "sub" / "merged.tif"
@@ -105,7 +90,7 @@ def test_merge_tiled_raster_without_tiles_raises(tmp_path):
 
 def test_vectorize_land_from_landuse_excludes_sea_and_nodata(tmp_path):
     t = from_origin(3.0, 52.0, 0.01, 0.01)
-    path = _write(tmp_path / "lu.tif", _landuse(), t, "EPSG:4326", 255)
+    path = write_tif(tmp_path / "lu.tif", _landuse(), t, "EPSG:4326", 255)
     gdf = vectorize_land_from_landuse(path, (3.0, 51.8, 3.2, 52.0))
     assert gdf.crs == "EPSG:4326"
     minx, _, maxx, _ = gdf.total_bounds
@@ -115,7 +100,7 @@ def test_vectorize_land_from_landuse_excludes_sea_and_nodata(tmp_path):
 
 def test_vectorize_land_mask_on_grid_returns_wgs84_land(tmp_path):
     t = from_origin(500_000, 5_702_000, 100, 100)
-    path = _write(tmp_path / "lu_grid.tif", _landuse(), t, UTM31N, 255)
+    path = write_tif(tmp_path / "lu_grid.tif", _landuse(), t, UTM31N, 255)
     gdf = vectorize_land_mask_on_grid(path)
     assert gdf.crs == "EPSG:4326"
     assert gdf.to_crs(UTM31N).area.sum() == pytest.approx(199 * 100.0**2, rel=1e-6)

@@ -8,7 +8,6 @@ import pytest
 import xarray as xr
 from shapely.geometry import LineString, MultiLineString, Polygon
 from src.adaptation_scaling import read_polyline, resolve_forcing_params
-from src.sfincs_run import read_weir_file
 
 CRS = "EPSG:32631"
 LOG = logging.getLogger("test")
@@ -88,13 +87,6 @@ def _strategy(kind, scale, **extra):
 def _resolve(kind, scale, paths, **extra):
     out = resolve_forcing_params(_strategy(kind, scale, **extra), **paths)
     return out["measures"]["m"]["height"]
-
-
-def test_read_weir_file_one_row_per_segment_with_max_crest(baseline):
-    gdf = read_weir_file(baseline["skeleton_weir"])
-    assert len(gdf) == 3
-    assert list(gdf["elevation"]) == [3.0, 4.0, 9.0]
-    assert all(g.geom_type == "LineString" for g in gdf.geometry)
 
 
 @pytest.mark.parametrize(

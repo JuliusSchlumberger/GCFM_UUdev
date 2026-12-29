@@ -1,47 +1,19 @@
 """Tests for src.mesh_paint.PaintGrid on one-level and refined synthetic meshes."""
 
-from pathlib import Path
-
 import geopandas as gpd
 import numpy as np
 import pytest
 import shapely
 from affine import Affine
-from shapely.geometry import LineString, box
+from shapely.geometry import LineString
 from src.grid import Mesh
 from src.mesh_paint import PaintGrid
-from src.protection_weir import GridArrays, cap_pocket_cells
+from src.protection_weir import GridArrays
+from synthetic import REFINED_GRID_DEF
 
 EPSG = 32631
-X0, Y0, DX, NMAX, MMAX = 300000.0, 4500000.0, 400.0, 5, 6
-GRID_DEF = {"x0": X0, "y0": Y0, "dx": DX, "nmax": NMAX, "mmax": MMAX, "epsg": EPSG}
-
-
-def _refined_mesh(tmp_path: Path) -> Mesh:
-    from hydromt_sfincs import SfincsModel
-
-    sf = SfincsModel(root=str(tmp_path / "model"), mode="w+")
-    polygons = gpd.GeoDataFrame(
-        {"refinement_level": [1, 2]},
-        geometry=[
-            box(X0 + 900, Y0 + 500, X0 + 1700, Y0 + 1300),
-            box(X0 + 1100, Y0 + 700, X0 + 1300, Y0 + 900),
-        ],
-        crs=EPSG,
-    )
-    sf.quadtree_grid.create(
-        x0=X0,
-        y0=Y0,
-        nmax=NMAX,
-        mmax=MMAX,
-        dx=DX,
-        dy=DX,
-        rotation=0.0,
-        epsg=EPSG,
-        refinement_polygons=polygons,
-    )
-    sf.quadtree_grid.write(str(tmp_path / "sfincs.nc"))
-    return Mesh.from_quadtree(tmp_path / "sfincs.nc")
+GRID_DEF = REFINED_GRID_DEF
+X0, Y0, DX, NMAX, MMAX = (GRID_DEF[k] for k in ("x0", "y0", "dx", "nmax", "mmax"))
 
 
 def _segment_keys(coords: np.ndarray) -> set:
@@ -62,8 +34,8 @@ def test_one_level_paint_grid_is_the_regular_grid():
     assert np.array_equal(paint.per_cell(paint.paint(values, np.nan), "mean"), values)
 
 
-def test_refined_cells_paint_their_whole_footprint_and_aggregate_back(tmp_path):
-    mesh = _refined_mesh(tmp_path)
+def test_refined_cells_paint_their_whole_footprint_and_aggregate_back(refined_mesh):
+    mesh = refined_mesh
     paint = PaintGrid(mesh)
     assert paint.dx == DX / 4 and paint.shape == (NMAX * 4, MMAX * 4)
     counts = np.bincount(paint.cell.ravel(), minlength=mesh.n_cells)
@@ -82,8 +54,8 @@ def test_refined_cells_paint_their_whole_footprint_and_aggregate_back(tmp_path):
     assert np.isnan(cell_max[paint.cell[-1, -1]]), "an all-NaN cell stays NaN"
 
 
-def test_painted_faces_carry_their_value_along_the_whole_face(tmp_path):
-    mesh = _refined_mesh(tmp_path)
+def test_painted_faces_carry_their_value_along_the_whole_face(refined_mesh):
+    mesh = refined_mesh
     paint = PaintGrid(mesh)
     values = np.arange(mesh.n_faces, dtype=np.float32)
     u, v = paint.paint_faces(values)
@@ -94,9 +66,9 @@ def test_painted_faces_carry_their_value_along_the_whole_face(tmp_path):
 
 
 def test_traced_class_boundary_becomes_one_segment_per_mesh_face(
-    tmp_path, face_segments
+    refined_mesh, face_segments
 ):
-    mesh = _refined_mesh(tmp_path)
+    mesh = refined_mesh
     paint = PaintGrid(mesh)
     water_cells = mesh.level == 3
     water_cells |= (mesh.level == 1) & (mesh.m <= 2)
@@ -135,8 +107,10 @@ def test_whole_face_segments_keep_their_geometry_and_order():
     assert list(out.geometry) == segs and out["elevation"].tolist() == [2.0, 3.0]
 
 
-def test_to_faces_rejects_mixed_values_on_one_face_and_edges_inside_a_cell(tmp_path):
-    mesh = _refined_mesh(tmp_path)
+def test_to_faces_rejects_mixed_values_on_one_face_and_edges_inside_a_cell(
+    refined_mesh,
+):
+    mesh = refined_mesh
     paint = PaintGrid(mesh)
     coarse = int(np.flatnonzero(mesh.level == 1)[0])
     x1 = mesh.x[coarse] + 0.5 * DX
@@ -151,35 +125,6 @@ def test_to_faces_rejects_mixed_values_on_one_face_and_edges_inside_a_cell(tmp_p
     inside = LineString([(mesh.x[coarse], yb), (mesh.x[coarse], yb + paint.dx)])
     with pytest.raises(ValueError, match="inside mesh cell"):
         paint.to_faces(gpd.GeoDataFrame(geometry=[inside], crs=EPSG))
-
-
-def test_pocket_cap_lowers_only_the_fine_cell_block_it_reads(tmp_path):
-    mesh = _refined_mesh(tmp_path)
-    paint = PaintGrid(mesh)
-    n_px = 2
-    fine = int(np.flatnonzero(mesh.level == 3)[0])
-    size = float(mesh.size[fine])
-    x1 = mesh.x[fine] + 0.5 * size
-    yb = mesh.y[fine] - 0.5 * size
-    weir = gpd.GeoDataFrame(
-        {"elevation": [10.0]},
-        geometry=[LineString([(x1, yb), (x1, yb + size)])],
-        crs=EPSG,
-    )
-    blocks = {i: np.full((n_px, n_px), 20.0, np.float32) for i in range(mesh.n_cells)}
-    blocks[fine][0, 0] = 5.0  # one pixel below the crest: 50 m x 50 m
-    overlay, cap_m = cap_pocket_cells(
-        weir,
-        blocks.__getitem__,
-        paint,
-        max_wet_fraction=0.3,
-        overtopping_m=(0.02, 0.5),
-        below_crest_m=0.0,
-    )
-    assert np.isfinite(cap_m[fine]) and np.isfinite(cap_m).sum() == 1
-    assert list(overlay) == [fine]
-    block = overlay[fine]
-    assert np.isnan(block[0, 0]) and np.all(block.ravel()[1:] == 10.0)
 
 
 def test_grid_arrays_mark_inactive_and_missing_elevation_invalid():
@@ -197,14 +142,12 @@ def test_grid_arrays_mark_inactive_and_missing_elevation_invalid():
     )
 
 
-def test_line_through_coarse_cells_is_routed_along_their_faces(tmp_path):
-    paint = PaintGrid(_refined_mesh(tmp_path))
+def test_line_through_coarse_cells_is_routed_along_their_faces(refined_mesh):
+    paint = PaintGrid(refined_mesh)
     through = LineString(
         [(X0 + 1600, Y0 + 200), (X0 + 2400, Y0 + 200)]
     )  # inside two 400 m cells
     gdf = gpd.GeoDataFrame(geometry=[through], crs=EPSG)
-    with pytest.raises(ValueError, match="inside mesh cell"):
-        paint.to_faces(gdf.iloc[:1])
     routed = paint.route_along_faces(gdf.iloc[:1])
     coords = list(shapely.line_merge(routed.geometry.union_all()).coords)
     assert coords[0] == (X0 + 1600, Y0 + 200) and coords[-1] == (X0 + 2400, Y0 + 200)
@@ -228,10 +171,10 @@ def test_line_through_coarse_cells_is_routed_along_their_faces(tmp_path):
     paint.to_faces(cut)
 
 
-def test_int32_cell_index_paints_faces_and_cells_like_int64(tmp_path, monkeypatch):
+def test_int32_cell_index_paints_faces_and_cells_like_int64(refined_mesh, monkeypatch):
     from src import mesh_paint
 
-    mesh = _refined_mesh(tmp_path)
+    mesh = refined_mesh
     small = PaintGrid(mesh)
     monkeypatch.setattr(mesh_paint, "_cell_dtype", lambda n: np.int64)
     wide = PaintGrid(mesh)

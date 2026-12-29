@@ -4,8 +4,6 @@ import _valve_models as vm
 import numpy as np
 import pytest
 import valve_test_case as vtc
-from src.check_valves import weir_faces
-from src.grid import Mesh
 
 
 @pytest.fixture(scope="module")
@@ -61,28 +59,10 @@ def test_ditches_lower_the_land_only_along_lines(case):
     assert 0.01 < diff[land].mean() < 0.1
 
 
-def test_dike_faces_join_land_to_water_and_follow_the_weir_file(case, tmp_path):
+def test_dike_faces_join_land_to_water(case):
     faces = vm.dike_faces(case)
     wet = vm.water_mask(case)
-    assert all(wet[w] and not wet[d] for d, w in faces)
-    g = case["grid"]
-    vm.write_weir(
-        tmp_path / "sfincs.weir", faces, [2.0] * len(faces), g["x0"], g["y0"], g["dx_m"]
-    )
-    mesh = Mesh.from_grid_def(
-        {
-            "x0": g["x0"],
-            "y0": g["y0"],
-            "dx": g["dx_m"],
-            "nmax": wet.shape[0],
-            "mmax": wet.shape[1],
-            "epsg": 32631,
-            "rotation": 0.0,
-        }
-    )
-    nm = list(zip(mesh.n - 1, mesh.m - 1))
-    read = weir_faces(tmp_path / "sfincs.weir", mesh)
-    assert {frozenset((nm[a], nm[b])) for a, b in read} == {frozenset(f) for f in faces}
+    assert faces and all(wet[w] and not wet[d] for d, w in faces)
 
 
 def test_sluices_are_a_small_share_of_faces_on_both_dikes(case):

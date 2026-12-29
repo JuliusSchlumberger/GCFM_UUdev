@@ -19,6 +19,7 @@ from src.mesh_model import (
 from src.mesh_paint import PaintGrid
 from src.sfincs_map import model_mesh
 from src.sfincs_run import read_face_zmin
+from synthetic import write_tif
 
 X0, Y0, DX, NMAX, MMAX, EPSG = 300000.0, 4500000.0, 100.0, 5, 6, 32631
 SUBGRID = dict(
@@ -33,18 +34,12 @@ SUBGRID = dict(
 
 def _raster(path, values):
     h, w = values.shape
-    with rasterio.open(
+    write_tif(
         path,
-        "w",
-        driver="GTiff",
-        height=h,
-        width=w,
-        count=1,
-        dtype="float32",
-        crs=f"EPSG:{EPSG}",
-        transform=Affine(DX / 4, 0, X0 - DX, 0, -DX / 4, Y0 + (NMAX + 1) * DX),
-    ) as dst:
-        dst.write(values.astype("float32"), 1)
+        values.astype("float32"),
+        Affine(DX / 4, 0, X0 - DX, 0, -DX / 4, Y0 + (NMAX + 1) * DX),
+        f"EPSG:{EPSG}",
+    )
 
 
 def _model(tmp_path, name="m"):
@@ -86,37 +81,21 @@ def _regular_face_zmin(path, mask):
     return faces
 
 
-def test_twin_mesh_is_the_written_mesh(tmp_path):
-    sf, _ = _model(tmp_path)
-    twin = QuadtreeTwin(sf)
-    twin.write_grid(tmp_path / "out")
-    assert (
-        twin.mesh().fingerprint()
-        == Mesh.from_quadtree(tmp_path / "out" / QTR_FILE).fingerprint()
-    )
-    assert np.allclose(
-        twin.cell_elevation(), sf.grid.data["dep"].values.ravel(order="F")
-    )
-
-
-def test_written_mesh_file_is_zlib_compressed(tmp_path):
+def test_twin_writes_the_regular_grid_as_a_compressed_one_level_mesh(tmp_path):
     import netCDF4
 
-    sf, _ = _model(tmp_path)
-    QuadtreeTwin(sf).write_grid(tmp_path / "out")
+    sf, mask = _model(tmp_path)
+    twin = QuadtreeTwin(sf)
+    twin.write_grid(tmp_path / "out")
+    written = Mesh.from_quadtree(tmp_path / "out" / QTR_FILE)
+    grid_def = {"x0": X0, "y0": Y0, "dx": DX, "nmax": NMAX, "mmax": MMAX, "epsg": EPSG}
+    assert twin.mesh().fingerprint() == written.fingerprint()
+    assert written.fingerprint() == Mesh.from_grid_def(grid_def, mask).fingerprint()
+    dep = sf.grid.data["dep"].values.ravel(order="F")
+    assert np.allclose(twin.cell_elevation(), dep)
     with netCDF4.Dataset(tmp_path / "out" / QTR_FILE) as ds:
         assert ds["z"].filters()["zlib"]
-
-
-def test_twin_writes_the_regular_mask_and_elevation_as_a_one_level_mesh(tmp_path):
-    sf, mask = _model(tmp_path)
-    QuadtreeTwin(sf).write_grid(tmp_path / "out")
-    mesh = Mesh.from_quadtree(tmp_path / "out" / QTR_FILE)
-    grid_def = {"x0": X0, "y0": Y0, "dx": DX, "nmax": NMAX, "mmax": MMAX, "epsg": EPSG}
-    assert mesh.fingerprint() == Mesh.from_grid_def(grid_def, mask).fingerprint()
-    with xr.open_dataset(tmp_path / "out" / QTR_FILE) as ds:
-        z = ds["z"].values
-    assert np.allclose(z, sf.grid.data["dep"].values.ravel(order="F"))
+        assert np.allclose(ds["z"][:], dep)
 
 
 def test_quadtree_table_and_geotiffs_match_the_regular_builder(tmp_path):

@@ -1,3 +1,5 @@
+"""Tests for the shared figure style, sizes, colours and save helper in src.figure_style."""
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -42,4 +44,3 @@ def test_event_colours_are_distinct_okabe_ito_and_double_encoded():
     assert {s["color"] for s in styles} <= set(fs.OKABE_ITO)
     for key in ("color", "linestyle", "marker"):
         assert len({s[key] for s in styles}) == len(styles)
-    assert fs.EVENT_LABELS["river"] == "River flood"

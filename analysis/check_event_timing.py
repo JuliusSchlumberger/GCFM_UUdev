@@ -36,7 +36,7 @@ from _common import analysis_path, script_parser, site_path
 from scipy import ndimage
 from src.event_timing import gravity_wave_travel
 from src.mesh_paint import PaintGrid
-from src.river_exit import read_sea_bzs
+from src.river_exit import read_sea_bzs, sea_boundary_cells
 from src.sfincs_map import model_mesh, nearest_active_cells, read_map
 from src.sfincs_run import parse_sfincs_inp
 
@@ -191,7 +191,7 @@ def check_basin(
         paint.paint(peak - zb, np.nan),
         paint.paint(wet, False),
         start,
-        paint.paint(mesh.mask == 2, False),
+        paint.paint(sea_boundary_cells(run, mesh.x, mesh.y, mesh.mask), False),
         paint.dx,
     )
 

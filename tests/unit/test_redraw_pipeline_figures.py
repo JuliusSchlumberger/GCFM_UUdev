@@ -1,3 +1,5 @@
+"""Tests for analysis/redraw_pipeline_figures.py."""
+
 import pandas as pd
 import redraw_pipeline_figures as rpf
 

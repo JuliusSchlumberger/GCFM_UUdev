@@ -2833,53 +2833,6 @@ def plot_initial_water_level(
     )
 
 
-#: Colour scale per animate_flood_progression variable. Depth is pinned at 0
-#: with the shared fixed maximum; water level can be negative relative to the
-#: model datum and uses its true min/max so surge peaks are not clipped.
-#: Without vmax, use_percentile=True clips to the 1st/99th percentile.
-_FLOOD_ANIMATION_STYLE: dict[str, dict] = {
-    "depth": {
-        "cmap": "Blues",
-        "label": "Water depth (m)",
-        "vmin": 0.0,
-        "vmax": _INUNDATION_DEPTH_CBAR_MAX_M,
-        "use_percentile": True,
-    },
-    "level": {
-        "cmap": "viridis",
-        "label": "Water level (m)",
-        "vmin": None,
-        "vmax": None,
-        "use_percentile": False,
-    },
-}
-
-
-def _flood_animation_bounds(vals: np.ndarray, style: dict) -> tuple[float, float]:
-    # isfinite, not ~isnan: Resampling.max can leave stray -inf pixels.
-    valid = vals[np.isfinite(vals)]
-    if style.get("vmax") is not None:
-        vmin = (
-            style["vmin"]
-            if style["vmin"] is not None
-            else (float(valid.min()) if len(valid) else 0.0)
-        )
-        return vmin, float(style["vmax"])
-    if not len(valid):
-        return (style["vmin"] if style["vmin"] is not None else 0.0), 1.0
-    if style["use_percentile"]:
-        vmax = float(np.percentile(valid, 99))
-        vmin = (
-            float(np.percentile(valid, 1)) if style["vmin"] is None else style["vmin"]
-        )
-    else:
-        vmax = float(valid.max())
-        vmin = float(valid.min()) if style["vmin"] is None else style["vmin"]
-    if style["vmin"] is not None:
-        vmax = max(vmax, 0.01)
-    return vmin, vmax
-
-
 def animate_flood_progression(
     da_h: xr.DataArray,
     domain_poly: Polygon,
@@ -2889,13 +2842,12 @@ def animate_flood_progression(
     basin_id: str = "",
     run_label: str = "",
     fps: int = 4,
-    variable: str = "depth",
 ) -> None:
-    """Write an MP4 of a run's instantaneous water depth or level over time.
+    """Write an MP4 of a run's instantaneous water depth over time.
 
     da_h (postprocessing.compute_flood_progression) has a time dimension and a
-    CRS; for variable="depth" NaN marks dry, water or outside the domain, for
-    "level" it is unmasked. Raises ValueError without a time dimension.
+    CRS; NaN marks dry, water or outside the domain. Raises ValueError without
+    a time dimension.
     Requires ffmpeg.
     """
     from matplotlib.animation import FFMpegWriter, FuncAnimation
@@ -2904,13 +2856,6 @@ def animate_flood_progression(
     # against the grey land; -crf 15 is near visually lossless.
     def _make_writer():
         return FFMpegWriter(fps=fps, extra_args=["-crf", "15", "-pix_fmt", "yuv420p"])
-
-    if variable not in _FLOOD_ANIMATION_STYLE:
-        raise ValueError(
-            f"variable must be one of {list(_FLOOD_ANIMATION_STYLE)}, got {variable!r}"
-        )
-    style = _FLOOD_ANIMATION_STYLE[variable]
-    title_word = "Flood progression" if variable == "depth" else "Water level"
 
     if "time" not in da_h.dims:
         raise ValueError(
@@ -2925,9 +2870,6 @@ def animate_flood_progression(
         land_polygons_path,
         river_network_path,
     )
-
-    vals = da_wgs.values
-    vmin, vmax = _flood_animation_bounds(vals, style)
 
     x, y = da_wgs["x"].values, da_wgs["y"].values
     extent = (float(x.min()), float(x.max()), float(y.min()), float(y.max()))
@@ -2945,16 +2887,15 @@ def animate_flood_progression(
 
     im = ax.imshow(
         np.full(da_wgs.shape[1:], np.nan),
-        cmap=style["cmap"],
-        vmin=vmin,
-        vmax=vmax,
+        cmap="Blues",
+        vmin=0.0,
+        vmax=_INUNDATION_DEPTH_CBAR_MAX_M,
         extent=extent,
         origin=origin,
         zorder=2,
     )
-    extend = "max" if style["vmin"] is not None else "both"
-    cb = fig.colorbar(im, ax=ax, fraction=0.03, pad=0.04, extend=extend)
-    cb.set_label(style["label"])
+    cb = fig.colorbar(im, ax=ax, fraction=0.03, pad=0.04, extend="max")
+    cb.set_label("Water depth (m)")
     ax.set_xlim(lon_min - _margin, lon_max + _margin)
     ax.set_ylim(lat_min - _margin, lat_max + _margin)
     ax.set_xlabel("Longitude (°)")
@@ -2965,7 +2906,7 @@ def animate_flood_progression(
         handles=_OVERLAY_LEGEND_HANDLES, loc="lower right", framealpha=0.9, fontsize=8
     )
 
-    title_prefix = title_word
+    title_prefix = "Flood progression"
     if run_label:
         title_prefix = f"{title_prefix} — {run_label}"
     if basin_id:

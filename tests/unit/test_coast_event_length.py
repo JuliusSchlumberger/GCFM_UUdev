@@ -3,14 +3,15 @@
 import coast_event_length as cel
 import numpy as np
 
-HG = {"window_hr": 60, "max_window_hr": 240, "protection_fraction": 0.5, "ramp_hr": 6.0}
+HG = {"window_hr": 60, "max_window_hr": 240, "ramp_hr": 6.0}
+END = {"after_protection_hr": 24, "min_after_peak_hr": 48, "max_after_peak_hr": 240}
 
 
-def test_slow_surge_exceeds_the_minimum_window_and_short_surge_gets_it():
-    fig, (slow, short) = cel.draw(HG)
+def test_slow_surge_ends_past_the_minimum_and_short_surge_gets_it():
+    fig, (slow, short) = cel.draw(HG, END)
     cel.plt.close(fig)
-    assert min(slow) > HG["window_hr"]
-    assert short == (60.0, 60.0)
+    assert slow[1] > END["min_after_peak_hr"]
+    assert short == (60.0, 48.0)
 
 
 def test_run_length_is_ramp_plus_window_plus_travel_and_starts_calm():

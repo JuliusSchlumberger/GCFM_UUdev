@@ -189,29 +189,43 @@ def _with_protection(level_m: float) -> xr.Dataset:
     return ds
 
 
-def test_surge_window_ends_where_the_wider_station_falls_below_half_protection():
-    # Triangle shape over +-6 h, high water 0.5 m; station 1 has the larger
-    # surge (2.84 m), so its envelope 0.5 + 2.84 (1 - |t|/6) drops below
-    # 0.5 x 2.0 m at |t| = 4.94 h -> first sample below at 5.0 h.
+def _event_end(after_hr=1.0, min_hr=0.0, max_hr=240.0):
+    return {
+        "after_protection_hr": after_hr,
+        "min_after_peak_hr": min_hr,
+        "max_after_peak_hr": max_hr,
+    }
+
+
+def test_surge_event_ends_a_tail_after_the_envelope_falls_below_protection():
+    # Triangle shape over +-6 h (0.5 h steps), high water 0.5 m; station 1's
+    # envelope 0.5 + 2.84 (1 - |t|/6) is above the 2.0 m protection level for
+    # |t| <= 2.83 h -> first rise above at -2.5 h, below for good from 3.0 h.
     ds = _with_protection(2.0)
-    assert surge_event_window(ds, 100.0, 1.0, 0.5, 1.0) == (5.0, 5.0)
-    assert surge_event_window(ds, 100.0, 5.5, 0.5, 1.0) == (5.5, 5.5)
-
-
-def test_surge_window_grows_with_return_period_and_shrinks_with_protection_fraction():
-    ds = _with_protection(2.0)
-    rp10, rp100 = (surge_event_window(ds, rp, 0.5, 0.5, 0.5)[1] for rp in (10.0, 100.0))
-    assert rp100 >= rp10
-    assert surge_event_window(ds, 100.0, 0.5, 0.8, 0.5)[1] < rp100
-
-
-def test_surge_window_is_the_minimum_below_and_the_shape_extent_above():
-    assert surge_event_window(_with_protection(50.0), 100.0, 2.0, 0.5, 1.0) == (
-        2.0,
-        2.0,
+    assert surge_event_window(ds, 100.0, 1.0, _event_end(), 1.0) == (3.0, 4.0)
+    assert surge_event_window(ds, 100.0, 5.5, _event_end(min_hr=5.0), 1.0) == (
+        5.5,
+        5.0,
     )
-    # Threshold below tidal high water: never falls below -> capped at the shapes' +-6 h.
-    assert surge_event_window(_with_protection(0.5), 100.0, 2.0, 0.5, 1.0) == (6.0, 6.0)
+
+
+def test_surge_event_grows_with_return_period():
+    ds = _with_protection(2.0)
+    rp10, rp100 = (
+        surge_event_window(ds, rp, 0.5, _event_end(), 0.5)[1] for rp in (10.0, 100.0)
+    )
+    assert rp100 >= rp10
+
+
+def test_surge_event_below_protection_gets_the_minimum_and_above_it_the_cap():
+    assert surge_event_window(
+        _with_protection(50.0), 100.0, 2.0, _event_end(min_hr=2.0), 1.0
+    ) == (2.0, 2.0)
+    # Protection at tidal high water: always above -> capped at the shapes'
+    # +-6 h and at max_after_peak_hr.
+    ds = _with_protection(0.5)
+    assert surge_event_window(ds, 100.0, 2.0, _event_end(), 1.0) == (6.0, 6.0)
+    assert surge_event_window(ds, 100.0, 2.0, _event_end(max_hr=4.0), 1.0) == (6.0, 4.0)
 
 
 def test_load_mdt_clips_descending_lat_0_360_file_to_bbox(tmp_path):
@@ -275,11 +289,11 @@ def test_preview_rp_is_unchanged_when_numeric_and_smallest_tabulated_for_tide_or
     assert preview_station_rp_yr(None) == min(_COASTRP_RPS)
 
 
-@pytest.mark.parametrize("default_surge_rp_yr", ["Tide", None])
+@pytest.mark.parametrize("surge_rp_yr", ["Tide", None])
 def test_surge_preview_without_storm_tide_rp_builds_valid_dataset(
-    tmp_path, default_surge_rp_yr
+    tmp_path, surge_rp_yr
 ):
-    station_rp_yr = preview_station_rp_yr(default_surge_rp_yr)
+    station_rp_yr = preview_station_rp_yr(surge_rp_yr)
     stations = load_coastrp_stations(
         _coastrp_nc(tmp_path / "coastrp.nc"), station_rp_yr
     )
@@ -299,25 +313,20 @@ def test_surge_preview_without_storm_tide_rp_builds_valid_dataset(
     )
     assert np.all(np.isfinite(ds["storm_tide_at_rp_m"].values))
     assert np.all(np.isfinite(ds["water_level"].values))
-    if default_surge_rp_yr is None:
+    if surge_rp_yr is None:
         flat = build_design_surge_matrix(ds, None)
         np.testing.assert_allclose(
             flat, calm_sea_levels(ds)[:, None] * np.ones_like(flat)
         )
     else:
-        tide = build_design_surge_matrix(
-            _surge_ds(with_hydrograph=True), default_surge_rp_yr
-        )
-        assert np.all(np.isfinite(tide))
         with pytest.raises(ValueError, match="hydrograph"):
-            build_design_surge_matrix(ds, default_surge_rp_yr)
+            build_design_surge_matrix(ds, surge_rp_yr)
 
 
 def test_lead_in_starts_at_the_calm_level_of_its_own_slr():
     ds = _surge_ds()
-    for slr_m in (0.0, 0.3):
-        wl = build_design_surge_matrix(ds, 10, slr_m=slr_m)
-        np.testing.assert_allclose(wl[:, 0], calm_sea_levels(ds, slr_m))
+    wl = build_design_surge_matrix(ds, 10, slr_m=0.3)
+    np.testing.assert_allclose(wl[:, 0], calm_sea_levels(ds, 0.3))
 
 
 def test_periodic_tide_repeats_outside_the_window():

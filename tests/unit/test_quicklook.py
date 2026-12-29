@@ -8,11 +8,11 @@ import matplotlib.image as mpimg
 import numpy as np
 import pandas as pd
 import pytest
-import rasterio
 import xarray as xr
 from affine import Affine
 from quicklook import STAGES, git_hash, render
 from shapely.geometry import LineString, Point, box
+from synthetic import write_tif
 
 FIGURES = Path(__file__).resolve().parents[2] / ".baseline" / "figures"
 CRS = "EPSG:32631"
@@ -30,19 +30,7 @@ def _mesh_panels(land, river_row, tmp: Path) -> dict:
     burn = np.where(np.kron(river_row & land, np.ones((10, 10))), -4.0, np.nan).astype(
         "float32"
     )
-    with rasterio.open(
-        tmp / "burn.tif",
-        "w",
-        driver="GTiff",
-        height=burn.shape[0],
-        width=burn.shape[1],
-        count=1,
-        dtype="float32",
-        crs=CRS,
-        transform=Affine(px, 0, 0, 0, px, 0),
-        nodata=np.nan,
-    ) as dst:
-        dst.write(burn, 1)
+    write_tif(tmp / "burn.tif", burn, Affine(px, 0, 0, 0, px, 0), CRS, nodata=np.nan)
     frame_mask = np.ones((N, N), dtype=np.int8)
     frame_mask[:, 0] = 2
     spec = MeshSpec(400.0, 50.0, 25.0, 100.0, 300.0, 2000.0, 0.5)
@@ -176,10 +164,7 @@ def delta(tmp_path_factory):
     }
 
 
-def test_every_stage_has_a_synthetic_case(delta):
-    assert set(delta) == set(STAGES)
-
-
+@pytest.mark.quicklook
 @pytest.mark.parametrize("stage", sorted(STAGES))
 def test_render_writes_one_panel_per_variable(delta, stage):
     path = render(stage, delta[stage], scenario="synthetic", out_dir=FIGURES)
@@ -217,17 +202,14 @@ def test_raster_panel_requires_2d_data(tmp_path):
         )
 
 
-def test_git_hash_is_nogit_outside_a_git_checkout(monkeypatch):
+@pytest.mark.parametrize(
+    "error",
+    [subprocess.CalledProcessError(128, "git"), FileNotFoundError("git")],
+    ids=["outside_a_checkout", "git_not_installed"],
+)
+def test_git_hash_is_nogit_when_git_fails(monkeypatch, error):
     def _fail(cmd, **kwargs):
-        raise subprocess.CalledProcessError(128, cmd)
+        raise error
 
     monkeypatch.setattr(subprocess, "run", _fail)
-    assert git_hash() == "nogit"
-
-
-def test_git_hash_is_nogit_without_git(monkeypatch):
-    def _missing(cmd, **kwargs):
-        raise FileNotFoundError(cmd[0])
-
-    monkeypatch.setattr(subprocess, "run", _missing)
     assert git_hash() == "nogit"

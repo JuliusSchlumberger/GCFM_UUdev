@@ -1,3 +1,5 @@
+"""Tests for the inland river exit rating and exit levels in src.river_exit."""
+
 from types import SimpleNamespace
 
 import numpy as np
@@ -15,6 +17,7 @@ from src.river_exit import (
     read_sea_bnd,
     read_sea_bzs,
     sea_bnd_indices,
+    sea_boundary_cells,
 )
 
 CELL_M = 100.0
@@ -170,3 +173,33 @@ def test_no_exit_leaves_the_forcing_untouched(tmp_path):
     assert (tmp_path / "sfincs.bzs").read_text() == before
     assert not (tmp_path / RIVER_EXIT_FILE).exists()
     assert sea_bnd_indices(tmp_path, 2).tolist() == [0, 1]
+
+
+def test_wave_target_is_the_sea_not_a_nearer_river_exit(tmp_path):
+    from src.event_timing import gravity_wave_travel
+
+    # A 1 x 12 channel: sea boundary at column 11, a river exit at column 1;
+    # the wave starts at column 3, nearer the exit.
+    mask = np.ones(12, int)
+    mask[[0, 1, 11]] = 2
+    cx, cy = np.arange(12) * 100.0 + 50.0, np.full(12, 50.0)
+    np.savetxt(tmp_path / "sfincs.bnd", [[1150.0, 50.0], [50.0, 50.0], [51.0, 50.0]])
+    pd.DataFrame({"bnd_index": [1, 2], "reach_id": ["r", "r"]}).to_csv(
+        tmp_path / "sfincs_river_exit.csv", index=False
+    )
+    sea = sea_boundary_cells(tmp_path, cx, cy, mask)
+    assert sea.tolist() == [False] * 11 + [True]
+    depth, wet = np.full((1, 12), 4.0), np.ones((1, 12), bool)
+    _, km_any = gravity_wave_travel(depth, wet, (0, 3), (mask == 2)[None], 100.0)
+    _, km_sea = gravity_wave_travel(depth, wet, (0, 3), sea[None], 100.0)
+    assert (km_any, km_sea) == (0.2, 0.8)
+
+
+def test_without_exits_every_water_level_cell_is_sea(tmp_path):
+    mask = np.array([1, 2, 2, 0])
+    assert sea_boundary_cells(tmp_path, np.zeros(4), np.zeros(4), mask).tolist() == [
+        False,
+        True,
+        True,
+        False,
+    ]

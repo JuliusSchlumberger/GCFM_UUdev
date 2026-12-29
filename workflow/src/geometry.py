@@ -48,15 +48,12 @@ def snap_points_into_region(
     region_wgs84,
     buffer_deg: float,
     nudge_m: float = 1.0,
-    always_keep: bool = False,
 ) -> tuple[gpd.GeoDataFrame, np.ndarray]:
     """Keep points within region_wgs84 + buffer_deg and nudge outside ones just inside.
 
     points and region_wgs84 are in EPSG:4326; buffer_deg (typically grid
-    resolution / 111_000) only decides which points are kept. always_keep=True
-    skips that filter and snaps every point in, for callers that need one point
-    per row (e.g. one calibration point per reach). Returns (filtered, keep_mask)
-    with keep_mask aligned to the input rows.
+    resolution / 111_000) only decides which points are kept. Returns
+    (filtered, keep_mask) with keep_mask aligned to the input rows.
 
     hydromt_sfincs clips locations with an unbuffered 'intersects' check against
     the model region and raises when none survive; its own buffer= does not
@@ -65,12 +62,8 @@ def snap_points_into_region(
     floating point, so it is moved nudge_m (m) further towards
     representative_point() to sit safely inside.
     """
-    if always_keep:
-        keep_mask = np.ones(len(points), dtype=bool)
-        filtered = points.copy()
-    else:
-        keep_mask = points.geometry.within(region_wgs84.buffer(buffer_deg)).to_numpy()
-        filtered = points[keep_mask].copy()
+    keep_mask = points.geometry.within(region_wgs84.buffer(buffer_deg)).to_numpy()
+    filtered = points[keep_mask].copy()
     if filtered.empty:
         return filtered, keep_mask
 

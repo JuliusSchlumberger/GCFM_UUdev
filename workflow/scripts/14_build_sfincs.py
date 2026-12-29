@@ -114,8 +114,7 @@ compound_lag_hr = (
     if snakemake.params.compound_lag_hr == "auto"
     else float(snakemake.params.compound_lag_hr)
 )
-river_fall_max_hr = float(snakemake.params.river_fall_max_hr)
-protection_fraction = float(snakemake.params.protection_fraction)
+event_end = snakemake.params.event_end
 river_event = snakemake.params.river_event
 # FLOPROS riverine protection RP (rule 03): its discharge starts a big event.
 with open(snakemake.input.protection_levels) as _f:
@@ -177,11 +176,13 @@ active = river_ds.has_glofas.values.astype(bool) & ~outflow_crossing_mask(
 # Storm-tide hydrograph mode: the event timeline is set here, not in rule 07d,
 # so a new compound lag rebuilds the event runs only (rule 11's crests stay).
 # River event: held at the mean, ramped up to Q_start, then the scaled GloFAS
-# event from its last upward crossing of Q_start before the peak until it falls
-# below Q_start (at most river_fall_max_hr after the peak), plus the travel to
-# the main mouth. Surge event: the blend from the calm sea, each limb until the
-# storm tide falls below protection_fraction x the protection level (at least
-# window_hr), plus the travel to the main mouth. The peaks meet at the mouth
+# event from its last upward crossing of Q_start before the peak; it ends
+# event_end's after_protection_hr after the main inflow falls below the
+# protection discharge for good (72-240 h after the peak with the defaults),
+# plus the travel to the main mouth. Surge event: the blend from the calm sea,
+# at least window_hr before the peak, and after it the same end rule on the
+# storm tide against the coastal protection level, plus the travel to the main
+# mouth (src.event_timing.event_window, src.surge.surge_event_window). The peaks meet at the mouth
 # (lag); the part that needs more time before its peak starts at the restart
 # (src.sfincs_run.event_timeline).
 hydrograph_mode = "hg_peak_hr" in surge_ds.attrs
@@ -196,7 +197,8 @@ if hydrograph_mode:
         # The event's shape around its peak, on a probe axis with the peak at peak_p.
         max_before_hr = 24.0 * float(river_event["max_rising_days"])
         peak_p = max_before_hr + 48.0
-        probe_hr = np.arange(0.0, peak_p + river_fall_max_hr + dt_hr, dt_hr)
+        max_after_hr = float(event_end["max_after_peak_hr"])
+        probe_hr = np.arange(0.0, peak_p + max_after_hr + dt_hr, dt_hr)
         probe = river_ds.drop_dims("time").assign_coords(time=probe_hr)
         probe.attrs["lead_days"] = (peak_p - river_period_hr / 2.0) / 24.0
         q_probe = build_design_discharge_matrix(probe, active, river_rp_yr, event=river_event)
@@ -217,8 +219,14 @@ if hydrograph_mode:
         q_start = event_start_discharge(
             q_mean, q_peak, q_protection, float(river_event["start_fraction"])
         )
+        # Without a protection level the event ends where it started, at Q_start.
+        q_end = (
+            q_protection
+            if q_protection is not None and np.isfinite(q_protection)
+            else q_start
+        )
         cross_hr, end_hr = event_window(
-            probe_hr, q_probe[main], peak_p, q_start, max_before_hr, river_fall_max_hr
+            probe_hr, q_probe[main], peak_p, q_start, max_before_hr, q_end, event_end
         )
         ramp_hr = max(
             float(river_event["min_ramp_hr"]),
@@ -230,19 +238,23 @@ if hydrograph_mode:
             f"River event: main inflow mean {q_mean:,.0f}, peak {q_peak:,.0f}, protection "
             f"{'-' if q_protection is None else f'{q_protection:,.0f}'} m3/s -> Q_start {q_start:,.0f} m3/s; "
             f"ramp {ramp_hr:.1f} h from the mean, reached {peak_p - cross_hr:.0f} h before the peak, "
-            f"below it again {end_hr - peak_p:.0f} h after (cap {river_fall_max_hr:.0f} h), "
+            f"ends {end_hr - peak_p:.0f} h after it ({float(event_end['after_protection_hr']):g} h after "
+            f"falling below {q_end:,.0f} m3/s for good; {float(event_end['min_after_peak_hr']):g}-"
+            f"{max_after_hr:g} h), "
             f"then {river_travel_hr:.1f} h to the main mouth"
         )
     min_window_hr = float(surge_ds.attrs["hg_window_hr"])
     surge_before_hr = surge_after_hr = min_window_hr
     if _is_event(surge_rp_yr):
         surge_before_hr, surge_after_hr = surge_event_window(
-            surge_ds, surge_rp_yr, min_window_hr, protection_fraction, dt_hr
+            surge_ds, surge_rp_yr, min_window_hr, event_end, dt_hr
         )
         log.info(
             f"Surge event: {surge_before_hr:.0f} h before and {surge_after_hr:.0f} h after the peak "
-            f"(at least {min_window_hr:g} h; storm tide above {protection_fraction:g} x the protection "
-            f"level {float(surge_ds['protection_level'].mean()):.2f} m above calm)"
+            f"(before at least {min_window_hr:g} h; after: {float(event_end['after_protection_hr']):g} h past "
+            f"the storm tide falling below the protection level "
+            f"{float(surge_ds['protection_level'].mean()):.2f} m above calm for good, "
+            f"{float(event_end['min_after_peak_hr']):g}-{float(event_end['max_after_peak_hr']):g} h)"
         )
     surge_peak_hr, river_peak_hr, sim_duration_hr = event_timeline(
         start_hr,

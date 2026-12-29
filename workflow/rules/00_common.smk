@@ -219,10 +219,15 @@ for _label, _w in _HG_WINDOWS:
             f"boundary_forcings.surge.hydrograph.{_label} = {_w!r} h exceeds max_window_hr "
             f"({_HG_CFG['max_window_hr']!r} h), the length of the surge shapes"
         )
-_PF = _HG_CFG["protection_fraction"]
-if isinstance(_PF, bool) or not isinstance(_PF, (int, float)) or not 0 < _PF <= 1:
+_EVENT_END = config["sfincs"]["boundary_setup"]["event_end"]
+if not (
+    0 <= _EVENT_END["min_after_peak_hr"] <= _EVENT_END["max_after_peak_hr"] <= _HG_CFG["max_window_hr"]
+    and _EVENT_END["after_protection_hr"] >= 0
+):
     raise ValueError(
-        f"boundary_forcings.surge.hydrograph.protection_fraction must be in (0, 1], got {_PF!r}"
+        "sfincs.boundary_setup.event_end needs after_protection_hr >= 0 and "
+        "0 <= min_after_peak_hr <= max_after_peak_hr <= boundary_forcings.surge.hydrograph."
+        f"max_window_hr ({_HG_CFG['max_window_hr']!r} h, the length of the surge shapes), got {_EVENT_END!r}"
     )
 
 def hydrograph_window_hr(basin_id):
@@ -514,8 +519,7 @@ def build_sfincs_params():
         river_rp_yr        = lambda wildcards: scenario_params(wildcards.scenario)["river_rp_yr"],
         surge_rp_yr        = lambda wildcards: scenario_params(wildcards.scenario)["surge_rp_yr"],
         compound_lag_hr    = _COMPOUND_LAG,
-        river_fall_max_hr  = config["sfincs"]["boundary_setup"]["river_fall_max_hr"],
-        protection_fraction = _HG_CFG["protection_fraction"],
+        event_end          = _EVENT_END,
         # Real GloFAS flood event or synthetic wave; changing it only rebuilds scenarios.
         river_event        = config["boundary_forcings"]["river"]["event_hydrograph"],
         # Target global-mean SLR (m) × surge_forcing.nc's dimensionless

@@ -1,3 +1,5 @@
+"""Tests for the rule-graph parsing and styling in plot_dag.py."""
+
 import plot_dag
 
 RULEGRAPH = """digraph snakemake_dag {

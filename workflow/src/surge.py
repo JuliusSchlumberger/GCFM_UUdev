@@ -221,42 +221,61 @@ def storm_tide_event(
 def surge_event_window(
     surge_ds: xr.Dataset,
     rp_yr: float,
-    min_window_hr: float,
-    protection_fraction: float,
+    min_before_hr: float,
+    event_end: dict,
     dt_hr: float,
 ) -> tuple[float, float]:
     """Return (before, after) in h: how long a surge event runs each side of its peak.
 
-    Each limb lasts until the storm-tide envelope (tidal high water + A x
-    surge shape, A as in storm_tide_event) falls below protection_fraction x
-    the coastal protection level, at the station where it stays above longest;
-    both are relative to each station's MDT-only calm level, so SLR, which
-    moves the calm level and not the event, does not count. Each limb is at
-    least min_window_hr, rounded up to dt_hr, and at most the shapes' extent.
+    Above means the storm-tide envelope (tidal high water + A x surge shape,
+    A as in storm_tide_event) at or above the coastal protection level at any
+    station, both relative to each station's MDT-only calm level, so SLR does
+    not count. Before: from the first hour above, at least min_before_hr.
+    After: event_end's after_protection_hr past the hour from which the
+    envelope stays below, at least min_after_peak_hr and at most
+    max_after_peak_hr; an event that never reaches the protection level gets
+    the minimum. Times from the envelope are rounded up to dt_hr; neither
+    limb exceeds the shapes' extent.
     """
     hg_t = surge_ds["hg_time_hr"].values
     high_water = surge_ds["hg_tide_m"].values.max(axis=1)
     base = _station_calm_levels_unrounded(surge_ds, 0.0)
     amp = np.maximum(lookup_storm_tide_at_rp(surge_ds, rp_yr) - base - high_water, 0.0)
     envelope = high_water[:, None] + amp[:, None] * surge_shape_at_rp(surge_ds, rp_yr)
-    threshold = protection_fraction * surge_ds["protection_level"].values
-    above = (envelope >= threshold[:, None]).any(axis=0)
+    above = (envelope >= surge_ds["protection_level"].values[:, None]).any(axis=0)
 
-    below_after = np.flatnonzero((hg_t > 0) & ~above)
-    below_before = np.flatnonzero((hg_t < 0) & ~above)
-    after = float(hg_t[below_after[0]]) if below_after.size else float(hg_t[-1])
-    before = float(-hg_t[below_before[-1]]) if below_before.size else float(-hg_t[0])
-    for name, found in (("before", below_before.size), ("after", below_after.size)):
-        if not found:
-            log.warning(
-                f"surge RP{rp_yr:g}: the storm-tide envelope stays above {protection_fraction:g} x "
-                f"the protection level through the shapes' {name} limb; capped at {hg_t[-1]:g} h"
-            )
+    max_after_hr = min(float(event_end["max_after_peak_hr"]), float(hg_t[-1]))
+    rising = np.flatnonzero((hg_t < 0) & above)
+    falling = np.flatnonzero((hg_t > 0) & above)
+    before = float(-hg_t[max(rising[0] - 1, 0)]) if rising.size else 0.0
+    if rising.size and rising[0] == 0:
+        log.warning(
+            f"surge RP{rp_yr:g}: the storm-tide envelope stays above the protection level "
+            f"through the shapes' before limb; capped at {-hg_t[0]:g} h"
+        )
+    if falling.size and falling[-1] == hg_t.size - 1:
+        log.warning(
+            f"surge RP{rp_yr:g}: the storm-tide envelope stays above the protection level "
+            f"through the shapes' after limb; capped at {max_after_hr:g} h"
+        )
+        after = max_after_hr
+    else:
+        below_hr = float(hg_t[falling[-1] + 1]) if falling.size else 0.0
+        after = min(
+            max(
+                float(event_end["min_after_peak_hr"]),
+                below_hr + float(event_end["after_protection_hr"]),
+            ),
+            max_after_hr,
+        )
 
-    def _limb(hr: float) -> float:
-        return float(max(min_window_hr, np.ceil(hr / dt_hr - 1e-9) * dt_hr))
+    def _up(hr: float) -> float:
+        return float(np.ceil(hr / dt_hr - 1e-9) * dt_hr)
 
-    return _limb(before), _limb(after)
+    return (
+        min(max(min_before_hr, _up(before)), float(-hg_t[0])),
+        min(_up(after), max_after_hr),
+    )
 
 
 def _hydrograph_surge_matrix(

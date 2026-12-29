@@ -48,11 +48,6 @@ def test_genuine_inverted_pair_is_still_swapped():
     assert out["width_source"].iloc[0] == "sword_max_width"
 
 
-def test_fill_check_can_be_disabled():
-    out = fix_width_max_width_order(_widths(389.0, 30.0), max_width_fill_m=None)
-    assert out["width"].iloc[0] == 30.0
-
-
 def _swot_widths():
     net = gpd.GeoDataFrame(
         {
@@ -76,11 +71,7 @@ def test_swot_p50_replaces_width_where_observed_and_not_manual():
         "sword_width",
         "manual",
     ]
-
-
-def test_swot_width_above_max_width_is_not_swapped_back():
-    out = normalize_channel_widths(_swot_widths(), width_source="swot_p50")
-    assert out["width"].iloc[0] > out["max_width"].iloc[0]
+    assert out["max_width"].iloc[0] == 366.0
 
 
 def test_sword_width_source_leaves_width_unchanged():

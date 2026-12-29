@@ -1,4 +1,4 @@
-"""Unit tests for the subgrid workarounds in src.hydromt_sfincs_patch."""
+"""Unit tests for src.hydromt_sfincs_patch: netCDF writer, subgrid reuse, nearest fill, block threading."""
 
 from pathlib import Path
 from types import SimpleNamespace

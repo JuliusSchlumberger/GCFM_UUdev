@@ -1,7 +1,7 @@
-import logging
+"""Tests for the check rows, warning collection and layout of the run report in src.run_report."""
 
 import pandas as pd
-from src.log import WARNING_MARK, setup_logging
+from src.log import WARNING_MARK
 from src.run_report import (
     _row,
     bifurcation_rows,
@@ -140,23 +140,6 @@ def test_report_indents_every_line_of_a_note():
     table = check_table([_row("boundary", "x", "s", 1.0, 2.0, "m", "PASS", "a\nb")])
     text = format_report("1", table, pd.DataFrame(columns=["log", "message", "count"]))
     assert "\n        a\n        b\n" in text
-
-
-def test_setup_logging_marks_only_warnings(tmp_path):
-    path = tmp_path / "rule.log"
-    root = logging.getLogger()
-    saved_handlers, saved_level = root.handlers[:], root.level
-    try:
-        log = setup_logging(str(path))
-        log.info("plain")
-        log.warning("watch out")
-        for handler in root.handlers:
-            handler.close()
-    finally:
-        root.handlers[:] = saved_handlers
-        root.setLevel(saved_level)
-    lines = path.read_text(encoding="utf-8").splitlines()
-    assert lines == ["plain", WARNING_MARK + "watch out"]
 
 
 def test_log_warnings_dedupes_and_drops_ignored(tmp_path):

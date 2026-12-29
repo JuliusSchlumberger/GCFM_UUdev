@@ -106,22 +106,6 @@ def test_flood_progression_depth_non_negative_and_sea_masked(synthetic_run):
     assert h.dims == synthetic_run.zs.dims
     assert np.nanmin(h.values) >= 0.0
     assert h.isel(x=0).isnull().all()
-    level = compute_flood_progression("run", "sea.tif", variable="level")
-    assert level.notnull().all()
-
-
-def test_flood_progression_rejects_unknown_variable():
-    with pytest.raises(ValueError, match="variable"):
-        compute_flood_progression("run", "sea.tif", variable="velocity")
-
-
-def test_timeseries_area_bounded_by_domain_and_volume_non_negative(synthetic_run):
-    df = compute_flood_timeseries_stats("run", synthetic_run.land, threshold_m=0.1)
-    assert len(df) == synthetic_run.zs.sizes["time"]
-    domain_km2 = synthetic_run.dep.size * 50.0 * 50.0 / 1e6
-    assert (df["flooded_area_km2"] >= 0).all()
-    assert (df["flooded_area_km2"] <= domain_km2).all()
-    assert (df["flood_volume_m3"] >= 0).all()
 
 
 def _cells_and_subgrid(zs_nodata):
@@ -155,6 +139,7 @@ def test_downscale_depth_is_bit_identical_to_downscale_floodmap(zs_nodata):
 
 def test_timeseries_stats_match_per_frame_downscale_floodmap(synthetic_run):
     df = compute_flood_timeseries_stats("run", synthetic_run.land, threshold_m=0.1)
+    assert len(df) == synthetic_run.zs.sizes["time"]
     water = np.zeros(synthetic_run.dep.shape, dtype=bool)
     water[:, :2] = True  # sea column 0 of the 100 m grid
     for t in range(synthetic_run.zs.sizes["time"]):

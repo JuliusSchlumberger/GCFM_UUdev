@@ -1,4 +1,10 @@
-"""Smoke tests for src.mesh_build on a synthetic frame: sea in the west, one burned channel."""
+"""Integration tests of the refined mesh on a synthetic frame (sea in the west, one burned channel).
+
+Covers src.mesh_build, the quadtree twin and subgrid tables of src.mesh_model and the
+per-cell inputs and outputs written on that mesh.
+"""
+
+from contextlib import contextmanager
 
 import numpy as np
 import pytest
@@ -8,6 +14,7 @@ import xarray as xr
 from affine import Affine
 from src.mesh_build import MeshLevels, MeshSpec, build_mesh, burned_channel_polygons
 from src.mesh_paint import PaintGrid
+from synthetic import write_tif
 
 EPSG = 32631
 X0, Y0, FRAME_M = 300000.0, 4500000.0, 100.0
@@ -51,19 +58,7 @@ def _burn_raster(path):
     xs = X0 + (np.arange(w) + 0.5) * px
     rows = (ys > CHANNEL_Y[0]) & (ys < CHANNEL_Y[1])
     a[np.ix_(rows, xs > X0 + 800.0)] = -3.0
-    with rasterio.open(
-        path,
-        "w",
-        driver="GTiff",
-        height=h,
-        width=w,
-        count=1,
-        dtype="float32",
-        crs=f"EPSG:{EPSG}",
-        transform=Affine(px, 0, X0, 0, px, Y0),
-        nodata=np.nan,
-    ) as dst:
-        dst.write(a, 1)
+    write_tif(path, a, Affine(px, 0, X0, 0, px, Y0), f"EPSG:{EPSG}", nodata=np.nan)
     return path
 
 
@@ -157,28 +152,16 @@ def _plane_raster(path, px=10.0, margin=4):
     h, w = int(NROW * FRAME_M / px) + 2 * margin, int(NCOL * FRAME_M / px) + 2 * margin
     xs = X0 + (np.arange(w) - margin + 0.5) * px
     ys = Y0 + (np.arange(h) - margin + 0.5) * px
-    with rasterio.open(
+    write_tif(
         path,
-        "w",
-        driver="GTiff",
-        height=h,
-        width=w,
-        count=1,
-        dtype="float32",
-        crs=f"EPSG:{EPSG}",
-        transform=Affine(px, 0, X0 - margin * px, 0, px, Y0 - margin * px),
-    ) as dst:
-        dst.write(_plane(xs[None, :], ys[:, None]).astype("float32"), 1)
+        _plane(xs[None, :], ys[:, None]).astype("float32"),
+        Affine(px, 0, X0 - margin * px, 0, px, Y0 - margin * px),
+        f"EPSG:{EPSG}",
+    )
     return path
 
 
-def _refined_twin(root, burn, dem):
-    from hydromt_sfincs import SfincsModel
-    from src.hydromt_sfincs_patch import raster_catalog_entry
-    from src.mesh_model import QuadtreeTwin
-
-    sf = SfincsModel(root=str(root), mode="w+", write_gis=False)
-    sf.data_catalog.from_dict({"dem": raster_catalog_entry(dem)})
+def _create_frame_grid(sf):
     sf.grid.create(
         x0=X0,
         y0=Y0,
@@ -189,6 +172,28 @@ def _refined_twin(root, burn, dem):
         rotation=0.0,
         epsg=EPSG,
     )
+
+
+@contextmanager
+def _upstream_table_builder_restored():
+    """Put hydromt_sfincs's own subgrid table builder back after patch_quadtree_subgrid."""
+    from hydromt_sfincs.components.quadtree import subgrid_quadtree_builder as mod
+
+    upstream = mod.SubgridTableQuadtree.build
+    try:
+        yield
+    finally:
+        mod.SubgridTableQuadtree.build = upstream
+
+
+def _refined_twin(root, burn, dem):
+    from hydromt_sfincs import SfincsModel
+    from src.hydromt_sfincs_patch import raster_catalog_entry
+    from src.mesh_model import QuadtreeTwin
+
+    sf = SfincsModel(root=str(root), mode="w+", write_gis=False)
+    sf.data_catalog.from_dict({"dem": raster_catalog_entry(dem)})
+    _create_frame_grid(sf)
     mask, landuse = _frame()
     sf.grid.set(sf.grid.empty_mask.copy(data=mask.astype(np.uint8)), name="mask")
     sf.config.set("sbgfile", "sfincs_subgrid.nc")
@@ -207,39 +212,31 @@ TABLE = dict(
 
 @pytest.fixture(scope="module")
 def refined(tmp_path_factory):
-    from hydromt_sfincs.components.quadtree import subgrid_quadtree_builder as mod
     from src.hydromt_sfincs_patch import patch_quadtree_subgrid
 
     tmp = tmp_path_factory.mktemp("refined")
     burn, dem = _burn_raster(tmp / "burn.tif"), _plane_raster(tmp / "dem.tif")
-    upstream = mod.SubgridTableQuadtree.build
-    try:
+    with _upstream_table_builder_restored():
         patch_quadtree_subgrid(10.0)
         sf, twin, mesh = _refined_twin(tmp / "m", burn, dem)
         twin.create_subgrid(**TABLE, write_dep_tif=True, write_man_tif=True)
         twin.zsini = np.where(mesh.mask == 2, 0.0, np.nan)
         sf.write()
         twin.write()
-    finally:
-        mod.SubgridTableQuadtree.build = upstream
     return tmp / "m", mesh, twin
 
 
 def test_subgrid_without_level_tifs_keeps_table_and_regular_tifs(refined, tmp_path):
-    from hydromt_sfincs.components.quadtree import subgrid_quadtree_builder as mod
     from src.hydromt_sfincs_patch import patch_quadtree_subgrid
 
     ref_root, _, ref_twin = refined
     burn, dem = _burn_raster(tmp_path / "burn.tif"), _plane_raster(tmp_path / "dem.tif")
-    upstream = mod.SubgridTableQuadtree.build
-    try:
+    with _upstream_table_builder_restored():
         patch_quadtree_subgrid(10.0)
         _, twin, _ = _refined_twin(tmp_path / "m", burn, dem)
         twin.create_subgrid(
             **TABLE, write_dep_tif=True, write_man_tif=True, write_level_tifs=False
         )
-    finally:
-        mod.SubgridTableQuadtree.build = upstream
     tif_dir = tmp_path / "m" / "subgrid"
     assert not list(tif_dir.glob("dep_subgrid_lev*.tif"))
     xr.testing.assert_identical(twin.table, ref_twin.table)
@@ -311,13 +308,11 @@ def test_refined_twin_writes_ini_per_cell_and_drops_the_manningfile(refined):
 
 def test_vectorised_block_search_builds_the_upstream_table(tmp_path):
     import xarray as xr
-    from hydromt_sfincs.components.quadtree import subgrid_quadtree_builder as mod
     from src.hydromt_sfincs_patch import patch_quadtree_subgrid
 
     burn, dem = _burn_raster(tmp_path / "burn.tif"), _plane_raster(tmp_path / "dem.tif")
-    upstream = mod.SubgridTableQuadtree.build
     tables = []
-    try:
+    with _upstream_table_builder_restored():
         for patched in (False, True):
             if patched:
                 patch_quadtree_subgrid(
@@ -330,8 +325,6 @@ def test_vectorised_block_search_builds_the_upstream_table(tmp_path):
                 write_man_tif=False,
             )
             tables.append(twin.table.copy(deep=True))
-    finally:
-        mod.SubgridTableQuadtree.build = upstream
     xr.testing.assert_identical(*tables)
 
 
@@ -386,16 +379,7 @@ def test_skeleton_twin_takes_a_written_mesh_and_reuses_its_table(refined, tmp_pa
 
     root, mesh, _ = refined
     sf = SfincsModel(root=str(tmp_path / "skeleton"), mode="w+", write_gis=False)
-    sf.grid.create(
-        x0=X0,
-        y0=Y0,
-        dx=FRAME_M,
-        dy=FRAME_M,
-        nmax=NROW,
-        mmax=NCOL,
-        rotation=0.0,
-        epsg=EPSG,
-    )
+    _create_frame_grid(sf)
     sf.config.set("sbgfile", "sfincs_subgrid.nc")
     twin = QuadtreeTwin(sf)
     alone = tmp_path / "production"  # as rule 11's production directory: no sfincs.inp
@@ -412,7 +396,7 @@ def test_skeleton_twin_takes_a_written_mesh_and_reuses_its_table(refined, tmp_pa
     assert copy_subgrid_table(root, tmp_path / "skeleton")
 
 
-def test_frame_mask_is_active_where_the_mesh_covers_the_frame_cell(built):
+def test_frame_mask_follows_the_mesh_cover_and_its_boundary_codes(built):
     from hydromt_sfincs import SfincsModel
     from src.mesh_model import frame_mask, set_regular_grid
 
@@ -420,6 +404,7 @@ def test_frame_mask_is_active_where_the_mesh_covers_the_frame_cell(built):
     da = frame_mask(mesh, GRID_DEF)
     assert da.shape == (NROW, NCOL)
     assert not da.values[NROW - 4 :, NCOL - 4 :].any() and da.values[: NROW - 4].all()
+    assert (da.values[:, 0] == 2).all() and (da.values == 3).any()
     sf = SfincsModel(mode="w+", write_gis=False)
     with pytest.raises(ValueError, match="grid_def"):
         set_regular_grid(sf, mesh)
@@ -470,18 +455,7 @@ def test_discharge_may_enter_channel_and_sea_cells_only(built, tmp_path):
     mesh, *_ = built
     _, landuse = _frame()
     path = tmp_path / "landuse.tif"
-    with rasterio.open(
-        path,
-        "w",
-        driver="GTiff",
-        height=NROW,
-        width=NCOL,
-        count=1,
-        dtype="uint8",
-        crs=f"EPSG:{EPSG}",
-        transform=Affine(FRAME_M, 0, X0, 0, FRAME_M, Y0),
-    ) as dst:
-        dst.write(landuse, 1)
+    write_tif(path, landuse, Affine(FRAME_M, 0, X0, 0, FRAME_M, Y0), f"EPSG:{EPSG}")
     rivers = gpd.GeoDataFrame(
         {"reach_id": ["1"], "width": [40.0]},
         geometry=[
@@ -525,24 +499,17 @@ def test_refined_map_is_painted_with_zs_one_frame_at_a_time(refined):
 
 def _constant_raster(path, value, px=10.0):
     h, w = int(NROW * FRAME_M / px), int(NCOL * FRAME_M / px)
-    with rasterio.open(
+    write_tif(
         path,
-        "w",
-        driver="GTiff",
-        height=h,
-        width=w,
-        count=1,
-        dtype="float32",
-        crs=f"EPSG:{EPSG}",
-        transform=Affine(px, 0, X0, 0, px, Y0),
-    ) as dst:
-        dst.write(np.full((h, w), value, dtype="float32"), 1)
+        np.full((h, w), value, dtype="float32"),
+        Affine(px, 0, X0, 0, px, Y0),
+        f"EPSG:{EPSG}",
+    )
     return path
 
 
 def test_measure_rebuild_keeps_untouched_cells_of_the_baseline_table(refined, tmp_path):
     from hydromt_sfincs import SfincsModel
-    from hydromt_sfincs.components.quadtree import subgrid_quadtree_builder as mod
     from src.adaptation_method_pre import _rebuild_subgrid
     from src.hydromt_sfincs_patch import patch_quadtree_subgrid, raster_catalog_entry
     from src.mesh_model import QTR_FILE, QuadtreeTwin, write_subgrid_sources
@@ -559,22 +526,12 @@ def test_measure_rebuild_keeps_untouched_cells_of_the_baseline_table(refined, tm
     )
     baseline_dep = root / "subgrid" / "dep_subgrid.tif"
     settings = {"nr_levels": 5, "nrmax": 2000}
-    upstream = mod.SubgridTableQuadtree.build
     tables = {}
-    try:
+    with _upstream_table_builder_restored():
         patch_quadtree_subgrid(10.0)
         for name in ("unchanged", "changed"):
             sf = SfincsModel(root=str(tmp_path / name), mode="w+", write_gis=False)
-            sf.grid.create(
-                x0=X0,
-                y0=Y0,
-                dx=FRAME_M,
-                dy=FRAME_M,
-                nmax=NROW,
-                mmax=NCOL,
-                rotation=0.0,
-                epsg=EPSG,
-            )
+            _create_frame_grid(sf)
             twin = QuadtreeTwin.of(sf)
             twin.adopt_mesh_file(root / QTR_FILE)
             twin.use_sources(sources, baseline_dep)
@@ -591,16 +548,7 @@ def test_measure_rebuild_keeps_untouched_cells_of_the_baseline_table(refined, tm
             _rebuild_subgrid(sf, new, str(man), dep, None, settings)
             tables[name] = twin.table.load()
         sf = SfincsModel(root=str(tmp_path / "direct"), mode="w+", write_gis=False)
-        sf.grid.create(
-            x0=X0,
-            y0=Y0,
-            dx=FRAME_M,
-            dy=FRAME_M,
-            nmax=NROW,
-            mmax=NCOL,
-            rotation=0.0,
-            epsg=EPSG,
-        )
+        _create_frame_grid(sf)
         twin = QuadtreeTwin.of(sf)
         twin.adopt_mesh_file(root / QTR_FILE)
         twin.use_sources(sources, baseline_dep)
@@ -614,8 +562,6 @@ def test_measure_rebuild_keeps_untouched_cells_of_the_baseline_table(refined, tm
             write_man_tif=False,
         )
         direct = twin.table.load()
-    finally:
-        mod.SubgridTableQuadtree.build = upstream
     for var in direct.data_vars:
         np.testing.assert_array_equal(
             tables["unchanged"][var].values, direct[var].values
@@ -643,14 +589,6 @@ def test_cell_min_is_the_lowest_pixel_of_each_cell(built, tmp_path):
         mesh.size / 2 - px / 2
     )  # the lowest pixel centre: west edge (+x rises), north edge (+y falls)
     np.testing.assert_allclose(got, _plane(mesh.x - half, mesh.y + half), atol=1e-9)
-
-
-def test_frame_mask_keeps_the_boundary_codes_of_the_mesh(built):
-    from src.mesh_model import frame_mask
-
-    mesh, *_ = built
-    da = frame_mask(mesh, GRID_DEF)
-    assert (da.values[:, 0] == 2).all() and (da.values == 3).any()
 
 
 def test_mesh_grid_data_paints_mask_elevation_and_roughness_per_cell(refined):

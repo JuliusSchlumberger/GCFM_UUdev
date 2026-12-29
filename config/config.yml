@@ -199,13 +199,11 @@ boundary_forcings:
       # compound.lag_hr). Disabled: an RP falls back to a
       # half-cosine of period_hr after the lead-in, and surge_rp_yr "Tide" is unavailable.
       enabled: true
-      window_hr: 60          # minimum event half-window (h): the event runs at least -60..+60 h around the surge peak
-      window_overrides_hr: {}  # optional per-basin minimum half-window (h), keyed by basin id -- surges last
+      window_hr: 60          # half-window (h) of a tide-only run, and the least time a surge event runs before its
+                             # peak (longer while the storm-tide envelope -- tidal high water + surge -- is above the
+                             # coastal protection level); after the peak: sfincs.boundary_setup.event_end
+      window_overrides_hr: {}  # optional per-basin window_hr (h), keyed by basin id -- surges last
                              # hours on some coasts and days on others. Changing it reruns rule 07d onward.
-      protection_fraction: 0.5  # each limb of a surge event extends past window_hr until the storm-tide
-                             # envelope (tidal high water + surge, above the scenario's calm level, so SLR
-                             # does not count) falls below this fraction of the coastal protection level
-                             # (src.surge.surge_event_window; rule 14 only)
       max_window_hr: 240     # length of the surge shapes (+-h) and cap on each limb; the shapes are built
                              # from the GTSM events over +-this, so their tails are not cut at window_hr
 
@@ -331,10 +329,17 @@ sfincs:
                     # event start and the surge moves, with a lag > 0 the river moves later.
                     # auto: surge minus river travel time to the main mouth (rule event_timing), so both peaks
                     # reach it together; a number sets it for every basin
-    river_fall_max_hr: 100  # a river event ends when the main inflow falls below Q_start again, at most this long
-                            # after its peak, plus the river travel time to the main mouth (rule event_timing); a
-                            # surge event ends hydrograph.window_hr after its peak plus the surge travel time; the
-                            # run ends with the later one, the other padded with mean conditions (TODO B41)
+    event_end:              # when a surge or river event ends after its peak (rule 14; src.surge.surge_event_window,
+                            # src.event_timing.event_window): after_protection_hr past the hour from which the driver
+                            # stays below its protection standard -- the storm-tide envelope (tidal high water + surge,
+                            # above the MDT-only calm level, so SLR does not count) below the coastal protection level;
+                            # the main inflow below the protection discharge (Q_start without one) -- within
+                            # [min_after_peak_hr, max_after_peak_hr]; an event that never reaches it gets the minimum.
+                            # Then the travel time to the main mouth (rule event_timing); a compound run ends with the
+                            # later part, the other padded with mean conditions (TODO B41)
+      after_protection_hr: 24   # drainage and late flooding after the driver falls below the protection standard
+      min_after_peak_hr: 48
+      max_after_peak_hr: 240    # cap, at most hydrograph.max_window_hr (the surge shapes' length)
     travel_wave_ramp_hr: 6.0  # rule event_timing: the rise time T against which each node's friction rate r decides
                               # gravity or kinematic flood-wave speed (r T vs wave_regime_rT); 6 h matched the SFINCS
                               # mouth-discharge plateau in 2433835 and 3279946 (docs/river_depth_gvf.md)

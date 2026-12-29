@@ -56,7 +56,6 @@ class EVAResult:
     pot_r_days: float = np.nan
     pot_decorr_days: float = np.nan
     pot_peaks_per_year: float = np.nan
-    pot_n_peaks: int = 0
     pot_threshold_status: str = "none"
     pot_shape: float = np.nan
     pot_scale: float = np.nan
@@ -72,7 +71,6 @@ class EVAResult:
     sen_slope: float = np.nan
 
     # bookkeeping
-    n_valid_days: int = 0
     record_years: float = np.nan
     ok: bool = False
     # Set when the record is unusable by design (too short); the cell is skipped.
@@ -527,7 +525,6 @@ def analyse_cell(
     require_keys(eva_cfg, _EVA_KEYS, "boundary_forcings.river.eva")
     res = EVAResult()
     s = _to_series(times, values)
-    res.n_valid_days = int(s.size)
     tag = f"[{label}] " if label else ""
 
     # ≈25 yr hard floor: RP100 extrapolates far beyond a short record; GloFAS v4
@@ -646,7 +643,6 @@ def analyse_cell(
             thr, ppy, status = chosen
             res.pot_threshold = float(thr)
             res.pot_peaks_per_year = float(ppy)
-            res.pot_n_peaks = int(len(eva_pot.extremes))
             res.pot_threshold_status = status
 
             eva_pot.fit_model(fit_method)

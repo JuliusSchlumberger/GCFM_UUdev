@@ -2,7 +2,6 @@
 
 import geopandas as gpd
 import numpy as np
-import rasterio
 from affine import Affine
 from shapely.geometry import LineString
 from src.open_sea import (
@@ -11,6 +10,7 @@ from src.open_sea import (
     open_sea_width_m,
     stop_at_open_sea,
 )
+from synthetic import write_tif
 
 CRS = "EPSG:32631"
 # 100 m cells over x -1000..9000, y -1000..7000
@@ -95,18 +95,7 @@ def test_sea_width_map_ignores_inland_sea_class_and_measures_bay(tmp_path):
     lu[200:205, 100:300] = 200  # 50 m channel off the sea
     lu[50:80, 300:330] = 200  # inland patch, not connected to the edge
     path = tmp_path / "landuse.tif"
-    with rasterio.open(
-        path,
-        "w",
-        driver="GTiff",
-        height=400,
-        width=400,
-        count=1,
-        dtype="uint8",
-        crs=CRS,
-        transform=Affine(10.0, 0.0, 500000.0, 0.0, -10.0, 5000000.0),
-    ) as dst:
-        dst.write(lu, 1)
+    write_tif(path, lu, Affine(10.0, 0.0, 500000.0, 0.0, -10.0, 5000000.0), CRS)
     landuse, sea, transform = open_sea_grid(path, CRS, 10.0)
     width = open_sea_width_m(sea, 10.0)
     assert width.shape == (400, 400) and transform.a == 10.0

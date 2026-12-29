@@ -1,3 +1,5 @@
+"""Smoke test for the GESLA gauge screen figure of analysis/inspect_gesla_gauges.py."""
+
 import inspect_gesla_gauges as gesla
 import numpy as np
 import pandas as pd

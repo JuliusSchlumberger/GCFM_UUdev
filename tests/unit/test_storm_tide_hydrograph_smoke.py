@@ -82,7 +82,7 @@ def test_average_mixed_tide_has_no_step_at_the_cycle_joins():
     assert np.max(step[1:-1] / np.maximum(neighbour, 1e-9)) < 1.5
 
 
-def test_return_level_above_record_uses_largest_events(components):
+def test_return_level_above_record_is_flagged_above_record(components):
     assert components["mode"][-1] == "above_record"
     assert components["max_peak_m"] < 3.5
 

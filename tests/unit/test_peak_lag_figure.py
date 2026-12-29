@@ -1,3 +1,5 @@
+"""Smoke test for the peak-lag figure of analysis/peak_lag.py."""
+
 import numpy as np
 import peak_lag
 

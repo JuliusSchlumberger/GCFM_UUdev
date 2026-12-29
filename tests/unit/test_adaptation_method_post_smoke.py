@@ -1,54 +1,8 @@
-"""Smoke tests for src.adaptation_method_post parameter validation."""
+"""Smoke tests for the post-processing adaptation measures in src.adaptation_method_post."""
 
 import numpy as np
 import pytest
-from src.adaptation_method_post import (
-    _unpumped_river_volume_m3,
-    validate_measure_params,
-)
-
-METHOD = "postprocessing"
-MEASURE_DEF = {
-    "params": {
-        "elevation": {"min": 0.0, "max": 10.0, "required_for": [METHOD]},
-        "width_m": {"min": 1.0, "max": 500.0},
-        "locations": {"required_for": [METHOD]},
-    }
-}
-
-
-def test_valid_params_pass():
-    params = {"elevation": 3.0, "width_m": 50, "locations": "x.geojson"}
-    validate_measure_params("coastal_levee", params, METHOD, MEASURE_DEF)
-
-
-def test_bounds_are_inclusive():
-    for elevation in (0.0, 10.0):
-        params = {"elevation": elevation, "locations": "x.geojson"}
-        validate_measure_params("coastal_levee", params, METHOD, MEASURE_DEF)
-
-
-@pytest.mark.parametrize("value", [-0.1, 10.5])
-def test_out_of_bounds_param_is_rejected(value):
-    params = {"elevation": value, "locations": "x.geojson"}
-    with pytest.raises(ValueError, match="'elevation'.*out of bounds"):
-        validate_measure_params("coastal_levee", params, METHOD, MEASURE_DEF)
-
-
-def test_missing_required_param_is_rejected():
-    with pytest.raises(ValueError, match="'locations' is required"):
-        validate_measure_params(
-            "coastal_levee", {"elevation": 2.0}, METHOD, MEASURE_DEF
-        )
-
-
-def test_required_only_for_its_own_method():
-    validate_measure_params("coastal_levee", {}, "other_method", MEASURE_DEF)
-
-
-def test_resolved_current_protection_dict_skips_bounds_check():
-    params = {"elevation": {"current": True, "fill_crest": 99.0}, "locations": "x"}
-    validate_measure_params("coastal_levee", params, METHOD, MEASURE_DEF)
+from src.adaptation_method_post import _unpumped_river_volume_m3
 
 
 @pytest.mark.parametrize("volume", [0.0, 5.0, 40.0, 1e6])
@@ -213,14 +167,3 @@ def test_nbs_reduction_dries_cells_at_or_below_hmin(tmp_path):
         depth = src.read(1)
     assert np.all(depth[0, :2] == -9999.0)
     assert depth[0, 2] == pytest.approx(0.70)
-
-
-def test_bool_param_rejects_non_bool_value():
-    spec = {
-        "params": {
-            "merge": {"min": None, "max": None, "type": "bool", "required_for": []}
-        }
-    }
-    validate_measure_params("coastal_levee", {"merge": False}, METHOD, spec)
-    with pytest.raises(ValueError, match="'merge'.*true or false"):
-        validate_measure_params("coastal_levee", {"merge": "no"}, METHOD, spec)

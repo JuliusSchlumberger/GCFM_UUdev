@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from shapely.geometry import LineString
+from src.gvf_target import build_node_network
 from src.river_bed import (
     estimate_river_bed,
     forward_deviation_summary,
@@ -13,6 +14,7 @@ from src.river_bed import (
     period_median_discharge,
     values_at_points,
 )
+from src.river_network import build_downstream_adjacency
 from src.water_surface import build_water_surface, surface_table
 
 CRS = "EPSG:32631"
@@ -123,7 +125,9 @@ def test_uniform_surface_gives_manning_depth_below_it_and_the_mouth_at_the_sea(
     water_surface_cfg, bed_cfg
 ):
     s = 1e-4
-    rb = _run(_rivers(), lambda x: s * (20000.0 - x), water_surface_cfg, bed_cfg)
+    # Plain Manning bed: no velocity head, and no mouth-depth cap on this 20 km river.
+    cfg = dict(bed_cfg, velocity_head=False, mouth_depth_zone_m=0.0)
+    rb = _run(_rivers(), lambda x: s * (20000.0 - x), water_surface_cfg, cfg)
     assert np.median(rb.slope) == pytest.approx(s, rel=0.05)
     assert np.allclose(
         rb.depth_m, manning_depth(Q, rb.width_m, N, rb.depth_slope), rtol=1e-9
@@ -139,7 +143,9 @@ def test_forward_solve_on_the_bed_returns_the_surface_where_the_slope_steepens(
     def level_fn(x):  # 1e-4 near the sea, 4e-4 upstream of x = 10 km
         return np.where(x < 10000.0, 1.0 + 4e-4 * (10000.0 - x), 1e-4 * (20000.0 - x))
 
-    rb = _run(_rivers(), level_fn, water_surface_cfg, bed_cfg)
+    # The mouth-depth cap would raise the bed over the whole 20 km river.
+    cfg = dict(bed_cfg, mouth_depth_zone_m=0.0)
+    rb = _run(_rivers(), level_fn, water_surface_cfg, cfg)
     np.testing.assert_allclose(rb.forward_level_m, rb.level_m, atol=0.05)
     fwd = forward_deviation_summary(rb)
     assert -0.5 <= fwd["river_p5_m"] and fwd["river_p95_m"] <= 0.5
@@ -150,9 +156,11 @@ def test_velocity_head_term_vanishes_in_uniform_flow(water_surface_cfg, bed_cfg)
     def level_fn(x):
         return 1e-4 * (20000.0 - x)
 
-    off = _run(_rivers(120.0), level_fn, water_surface_cfg, bed_cfg)
-    on = _run(
-        _rivers(120.0), level_fn, water_surface_cfg, dict(bed_cfg, velocity_head=True)
+    off, on = (
+        _run(
+            _rivers(120.0), level_fn, water_surface_cfg, dict(bed_cfg, velocity_head=v)
+        )
+        for v in (False, True)
     )
     # The smoothing leaves the surface slope uneven within ~4 km of the upstream end (20 km).
     uniform = (
@@ -171,8 +179,10 @@ def test_velocity_head_raises_friction_slope_where_depth_grows_downstream(
     from src.gvf_target import main_path_slope
 
     rivers = _rivers(120.0)
-    off = _run(rivers, level_fn, water_surface_cfg, bed_cfg)
-    on = _run(rivers, level_fn, water_surface_cfg, dict(bed_cfg, velocity_head=True))
+    off, on = (
+        _run(rivers, level_fn, water_surface_cfg, dict(bed_cfg, velocity_head=v))
+        for v in (False, True)
+    )
     growing = (main_path_slope(on.net, on.depth_m, {"1": Q, "2": Q}) < -1e-5) & (
         ~on.bathymetry
     )
@@ -209,7 +219,7 @@ def test_velocity_head_depth_holds_at_a_short_head_reach(water_surface_cfg, bed_
             cfg=cfg,
         )
 
-    off, on = run(bed_cfg), run(dict(bed_cfg, velocity_head=True))
+    off, on = (run(dict(bed_cfg, velocity_head=v)) for v in (False, True))
     top = np.argsort(off.dist_to_sea_m)[-3:]
     np.testing.assert_allclose(on.depth_m[top], off.depth_m[top], rtol=0.02)
 
@@ -298,18 +308,16 @@ def test_forward_check_map_renders_from_the_depth_segments(
     assert out.stat().st_size > 0
 
 
-def test_values_at_points_interpolate_along_the_reach(water_surface_cfg, bed_cfg):
-    rb = _run(_rivers(), lambda x: 1e-4 * (20000.0 - x), water_surface_cfg, bed_cfg)
+def test_values_at_points_follow_the_reach_line_even_when_reversed(network):
+    rivers = network({"1": {"xy": [(10000, 0), (0, 0)]}})  # line drawn west, flow west
+    net = build_node_network(rivers, build_downstream_adjacency(rivers), 500.0)
+    per_node = np.empty(net.n_nodes)
+    # chainage from the upstream end
+    per_node[net.reach_nodes["1"]] = net.reach_chainage["1"]
     out = values_at_points(
-        rb.net,
-        rb.level_m,
-        ["1", "2", "99"],
-        np.array([5000.0, 15000.0, 0.0]),
-        np.zeros(3),
+        net, per_node, ["1", "1", "x"], np.array([9000.0, 2500.0, 0.0]), np.zeros(3)
     )
-    assert out[0] == pytest.approx(1.5, abs=0.15) and out[1] == pytest.approx(
-        0.5, abs=0.15
-    )
+    assert out[0] == pytest.approx(1000.0) and out[1] == pytest.approx(7500.0)
     assert np.isnan(out[2])
 
 
@@ -331,9 +339,11 @@ def test_sea_inversion_meets_the_surface_at_the_first_resolved_node(
     def level_fn(x):  # resolved 4e-4 upstream of 10 km, flat 2e-5 to the sea
         return np.where(x < 10000.0, 0.2 + 4e-4 * (10000.0 - x), 2e-5 * (20000.0 - x))
 
-    cfg = dict(bed_cfg, bed_method="manning_sea_inversion")
+    # Without the mouth-depth cap, which would overwrite the inverted bed of this 20 km river.
+    plain = dict(bed_cfg, mouth_depth_zone_m=0.0)
+    cfg = dict(plain, bed_method="manning_sea_inversion")
     rb = _run(_rivers(), level_fn, water_surface_cfg, cfg)
-    manning = _run(_rivers(), level_fn, water_surface_cfg, bed_cfg)
+    manning = _run(_rivers(), level_fn, water_surface_cfg, plain)
     assert rb.inverted.any() and not rb.on_floor[rb.inverted].any()
     assert not rb.inverted[rb.slope > cfg["slope_resolved_min"]].any()
     # the zone's depth differs from the floored Manning depth there

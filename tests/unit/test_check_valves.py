@@ -1,3 +1,5 @@
+"""Tests for the check valve placement on weir faces in src.check_valves."""
+
 from src.check_valves import CHECK_VALVE_TYPE, check_valve_lines, polyline_faces
 from src.grid import Mesh
 

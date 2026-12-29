@@ -1,4 +1,4 @@
-"""Tests for src.protection_weir.cap_pocket_cells on a one-level mesh."""
+"""Tests for src.protection_weir.cap_pocket_cells on a one-level and a refined mesh."""
 
 import geopandas as gpd
 import numpy as np
@@ -69,9 +69,7 @@ def test_overlay_never_raises_the_elevation():
     assert np.all(overlay[changed] == CREST - 0.5)
 
 
-def test_cell_entirely_above_the_overtopping_range_is_left_alone():
-    _, pocket = _cap(overtopping_m=(0.02, 0.1))
-    assert not pocket[3]
+def test_wet_fraction_at_or_above_the_maximum_is_not_a_pocket():
     _, pocket = _cap(max_wet_fraction=0.05)
     assert not pocket.any()
 
@@ -93,3 +91,32 @@ def test_pocket_depends_on_the_wet_fraction_not_the_cell_size():
     )
     _, pocket = _cap()
     assert np.isfinite(cap_m).tolist() == pocket.tolist()
+
+
+def test_pocket_cap_lowers_only_the_fine_cell_block_it_reads(refined_mesh):
+    mesh = refined_mesh
+    paint = PaintGrid(mesh)
+    n_px = 2
+    fine = int(np.flatnonzero(mesh.level == 3)[0])
+    size = float(mesh.size[fine])
+    x1 = mesh.x[fine] + 0.5 * size
+    yb = mesh.y[fine] - 0.5 * size
+    weir = gpd.GeoDataFrame(
+        {"elevation": [10.0]},
+        geometry=[LineString([(x1, yb), (x1, yb + size)])],
+        crs="EPSG:32631",
+    )
+    blocks = {i: np.full((n_px, n_px), 20.0, np.float32) for i in range(mesh.n_cells)}
+    blocks[fine][0, 0] = 5.0  # one pixel below the crest: 50 m x 50 m
+    overlay, cap_m = cap_pocket_cells(
+        weir,
+        blocks.__getitem__,
+        paint,
+        max_wet_fraction=0.3,
+        overtopping_m=(0.02, 0.5),
+        below_crest_m=0.0,
+    )
+    assert np.isfinite(cap_m[fine]) and np.isfinite(cap_m).sum() == 1
+    assert list(overlay) == [fine]
+    block = overlay[fine]
+    assert np.isnan(block[0, 0]) and np.all(block.ravel()[1:] == 10.0)

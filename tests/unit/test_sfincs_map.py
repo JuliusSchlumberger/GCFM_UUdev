@@ -1,6 +1,4 @@
-"""Tests for src.sfincs_map and the Mesh-ordered restart functions of src.sfincs_restart."""
-
-import struct
+"""Tests for src.sfincs_map: model mesh, maps read in mesh order, nearest active cells, folded maxima."""
 
 import numpy as np
 import pytest
@@ -14,7 +12,6 @@ from src.sfincs_map import (
     read_map,
     same_mesh,
 )
-from src.sfincs_restart import read_restart_zs, write_restart_zs
 
 X0, Y0, DX, NMAX, MMAX = 1000.0, 2000.0, 50.0, 4, 6
 
@@ -47,19 +44,6 @@ def _regular_map(zs):
             "x": (("n", "m"), X0 + (m + 0.5) * DX),
             "y": (("n", "m"), Y0 + (n + 0.5) * DX),
         },
-    )
-
-
-def _rst(path, zs_active):
-    recs = [
-        struct.pack("<i", 7),
-        zs_active.astype("<f4").tobytes(),
-        np.zeros(5, "<f4").tobytes(),
-    ]
-    path.write_bytes(
-        b"".join(
-            struct.pack("<i", len(r)) + r + struct.pack("<i", len(r)) for r in recs
-        )
     )
 
 
@@ -114,30 +98,6 @@ def test_same_mesh_follows_the_mask(tmp_path):
     _regular_model(tmp_path / "c", other)
     assert same_mesh(tmp_path / "a", tmp_path / "b")
     assert not same_mesh(tmp_path / "a", tmp_path / "c")
-
-
-def test_restart_zs_round_trips_in_mesh_order(tmp_path):
-    _regular_model(tmp_path, _mask())
-    mesh = model_mesh(tmp_path)
-    n_active = int(mesh.active.sum())
-    _rst(tmp_path / "a.rst", np.arange(n_active, dtype=float))
-    zs = read_restart_zs(tmp_path / "a.rst", mesh)
-    assert np.isnan(zs[~mesh.active]).all()
-    assert np.array_equal(zs[mesh.active], np.arange(n_active))
-    write_restart_zs(tmp_path / "a.rst", tmp_path / "b.rst", mesh, zs + 1.0)
-    assert np.array_equal(
-        read_restart_zs(tmp_path / "b.rst", mesh)[mesh.active],
-        np.arange(n_active) + 1.0,
-    )
-    src, dst = (tmp_path / "a.rst").read_bytes(), (tmp_path / "b.rst").read_bytes()
-    assert len(src) == len(dst) and src[:12] == dst[:12] and src[-28:] == dst[-28:]
-
-
-def test_restart_of_another_mesh_is_rejected(tmp_path):
-    _regular_model(tmp_path, _mask())
-    _rst(tmp_path / "a.rst", np.zeros(5))
-    with pytest.raises(ValueError, match="another mesh"):
-        read_restart_zs(tmp_path / "a.rst", model_mesh(tmp_path))
 
 
 def test_read_map_takes_the_nearest_active_cell_frame_by_frame(tmp_path):

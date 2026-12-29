@@ -117,10 +117,16 @@ def test_bias_correction_handles_gaps_duplicates_and_unsorted_days():
     assert diag["correlation_full_corrected"] > 0.99
 
 
-def test_decorrelation_days_within_bounds():
-    times, q = _daily_discharge(3)
-    lag = estimate_decorrelation_days(pd.Series(q, index=times), 1.0 / np.e, 30)
-    assert 1 <= lag <= 30
+def test_decorrelation_days_grow_with_persistence():
+    rng = np.random.default_rng(0)
+    noise = rng.standard_normal(4000)
+    persistent = np.zeros_like(noise)
+    for i in range(1, noise.size):
+        persistent[i] = 0.8 * persistent[i - 1] + noise[i]
+    cut, max_lag = 1.0 / np.e, 30
+    assert estimate_decorrelation_days(pd.Series(noise), cut, max_lag) == 1
+    lag = estimate_decorrelation_days(pd.Series(persistent), cut, max_lag)
+    assert 1 < lag < max_lag
 
 
 @pytest.fixture(scope="module")
@@ -136,14 +142,15 @@ def test_analyse_cell_rp100_exceeds_rp2_with_ordered_ci(eva_result):
     for lo, hi in (res.q_rp2_ci, res.q_preview_ci):
         assert np.isfinite(lo) and np.isfinite(hi)
         assert lo <= hi
-    assert res.pot_n_peaks > 0
+    assert res.pot_peaks_per_year > 0
     assert res.amax_n_blocks >= 11
 
 
-def test_analyse_cell_requires_n_boot():
+@pytest.mark.parametrize("key", ["n_boot", "bankfull_rp_yr"])
+def test_analyse_cell_missing_config_key_names_its_path(key):
     times, q = _daily_discharge(2)
-    cfg = {k: v for k, v in _EVA_CFG.items() if k != "n_boot"}
-    with pytest.raises(KeyError, match="n_boot"):
+    cfg = {k: v for k, v in _EVA_CFG.items() if k != key}
+    with pytest.raises(KeyError, match=rf"boundary_forcings\.river\.eva\.{key}"):
         analyse_cell(times, q, cfg)
 
 
@@ -153,13 +160,8 @@ def test_analyse_cell_short_record_is_skipped_with_nan_levels():
     res = analyse_cell(times, q, _EVA_CFG)
     assert not res.ok
     assert np.isnan(res.q_rp2) and np.isnan(res.q_preview)
-    assert res.n_valid_days == int(np.isfinite(q).sum())
     assert res.messages
     assert res.skip_reason == "record too short"
-
-
-def test_valid_eva_is_active(eva_result):
-    assert eva_active_flags([("synthetic", eva_result)]) == [True]
 
 
 def test_forced_pot_failure_is_not_ok_and_fails_the_crossing(monkeypatch):
@@ -168,7 +170,7 @@ def test_forced_pot_failure_is_not_ok_and_fails_the_crossing(monkeypatch):
 
     monkeypatch.setattr(ev, "estimate_decorrelation_days", _fail)
     times, q = _daily_discharge(12)
-    res = analyse_cell(times, q, _EVA_CFG, label="forced")
+    res = analyse_cell(times, q, {**_EVA_CFG, "n_boot": 20}, label="forced")
     assert np.isfinite(res.q_rp2)
     assert np.isnan(res.q_preview)
     assert not res.ok and not res.skip_reason
@@ -212,15 +214,6 @@ def test_all_crossings_skipped_raises():
 
 def test_no_analysed_crossing_is_not_an_error():
     assert eva_active_flags([]) == []
-
-
-def test_analyse_cell_missing_config_key_names_its_path():
-    times, q = _daily_discharge(12)
-    cfg = {k: v for k, v in _EVA_CFG.items() if k != "bankfull_rp_yr"}
-    with pytest.raises(
-        KeyError, match=r"boundary_forcings\.river\.eva\.bankfull_rp_yr"
-    ):
-        analyse_cell(times, q, cfg)
 
 
 def test_bias_diagnostics_roundtrip_keeps_arrays_scalars_and_times(tmp_path):

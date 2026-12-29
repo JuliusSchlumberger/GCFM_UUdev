@@ -131,14 +131,17 @@ def event_window(
     peak_hr: float,
     q_start_m3s: float,
     max_before_hr: float,
-    max_after_hr: float,
+    q_end_m3s: float,
+    event_end: dict,
 ) -> tuple[float, float]:
     """Return (start, end) in hours of the river event around its peak.
 
     start: the last upward crossing of q_start_m3s before the peak, at most
-    max_before_hr before it (that bound when the flow stays above). end: the
-    first time after the peak it falls below q_start_m3s, at most
-    max_after_hr after it.
+    max_before_hr before it (that bound when the flow stays above). end:
+    event_end's after_protection_hr past the first sample from which the flow
+    stays below q_end_m3s, at least min_after_peak_hr and at most
+    max_after_peak_hr after the peak (that cap when the flow is still above
+    it there). t_hr must reach peak_hr + max_after_peak_hr.
     """
     before = np.flatnonzero((t_hr >= peak_hr - max_before_hr) & (t_hr <= peak_hr))
     below = before[q_m3s[before] < q_start_m3s]
@@ -152,10 +155,17 @@ def event_window(
         )
     else:
         start = float(peak_hr - max_before_hr)
+    max_after_hr = float(event_end["max_after_peak_hr"])
     after = (t_hr > peak_hr) & (t_hr <= peak_hr + max_after_hr)
-    fall = np.flatnonzero(after & (q_m3s < q_start_m3s))
-    end = float(t_hr[fall[0]]) if fall.size else float(peak_hr + max_after_hr)
-    return start, end
+    high = np.flatnonzero(after & (q_m3s >= q_end_m3s))
+    if high.size and high[-1] == np.flatnonzero(after)[-1]:
+        return start, peak_hr + max_after_hr
+    below_hr = float(t_hr[high[-1] + 1]) if high.size else peak_hr
+    end = max(
+        peak_hr + float(event_end["min_after_peak_hr"]),
+        below_hr + float(event_end["after_protection_hr"]),
+    )
+    return start, min(end, peak_hr + max_after_hr)
 
 
 def scenario_sea_level_m(surge_ds, surge_rp_yr, slr_m: float) -> float:

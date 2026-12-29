@@ -2,7 +2,6 @@
 
 import geopandas as gpd
 import numpy as np
-import rasterio
 from rasterio.transform import from_origin
 from shapely.geometry import LineString, Point
 from src.river_burn import (
@@ -14,6 +13,7 @@ from src.river_burn import (
     mean_elevation_on_coarse_grid,
     snap_points_to_centerline_cells,
 )
+from synthetic import write_tif
 
 CRS = "EPSG:32631"
 RES_M = 10.0
@@ -55,23 +55,11 @@ def _write_dem(path) -> np.ndarray:
     cols = np.arange(SHAPE[1]) * RES_M
     dem = (10.0 - 0.02 * cols)[None, :] + rng.uniform(0.0, 2.0, SHAPE)
     dem = dem.astype(np.float32)
-    with rasterio.open(
-        path,
-        "w",
-        driver="GTiff",
-        height=SHAPE[0],
-        width=SHAPE[1],
-        count=1,
-        dtype="float32",
-        crs=CRS,
-        transform=TRANSFORM,
-        nodata=-9999.0,
-    ) as dst:
-        dst.write(dem, 1)
+    write_tif(path, dem, TRANSFORM, CRS, nodata=-9999.0)
     return dem
 
 
-def test_burned_channel_never_above_dem_and_only_in_channel_mask(tmp_path):
+def test_burned_channel_never_above_dem_and_fills_the_channel_mask(tmp_path):
     dem_path = tmp_path / "dem.tif"
     dem = _write_dem(dem_path)
     mask = build_channel_mask_regular(_rivers(), "width", SHAPE, TRANSFORM)
@@ -83,7 +71,6 @@ def test_burned_channel_never_above_dem_and_only_in_channel_mask(tmp_path):
         RES_M,
         out_transform=TRANSFORM,
         out_shape=SHAPE,
-        channel_mask=mask,
     )
     assert burned.shape == terrain.shape == SHAPE
     assert burned.dtype == np.float32
@@ -95,22 +82,6 @@ def test_burned_channel_never_above_dem_and_only_in_channel_mask(tmp_path):
     assert stats["n_reaches_burned"] == 2
     # Junction pixels inside both reaches' buffers are counted once per reach.
     assert stats["n_pixels_burned"] >= int(mask.sum())
-
-
-def test_burn_without_mask_matches_channel_mask_footprint(tmp_path):
-    dem_path = tmp_path / "dem.tif"
-    _write_dem(dem_path)
-    mask = build_channel_mask_regular(_rivers(), "width", SHAPE, TRANSFORM)
-    burned, *_ = burn_river_channel(
-        _rivers(),
-        _anchors(),
-        dem_path,
-        CRS,
-        RES_M,
-        out_transform=TRANSFORM,
-        out_shape=SHAPE,
-    )
-    np.testing.assert_array_equal(np.isfinite(burned), mask)
 
 
 def test_coarse_mean_elevation_bounded_by_block_and_nan_without_burn():

@@ -7,15 +7,19 @@ The pipeline's own modules live under ``workflow/src`` and are imported as
 import sys
 from pathlib import Path
 
-import geopandas as gpd
 import numpy as np
 import pytest
-from shapely.geometry import LineString
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 # workflow/: `src.<module>`; analysis/: its scripts by name; repo root: plot_dag.
 for _path in (_REPO_ROOT, _REPO_ROOT / "analysis", _REPO_ROOT / "workflow"):
     sys.path.insert(0, str(_path))
+
+from synthetic import (  # noqa: E402
+    REFINED_GRID_DEF,
+    reach_table,
+    write_refined_quadtree,
+)
 
 
 def _face_segments(mesh) -> np.ndarray:
@@ -36,31 +40,24 @@ def face_segments():
     return _face_segments
 
 
-def _network(reaches: dict[str, dict]) -> gpd.GeoDataFrame:
-    """Build a SWORD-like reach table from {reach_id: {"dn": [...], "width": w}}.
+@pytest.fixture(scope="session")
+def refined_quadtree(tmp_path_factory) -> Path:
+    """Return the quadtree file of REFINED_GRID_DEF with two nested refinement patches."""
+    return write_refined_quadtree(tmp_path_factory.mktemp("refined"), REFINED_GRID_DEF)
 
-    ``rch_id_dn`` is written as a bracketed string, the way the cleaned SWORD
-    network stores it. Geometries are dummy straight lines; only topology and
-    width matter to the code under test.
-    """
-    rows = []
-    for k, (reach_id, spec) in enumerate(reaches.items()):
-        dn = spec.get("dn", [])
-        rows.append(
-            {
-                "reach_id": reach_id,
-                "rch_id_dn": "[" + ", ".join(dn) + "]",
-                "width": float(spec.get("width", 100.0)),
-                "geometry": LineString([(k * 1000.0, 0.0), (k * 1000.0 + 900.0, 0.0)]),
-            }
-        )
-    return gpd.GeoDataFrame(rows, geometry="geometry", crs="EPSG:32631")
+
+@pytest.fixture
+def refined_mesh(refined_quadtree):
+    """Return a fresh Mesh of the refined quadtree."""
+    from src.grid import Mesh
+
+    return Mesh.from_quadtree(refined_quadtree)
 
 
 @pytest.fixture
 def network():
     """Return the factory that builds a synthetic reach table from a dict."""
-    return _network
+    return reach_table
 
 
 @pytest.fixture(scope="session")
@@ -84,10 +81,10 @@ def water_surface_cfg() -> dict:
 
 @pytest.fixture(scope="session")
 def bed_cfg() -> dict:
-    """Return a complete ``river_depth_modelling.bed`` block."""
+    """Return a ``river_depth_modelling.bed`` block with the values of config/config.yml."""
     return {
         "design_discharge": "bankfull",
-        "slope_floor": 2.0e-5,
+        "slope_floor": 1.0e-5,
         "width_smoothing_m": 5000.0,
         "bathymetry_handover_m": 5000.0,
         "bathymetry_margin_m": 0.1,
@@ -97,7 +94,7 @@ def bed_cfg() -> dict:
         "bed_method": "manning",
         "slope_resolved_min": 3.0e-5,
         "inversion_width_exponent_fallback": 0.4,
-        "velocity_head": False,
-        "mouth_depth_zone_m": 0.0,
+        "velocity_head": True,
+        "mouth_depth_zone_m": 20000.0,
         "mouth_depth_growth_max_m": 0.0,
     }
