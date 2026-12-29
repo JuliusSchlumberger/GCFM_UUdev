@@ -587,8 +587,8 @@ else:
         )
 
         # GRDC bias correction
-        # TODO: GRDC-Daily.nc covers only the 8 basins of 8_polygons.json, not
-        # the globe; other basins typically fall back to GloFAS-as-truth.
+        # GRDC-Daily.nc covers only the 8 basins of 8_polygons.json; elsewhere
+        # no gauge matches and GloFAS stays uncorrected.
         bc_diag = None
         grdc_id = find_nearest_grdc_station(
             grdc_stations,

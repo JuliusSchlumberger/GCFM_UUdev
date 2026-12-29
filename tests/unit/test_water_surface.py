@@ -251,7 +251,7 @@ def test_water_surface_profile_tables_drive_the_figure(tmp_path, water_surface_c
     assert out.stat().st_size > 0
 
 
-def test_short_high_reach_is_outvoted_by_the_river_around_it(water_surface_cfg):
+def test_short_high_reach_is_outvoted_by_the_river_around_it(water_surface_cfg, caplog):
     # A 400 m lock reach whose FathomDEM pixels are walls (+3 m) between river at 0 m.
     rivers = reach_table(
         {
@@ -265,7 +265,7 @@ def test_short_high_reach_is_outvoted_by_the_river_around_it(water_surface_cfg):
         _sampler(lambda r, a: np.full(a.size, 3.0 if r == "2" else 0.0)),
         water_surface_cfg,
     )
-    assert surface.rising_edges == []
+    assert "level rises" not in caplog.text
     assert np.max(surface.level_m) < 0.5
 
 

@@ -100,7 +100,6 @@ class WaterSurface:
     level_m: np.ndarray
     level_raw_m: np.ndarray  # FathomDEM median
     slope: np.ndarray  # m/m along the largest-Q path, not floored
-    rising_edges: list[tuple[str, str, float]]
     samples: dict[
         str, tuple[np.ndarray, np.ndarray]
     ]  # {reach: (chainage_m, elevation_m)} of the pixels the medians use
@@ -490,7 +489,6 @@ def build_water_surface(
         level_m=level,
         level_raw_m=raw,
         slope=slope,
-        rising_edges=rising,
         samples=samples,
         skipped=skipped,
         structures=set(structures),

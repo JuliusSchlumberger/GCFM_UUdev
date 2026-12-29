@@ -149,10 +149,10 @@ def walled_travel_time(
     """Return per node the steady walled hydraulics and the peak travel time (h) from the first node.
 
     Walled: the whole discharge stays in the channel (no overtopping, no
-    floodplain storage). ``t_kinematic_hr`` sums dx / (5/3 u), the in-bank
-    flood-wave speed of a wide Manning channel (Kleitz-Seddon);
-    ``t_gravity_hr`` sums dx / (u + sqrt(g h)), the fast bound. ``t_wave_hr``,
-    the estimate, takes per node the speed of its regime, set by the linearised
+    floodplain storage). ``t_wave_hr`` sums dx over the speed of each node's
+    regime: the kinematic speed 5/3 u, the in-bank flood-wave speed of a wide
+    Manning channel (Kleitz-Seddon), or the gravity speed u + sqrt(g h), the
+    fast bound. The regime is set by the linearised
     friction rate r = g n^2 u / h^(4/3) (1/s) against the time ``forcing_hr``
     over which the forcing changes (the ramp): r T below ``regime_rT[0]``,
     friction acts slower than the forcing changes and the change travels as a
@@ -189,16 +189,9 @@ def walled_travel_time(
             ),
         }
     )
-    kinematic = 5.0 / 3.0 * u
-    gravity = u + np.sqrt(G_MS2 * h)
+    c = np.where(r_t < regime_rT[0], u + np.sqrt(G_MS2 * h), 5.0 / 3.0 * u)
     with np.errstate(divide="ignore"):
-        for name, c in (
-            ("kinematic", kinematic),
-            ("gravity", gravity),
-            ("wave", np.where(r_t < regime_rT[0], gravity, kinematic)),
-        ):
-            out[f"t_{name}_hr"] = (
-                np.concatenate([[0.0], np.cumsum(dx / (0.5 * (c[:-1] + c[1:])))])
-                / 3600.0
-            )
+        out["t_wave_hr"] = (
+            np.concatenate([[0.0], np.cumsum(dx / (0.5 * (c[:-1] + c[1:])))]) / 3600.0
+        )
     return out

@@ -179,7 +179,6 @@ for measure_type, raw_params in strategy_def["measures"].items():
 
 # 3b. adapt_flood_metrics_pre reads retreat_landuse.tif so urban metrics reflect
 # the reclassification; copy the raw landuse when no measure wrote it.
-# TODO: this copies to all paths, see if i can change
 LANDUSE_WRITING_MEASURES = {"retreat", "nbs_land_reclamation"}
 retreat_landuse_path = adapted_root / "retreat_landuse.tif"
 if not (LANDUSE_WRITING_MEASURES & applied):

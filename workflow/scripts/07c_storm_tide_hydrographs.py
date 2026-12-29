@@ -13,9 +13,6 @@ storm_tide_hydrographs.nc, per station:
     shape_dur50_hr (station, rp_yr)            which events each shape is
                                                built from, and how wide it is
 (rule analysis_preprocess draws the station nearest the domain).
-
-TODO: inspect the relative timing (lag) of the storm-tide peaks across a
-basin's stations; the boundary puts every station's peak at the same instant.
 """
 
 from pathlib import Path
