@@ -63,14 +63,14 @@ landuse:
                              # smoothest pixels.
 
 # ── Shared vertical datum correction ─────────────────────────────────────────
-datum_correction: # EGM2008 -> GOCO06s (DEM) or local MSL -> GOCO06s (bathymetry), surge
+datum_correction: # EGM2008 -> XGM2019e (DEM) or local MSL -> XGM2019e (bathymetry), surge
   mdt_load_margin_deg: 5.0       # margin (degrees) beyond domain bbox when loading MDT
   fallback_search_deg: 3.0       # +/- deg to search for a valid MDT cell if the nearest station
 
 # ── Terrain / bathymetry merge (rule 06) ────────────────────────────────────
 terrain:
   # GEBCO is kept between gebco_max_depth_m and gebco_min_depth_m BELOW local
-  # mean sea level (MSL = the MDT surface in the model's GOCO06s frame).
+  # mean sea level (MSL = the MDT surface in the model's XGM2019e frame).
   gebco_max_depth_m: 10.0 # deepest: SFINCS's internal time step is set by
                           # a CFL condition (dt ~ dx/sqrt(g*h)) and shared by
                           # the WHOLE domain via its single deepest active
@@ -118,6 +118,7 @@ river_processing:
     stub_m: 200                     # the cut reach runs on this far into the sea, as SWORD's mouth reaches do (150-250 m in six basins)
     cell_m: 100                     # grid of the sea-width map (the land-use source resampled by mode)
     step_m: 50                      # sampling interval along each reach
+    mouth_extension_max_m: 20000    # a mouth reach ending off the open sea (marsh, tidal flats) runs on along the least-cost water path to the nearest open-sea cell, at most this long (0: off; src.open_sea.extend_mouths_to_open_sea)
   water_surface:  # rule 10: river water surface from FathomDEM and its slope (src/water_surface.py); conditions the DEM channels, sets the zsini river cells and the river bed's level and slope
     node_spacing_m: 500             # node spacing along each reach (rules 10 and 11 share the network)
     median_half_window_m: 1000      # median of the water centreline pixels (landuse.water_code) within this distance of each node (drops stray peaks and dips; islands are skipped)
@@ -129,7 +130,7 @@ river_processing:
     structure_min_drop_m: 0.2       # smallest drop that counts as a structure at a SWORD obstruction reach (obstr_type 1-4)
     use_sword_obstructions: true
     structures: []                  # reach ids with a structure at their downstream end (reported)
-    surface_source: fathom          # fathom | sword_swot: the fit starts from the FathomDEM medians or from SWORD v17c's SWOT node levels (wse_obs_p50, EGM2008 -> GOCO06s)
+    surface_source: fathom          # fathom | sword_swot: the fit starts from the FathomDEM medians or from SWORD v17c's SWOT node levels (wse_obs_p50, EGM2008 -> XGM2019e)
     swot_min_obs: 10                # sword_swot: SWORD nodes with fewer SWOT passes are left out
     swot_max_mad_m: 3.0             # sword_swot: SWORD nodes whose pass-to-pass spread (wse_obs_mad: seasonal and tidal range plus noise) exceeds this are left out;
                                     # nodes > 1 m off their neighbours have a median spread of 2.8-3.6 m, the rest 1.1-1.3 m (2433835, 3279946)
@@ -142,6 +143,8 @@ river_processing:
                                     # mean-flow level (FathomDEM), so bankfull treats that level as the bankfull stage: bed lower by h_bankfull - h_mean than with mean
       slope_floor: 1.0e-5           # m/m, lowest slope the depth is computed at (the surface keeps its own slope); normal depth diverges on a flat surface
       velocity_head: true           # true: depth at the friction slope S_surface - d(u^2/2g)/dx (src.river_bed.velocity_head_depth); false: at the surface slope
+      mouth_depth_zone_m: 20000     # over the last this-many metres of each terminal stretch (last junction to mouth; 0: off) ...
+      mouth_depth_growth_max_m: 0.0 # ... the depth stays within this of its shallowest depth upstream in that zone (src.river_bed.cap_mouth_depth)
       width_smoothing_m: 5000       # running median then mean of SWORD node widths along the network, across reach boundaries; raw node widths give +-5 m bed jumps (4267691: 172 steps > 3 m)
       bathymetry_handover_m: 5000   # river bed blends linearly into GEBCO bathymetry (wide sea-class nodes) over this distance
       bathymetry_margin_m: 0.1      # a water-body node is GEBCO bathymetry where the DEM lies this far below GEBCO's shallowest clamp
@@ -368,6 +371,13 @@ sfincs:
   friction2d: 0                 # SFINCS 2D friction component in the momentum equation (0 off, 1 on); rules 11 and 12a.
                                  # On, non-aligned subgrid channels stand 4-8 cm above uniform flow (synthetic test)
                                  # and Chao Phraya levels rise 38 cm on average; off, within 1 cm
+  check_valves:                  # rule 12a: a SFINCS check valve (drainage type 3, land to water only) on every weir face
+                                 # between a land and a water cell (sea, or river channel as rule 11 traces the weir), so
+                                 # overtopped water drains back once the outside falls below it; spin-up, events and
+                                 # adaptation inherit them (17b pumps add to them)
+    enabled: true
+    coefficient: 100             # c in Q = c sqrt(z_land - z_water), m^2.5/s per face: an open 100 m face at about 0.5 m
+                                 # of water on land (Manning 0.04); analysis/dike_drainage.py: c 20 and 100 drain alike
   alpha: 0.5                    # SFINCS time-step factor (fraction of the CFL limit) of every run of a basin (rules 11
                                  # and 12a; spin-up, events and adaptation inherit it from the skeleton)
   alpha_overrides: {}            # per basin id, only where the cause of an instability cannot be fixed

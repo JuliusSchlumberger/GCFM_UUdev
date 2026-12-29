@@ -37,7 +37,7 @@ the model grid exists. `landuse.source` selects Copernicus LC100 (100 m) or ESA
 WorldCover (10 m). See [Land use and the sea](#land-use-and-the-sea).
 
 **06 `get_elevation`.** Merges FathomDEM and GEBCO into `elevation_merged.tif` in
-the GOCO06s frame, and writes the land use on the same grid (`landuse.tif`, mode),
+the model datum, and writes the land use on the same grid (`landuse.tif`, mode),
 whose sea class blanks FathomDEM over water; see
 [Datums](#datums-and-vertical-references) and [Terrain merge](#terrain-merge).
 
@@ -182,6 +182,17 @@ on), ending on the boundary. `{basin}_obs_points.gpkg` lists them in
 distance from the mouth; the water-level figures of the spin-up (13b) and of
 each event run (rule 15, with `analysis`) draw the river and the sea points in
 two panels, coloured by that distance.
+Check valves (`sfincs.check_valves`, `src.check_valves`): every weir face between a
+land and a water cell gets a SFINCS drainage structure of type 3 from its land to its
+water cell, `Q = c √(z_land − z_water)` with `c` = 100 m^2.5 s⁻¹ per face, flowing
+only towards the water. Without them, water that overtops the weir drains back only
+over the crest, so everything below the crest stays on the land after the event.
+Water cells are those rule 11 traces the weir against: the sea (land use 200, plus
+the sea-linked wetlands with `unprotected_ocean_wetlands`) and the river channel.
+The valves sit in the skeleton's `sfincs.drn`, so the spin-up, every event and every
+adaptation run have them (rule 17b's pumps are added to them); rule 11's calibration
+rounds and the weirs adaptation measures add have none. On the Ebro all 4,598 weir faces get one,
+each pointing the way the wet and dry cells at the end of the spin-up point.
 
 **12b `land_bed_level`.** Once per basin: the skeleton's subgrid bed level on
 the grid flood depths are computed on, masked to NaN on open sea (the corrected
@@ -241,15 +252,17 @@ bifurcation discharge splits with and without the manual SWORD widths.
 
 ## Datums and vertical references
 
-Every elevation and water level is in the GOCO06s geoid frame (the model datum):
-the shape of the GOCO06s geoid, on the level surface of the EGM2008 grid, in
-GOCO06s's zero-tide system.
+Every elevation and water level is in the model datum ("XGM2019e" in labels): the
+shape of the XGM2019e geoid, on the level surface of the EGM2008 grid, tide free.
+XGM2019e (Zingerle et al. 2020) combines GOCO06s, the geoid the MDT counts from, at
+long wavelengths with terrestrial and altimetric gravity at short ones, where
+GOCO06s alone (degree 300) misses decimetres that the filtered MDT does not hold.
 
-| quantity | source frame | to GOCO06s |
+| quantity | source frame | to the model datum |
 |---|---|---|
-| FathomDEM | EGM2008 | add `N_EGM2008 − N_GOCO06s`, synthesised with pyshtools on the WGS84 ellipsoid (boule), EGM2008 truncated to the GOCO06s degree (about 300) |
+| FathomDEM | EGM2008 | add `N_EGM2008 − N_XGM2019e` (`src.vertical_datum.geoid_offset_grid`, below) |
 | MDT (CNES-CLS22) | GOCO06s on the TOPEX/Poseidon level surface, mean tide | add `Δ(φ)` (below) |
-| GEBCO | local mean sea level | add the converted MDT: `H_GOCO06s = H_MSL + MDT` |
+| GEBCO | local mean sea level | add the converted MDT: `H = H_MSL + MDT` |
 | COAST-RP storm-tide levels | local mean sea level | `storm_tide_at_rp_m = storm_tide_at_rp_raw_m + mdt`, `mdt` converted |
 
 The MDT is CNES-CLS22 (HYBRID-CNES-CLS2022), the mean sea surface above the
@@ -260,6 +273,15 @@ resampling, so nearshore GEBCO pixels are not lost; rule 07d takes the nearest
 valid cell within ±`datum_correction.fallback_search_deg` (3°) of each station.
 The MDT is never applied to the DEM.
 
+**Geoid offset.** Both models are read from their ICGEM files to XGM2019e's degree
+(2190), rescaled to one GM and radius, and made tide free (XGM2019e is zero tide: its
+C20 gets `4.17·10⁻⁹`, Rapp 1989); degrees 0 and 1 are dropped, so the offset changes
+the geoid's shape only and keeps EGM2008's level surface and tide system. It is
+synthesised with Bruns' formula and Somigliana normal gravity on the WGS84 ellipsoid,
+at geodetic cell centres of 0.05° (below the 0.082° half wavelength of degree 2190),
+over the domain's lon/lat box plus one cell, and resampled onto the DEM grid. The
+method follows the GFM_Matrix pipeline.
+
 **Conventions of the MDT** (`src.vertical_datum`, applied in `src.surge.load_mdt`).
 A gravity model fixes the shape of a geoid, not its absolute height. Two
 conventions remain, and the MDT and the DEM differ in both:
@@ -267,21 +289,20 @@ conventions remain, and the MDT and the DEM differ in both:
 | | MDT (CNES-CLS22) | DEM after the geoid offset |
 |---|---|---|
 | level surface (m² s⁻²) | 62 636 858.57, the potential of the ellipsoid named in the file (`crs`: 6 378 136.3 m, 1/298.257) | 62 636 855.69, the EGM2008 grid's (zero-degree term −0.410 m on WGS84) |
-| permanent tide | mean tide | zero tide |
+| permanent tide | mean tide | tide free |
 
-The geoid offset is tide-free EGM2008 minus zero-tide GOCO06s and both models have
-the same GM and radius, so it leaves EGM2008's level surface and carries the step
-from tide free to zero tide; only zero to mean tide is left. To the MDT is added
-the height of its reference surface above the model datum,
+The geoid offset leaves EGM2008's level surface and tide-free system, so the MDT
+goes from mean tide to tide free, `(1 + k) = 1.3` times the permanent tide. To the
+MDT is added the height of its reference surface above the model datum,
 
-`Δ(φ) = −(W_MDT − W_DEM) / g − 0.1985 P2(sin φ) = −0.294 − 0.1985 P2(sin φ) m`,
+`Δ(φ) = −(W_MDT − W_DEM) / g − 1.3 × 0.1985 P2(sin φ) = −0.294 − 0.258 P2(sin φ) m`,
 `P2 = 3/2 sin²φ − 1/2`, `g = 9.7976 m s⁻²`
 
-(Bruns' formula; Hughes & Bingham 2008, §2.1 and §6.2): −0.195 m at the equator,
-−0.294 m at 35.3°, −0.493 m at the poles. It is negative everywhere, so the MDT as
+(Bruns' formula; Hughes & Bingham 2008, §2.1 and §6.2): −0.165 m at the equator,
+−0.294 m at 35.3°, −0.552 m at the poles. It is negative everywhere, so the MDT as
 released puts the sea too high. The tide system of the MDT is stated neither in
 the file nor in its paper (Jousset et al. 2026). `Δ` belongs to this geoid offset:
-an offset between two tide-free models needs `−0.294 − 1.3 × 0.1985 P2` instead.
+one that kept the target's zero-tide system would need `−0.294 − 0.1985 P2` instead.
 
 `calm_sea_level_m` is the mean MDT over a basin's selected stations: mean sea
 level in the model frame, without SLR. It is the sea level of the initial
@@ -404,6 +425,18 @@ not cut: in 1416812 the sea class runs up a tidal channel up to about 1 km wide
 for 40 km, and a 1 km threshold would already drop one of its three
 bifurcations. Of six basins, the cut changes 1248635 (14 reaches, 133 km of 795
 km) and 3279946 (one reach at a mouth, 3 km).
+
+Mouths short of the open sea (`open_sea_stop.mouth_extension_max_m`,
+`src.open_sea.extend_mouths_to_open_sea`): a reach with no downstream reach
+whose last vertex lies off that open sea (in a marsh or on tidal flats, where
+SWORD stops) runs on to the nearest open-sea cell of the same 100 m grid, along
+the least-cost 8-connected cell path (cost per metre: water 80/200 1, wetland
+90/95 3, other land 10), at most 20 km long; it keeps its width and discharge
+(`mouth_extension_m`, `network_edit: extended to open sea`). A mouth with no
+such path keeps its line (`off open sea`, warned). In the nine basins: 0.1-0.4
+km at the three 4267691 bird's-foot passes, one 1.7 km and one 0.1 km mouth in
+1248635, 0.1 km in 620947, 2444235 and 3279946; 1248635's 23270200161 has no
+path.
 
 ## River depth and crest calibration
 
@@ -545,6 +578,16 @@ computed with.
   the main channel and the largest arm and the width is smoothed over all arms,
   so a Manning depth of its own can stand metres above or below both
   neighbours (3279946: up to 6.6 m).
+- *Mouth depth*: over the last `mouth_depth_zone_m` (20 km) of each terminal
+  stretch (the unbranched reaches from the last junction down to a mouth),
+  walking downstream, the depth stays within `mouth_depth_growth_max_m` (0 m)
+  of its smallest value so far (`src.river_bed.cap_mouth_depth`). Manning
+  depth at the floored slope grows where SWORD narrows toward a mouth
+  (4267691's bird's foot: 21 to 34 m over 15 km), and a channel deepening into
+  the shallow sea ends in a bar the GVF and SFINCS cannot pass the discharge
+  over. Over a mouth extension the bed then runs linearly from its start to
+  the DEM (GEBCO) at its end, at most GEBCO's shallow clamp
+  (`src.river_bed.blend_mouth_extensions`).
 - *Bed* = surface − depth. Where the DEM is GEBCO bathymetry rather than a
   FathomDEM water surface, i.e. at `water_body` nodes whose DEM is below
   GEBCO's shallow clamp (`calm_sea_level_m − gebco_min_depth_m`; a bed at the
@@ -566,7 +609,7 @@ computed with.
   paths (p5/median/p95, share within 0.5 and 1 m) and mapped in
   `figures/analysis/11_calib_river_forward_check.png` (fixed −3 to 3 m).
 - The bed at each model centreline cell (`src.river_bed.values_at_points`) is
-  the absolute bed elevation (GOCO06s) used as burn anchor. Per-node results,
+  the absolute bed elevation (model datum) used as burn anchor. Per-node results,
   with the forward level, are written to
   `visuals/11_calibration/river_bed/<basin>_river_bed_nodes.*`.
 
@@ -595,7 +638,10 @@ the water side takes the 1D GVF level (`src.gvf_network`) of the nearest node in
 channel-water component, none where its cell bed is not below that level. The GVF ends each
 sea mouth at the held level of round 1's closest water-level forcing point (`sfincs.bnd`),
 so it starts from the boundary SFINCS is forced with; round 1's forcing is set whether or
-not round 1 runs. The GVF runs before round 1. At each delta outflow point (a reach
+not round 1 runs. The GVF runs before round 1, in passes that each take the mesh conveyance
+and sea links at the previous pass's levels, until no node moves more than 3 mm; after 8
+passes without that, rule 11 stops with an error and no SFINCS run starts on that basin
+(the workflow profile sets `keep-going`, so other basins go on). At each delta outflow point (a reach
 leaving the domain inland) SFINCS gets a water-level boundary (mask 2) on the mesh-edge
 cells inside the weir corridor only, so the weir seals it off from the land beside it
 (cells outside are closed in rule 11), held at a rating
@@ -820,7 +866,7 @@ rejected for these reasons:
   sit in passes and bays), Tarragona by 47 min (42 km from its GTSM station,
   r = 0.77), and two Sabine-area records share a 9-11 cm datum step.
 - **Datums.** Gauge datums (chart, station, harbour) are not tied to the
-  GOCO06s geoid used here, so only variability, not absolute level, can be
+  model datum used here, so only variability, not absolute level, can be
   compared.
 - **Circularity.** COAST-RP is itself derived from GTSM, so correcting GTSM
   against a few gauges would not make the return levels consistent across
@@ -962,6 +1008,10 @@ Full citations and versions of the datasets: [data.md](data.md).
   System Science Data 13(1), 99–118.
 - Pavlis et al. (2012), The development and evaluation of the EGM2008. J.
   Geophys. Res. 117, B04406.
+- Rapp, R.H. (1989). The treatment of permanent tidal effects in the analysis of
+  satellite altimeter data for sea surface topography. Manuscr. Geod. 14, 368–372.
 - Scussolini, P., Aerts, J.C.J.H., Jongman, B., Bouwer, L.M., Winsemius, H.C., de
   Moel, H., Ward, P.J. (2016). FLOPROS: an evolving global database of flood
   protection standards. Natural Hazards and Earth System Sciences, 16, 1049-1061.
+- Zingerle, P., Pail, R., Gruber, T., Oikonomidou, X. (2020). The combined global
+  gravity field model XGM2019e. J. Geod. 94, 66.

@@ -556,7 +556,7 @@ def apply_mdt_correction(
     valid cell within +/-fallback_deg) and storm_tide_at_rp_m = storm_tide_at_rp_raw_m + mdt,
     matching GEBCO's re-referencing (gebco += mdt) in 06_get_elevation.py.
     Sign: MDT is the mean sea surface height ABOVE the geoid (CF
-    mean_dynamic_topography), so H_GOCO06s = H_MSL + MDT.
+    mean_dynamic_topography), so H_XGM2019e = H_MSL + MDT.
     """
     lat_dim, lon_dim = latlon_dims(mdt_da)
 
@@ -875,7 +875,7 @@ def build_surge_dataset(
 
     All levels are MDT-only; SLR is not baked in, only the dimensionless
     slr_fingerprint is stored. Datum: MSL-referenced data (GEBCO, COAST-RP)
-    is re-referenced to GOCO06s by ADDING MDT, so local MSL maps to +MDT.
+    is re-referenced to XGM2019e by ADDING MDT, so local MSL maps to +MDT.
     station_calm_sea_level_m (m, one per station): own local MSL = storm_tide_at_rp_m_i -
     storm_tide_at_rp_raw_m_i = +mdt_i, so the surge amplitude is exactly storm_tide_at_rp_raw_m;
     None uses calm_sea_level_m for all. calm_sea_level_m = mean(+MDT) over stations, the

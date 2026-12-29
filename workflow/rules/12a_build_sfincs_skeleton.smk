@@ -58,6 +58,8 @@ rule build_sfincs_skeleton:
         advection          = config["sfincs"]["advection"],
         viscosity          = config["sfincs"]["viscosity"],
         friction2d         = config["sfincs"]["friction2d"],
+        check_valves       = config["sfincs"]["check_valves"],
+        unprotected_ocean_wetlands = config["river_processing"]["river_depth_modelling"]["unprotected_ocean_wetlands"],
         alpha              = lambda wildcards: basin_alpha(wildcards.basin_id),
         inputs_dir        = lambda wildcards: results_path(f"{wildcards.basin_id}/preprocessing_inputs"),
         skeleton_root      = lambda wildcards: results_path(f"{wildcards.basin_id}/sfincs_skeleton"),

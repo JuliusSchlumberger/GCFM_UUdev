@@ -61,7 +61,7 @@ def burn_river_channel(
     Args:
         rivers: Needs 'reach_id', width_column, geometry (any CRS).
         zbed_anchors: Per-cell bed anchors with 'reach_id', 'rivbed' (any CRS).
-        natural_dem_path: Conditioned/merged DEM (FathomDEM + GEBCO, GOCO06s,
+        natural_dem_path: Conditioned/merged DEM (FathomDEM + GEBCO, XGM2019e,
             same datum as rivbed). Terrain reference and floor: the burned bed
             is never above it. Not raw FathomDEM, which has no bathymetry and
             would let a shallower interpolated burn overwrite real GEBCO depths
@@ -142,7 +142,7 @@ def burn_river_channel(
             f"(river network bounds + {margin_m:.0f} m margin)"
         )
 
-    # Natural DEM is already GOCO06s, the datum of rivbed: no geoid correction.
+    # Natural DEM is already XGM2019e, the datum of rivbed: no geoid correction.
     with rasterio.open(natural_dem_path) as src:
         natural_arr = src.read(1).astype(np.float32)
         natural_nodata = src.nodata

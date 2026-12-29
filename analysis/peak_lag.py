@@ -192,7 +192,7 @@ def plot_mouth(row: dict, tc, zs_coast, tr, q_raw, q_filtered) -> None:
             va="center",
             color="0.3",
         )
-        ax_l.set_ylabel("Water level (m +GOCO06s)")
+        ax_l.set_ylabel("Water level (m +XGM2019e)")
         ax_q.set_ylabel(r"Discharge (m$^3$ s$^{-1}$)")
         ax_q.set_xlabel("Time since the peak at the model boundary (h)")
         panel_letters([ax_l, ax_q])
@@ -243,7 +243,7 @@ def plot_mouth(row: dict, tc, zs_coast, tr, q_raw, q_filtered) -> None:
         "Grey line: the boundary peak (0 h); dashed blue and orange lines, in both panels: the "
         "peak at the mouth of the water level and of the filtered discharge; their gap, marked by the arrow in (a), is the lag "
         f"(river-peak delay at the boundary, sfincs.boundary_setup.compound.lag_hr). Peak level "
-        f"{row['zs_surge_mouth_max_m']:.2f} m above the GOCO06s geoid, peak filtered discharge "
+        f"{row['zs_surge_mouth_max_m']:.2f} m above the XGM2019e geoid, peak filtered discharge "
         f"{row['q_river_mouth_peak_m3s']:,.0f} m3/s.",
     )
 

@@ -147,7 +147,7 @@ def read_swot_node_levels(
     """Return SWOT node levels from SWORD v17c in the model datum and CRS.
 
     Columns: reach_id, x, y (``crs``), level_m (``wse_obs_p50`` + the
-    EGM2008 -> GOCO06s geoid offset of rule 06), mad_m (``wse_obs_mad``, the
+    EGM2008 -> XGM2019e geoid offset of rule 06), mad_m (``wse_obs_mad``, the
     spread over passes, which includes the seasonal and tidal range), n_obs.
     Nodes without a finite ``wse_obs_p50`` are dropped.
     """

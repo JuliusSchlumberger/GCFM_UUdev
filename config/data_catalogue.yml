@@ -645,25 +645,29 @@ datasets:
       automatically for basins outside the current test set instead of
       falling back to GloFAS-as-truth.
 
-  - name: goco06s
+  - name: xgm2019e
     description: >
-      GOCO06s combined gravity field model (satellite-only, degree/order 300).
-      Used to compute GOCO06s geoid undulation N_GOCO06s, whose shape is the
-      model datum and the geoid under MDT_CNES-CLS22. Zero tide.
-      Download from ICGEM Table of Models: http://icgem.gfz-potsdam.de/home
-    source: "Kvas et al. (2021), GOCO06s — A satellite-only gravity field model. Earth System Science Data 13(1), 99–118."
+      XGM2019e combined gravity field model (GOCO06s at long wavelengths, terrestrial
+      and altimetric gravity at short ones), degree/order 2190. Its geoid shape is the
+      model datum: rule 06 adds N_EGM2008 - N_XGM2019e (both tide free) to FathomDEM.
+      Zero tide as released. Download XGM2019e_2159.gfc (280,962,214 bytes; the
+      degree-2190 file, not 760 or 5540) from the ICGEM Table of Models:
+      http://icgem.gfz-potsdam.de/home
+    source: "Zingerle et al. (2020), The combined global gravity field model XGM2019e. J. Geod. 94, 66. https://doi.org/10.1007/s00190-020-01398-0; data https://doi.org/10.5880/ICGEM.2019.007"
+    version: XGM2019e_2159
+    licence: CC-BY-4.0
     file_format: gfc (ICGEM spherical harmonic coefficients)
-    file_path: ICGM/GOCO06s.gfc
+    file_path: ICGM/XGM2019e_2159.gfc
     attributes:
       - name: max_degree
         type: integer
-        description: Maximum spherical harmonic degree (≈ 300)
+        description: Maximum spherical harmonic degree (2190)
 
   - name: egm2008_geoid
     description: >
       EGM2008 Earth Gravitational Model (degree/order 2190). Used here only to
       compute the N_EGM2008 geoid undulation — FathomDEM is referenced to
-      this geoid and must be corrected to GOCO06s before blending with GEBCO.
+      this geoid and must be corrected to the model datum before blending with GEBCO.
       Tide free.
       Download from ICGEM Table of Models.
     source: "Pavlis et al. (2012), The development and evaluation of the EGM2008. J. Geophys. Res. 117, B04406."
@@ -673,12 +677,13 @@ datasets:
   - name: mdt_cnes_cls22
     description: >
       Mean Dynamic Topography CNES-CLS22 from AVISO (HYBRID-CNES-CLS2022).
-      Gives the time-mean sea-surface height above the GOCO06s geoid [m].
+      Gives the time-mean sea-surface height above the GOCO06s geoid [m], whose
+      long wavelengths XGM2019e shares (the MDT is filtered at the short ones).
       As released it stands on the level surface of the TOPEX/Poseidon ellipsoid
       (the file's crs variable) in the mean-tide system; src.surge.load_mdt
       converts it to the model datum (docs/methods.md, Datums).
       MSL-referenced data (GEBCO, COAST-RP) gets the converted MDT:
-      H_GOCO06s = H_MSL + MDT (rules 06 and 07d).
+      H = H_MSL + MDT (rules 06 and 07d).
       Download from AVISO+ (https://www.aviso.altimetry.fr) — requires free account.
       Note: MDT is defined over ocean only and is never applied to the DEM.
     source: "CNES-CLS22 MDT, AVISO+ altimetry data centre. https://doi.org/10.24400/527896/a01-2021.001"

@@ -417,7 +417,7 @@ def plot_basin(
             vmin=-15,
             vmax=15,
         )
-        fig.colorbar(im, ax=ax_map, label="bed level (m, GOCO06s)", shrink=0.8)
+        fig.colorbar(im, ax=ax_map, label="bed level (m, XGM2019e)", shrink=0.8)
     bnd = mask == MASK_WL_BOUNDARY
     ax_map.scatter(cx[bnd], cy[bnd], s=2, c="k", label="water-level boundary cells")
     gpd.GeoSeries([res["domain_poly"]]).boundary.plot(ax=ax_map, color="0.4", lw=0.8)

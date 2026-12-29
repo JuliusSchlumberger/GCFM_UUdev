@@ -7,7 +7,12 @@ import pandas as pd
 from src.domain import load_domain
 from src.io import require_keys
 from src.log import setup_logging
-from src.open_sea import open_sea_width_m, stop_at_open_sea
+from src.open_sea import (
+    extend_mouths_to_open_sea,
+    open_sea_grid,
+    open_sea_width_m,
+    stop_at_open_sea,
+)
 from src.profiling import ScriptProfiler
 from src.river_forcing import load_forcing_crossings, snap_crossings_to_reaches
 from src.river_network import (
@@ -140,18 +145,20 @@ if seed_mask.any():
 _sea_cfg = dict(snakemake.params.open_sea_stop)
 require_keys(
     _sea_cfg,
-    ("enabled", "min_width_m", "persist_m", "stub_m", "cell_m", "step_m"),
+    ("enabled", "min_width_m", "persist_m", "stub_m", "cell_m", "step_m", "mouth_extension_max_m"),
     "river_processing.open_sea_stop",
 )
 _open_sea: dict[str, str] = {}
 _open_sea_dropped = rivers_clean.iloc[0:0]
-if _sea_cfg["enabled"]:
-    _sea_width, _sea_transform = open_sea_width_m(
+_extend_m = float(_sea_cfg["mouth_extension_max_m"])
+if _sea_cfg["enabled"] or _extend_m > 0:
+    _landuse, _sea, _sea_transform = open_sea_grid(
         snakemake.input.landuse_source, domain_crs, float(_sea_cfg["cell_m"])
     )
+if _sea_cfg["enabled"]:
     _cut, _open_sea = stop_at_open_sea(
         rivers_clean.to_crs(domain_crs),
-        _sea_width,
+        open_sea_width_m(_sea, float(_sea_cfg["cell_m"])),
         _sea_transform,
         {normalize_reach_id(r) for r in seed_q},
         min_width_m=float(_sea_cfg["min_width_m"]),
@@ -172,6 +179,22 @@ if _sea_cfg["enabled"]:
         if _open_sea.get(r) == "open sea, trimmed":
             rivers_clean.at[idx, "geometry"] = _cut_geom[r]
             rivers_clean.at[idx, "reach_length"] = _cut.at[r, "reach_length"]
+
+# Mouths that stop short of the open sea (in a marsh or on tidal flats, where
+# SWORD ends) run on to it, so the river meets the sea in the channel instead of
+# through the shallows around its end.
+rivers_clean["mouth_extension_m"] = 0.0
+if _extend_m > 0:
+    _ext, _extended = extend_mouths_to_open_sea(
+        rivers_clean.to_crs(domain_crs), _landuse, _sea, _sea_transform, max_m=_extend_m
+    )
+    _ext_geom = _ext.geometry.to_crs(rivers_clean.crs)
+    for idx, r in zip(rivers_clean.index, rivers_clean["reach_id"].map(normalize_reach_id)):
+        if _extended.get(r) == "extended to open sea":
+            rivers_clean.at[idx, "geometry"] = _ext_geom[idx]
+            rivers_clean.at[idx, "reach_length"] = _ext.at[idx, "reach_length"]
+            rivers_clean.at[idx, "mouth_extension_m"] = _ext.at[idx, "mouth_extension_m"]
+    _open_sea |= _extended
 
 # Delta-outline outflow points: a reach crossing the delta outline that is
 # neither seed nor mouth is where flow leaves the network; it is flagged

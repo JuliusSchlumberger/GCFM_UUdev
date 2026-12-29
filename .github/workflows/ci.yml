@@ -57,5 +57,5 @@ jobs:
       # or through src; keep in sync (see CLAUDE.md). A pip list is faster
       # than building the conda env from environment.yml. hydromt is pinned to
       # the version src/hydromt_sfincs_patch.py patches.
-      - run: pip install pytest numpy pandas xarray geopandas pyogrio shapely rasterio pyproj rioxarray scipy numba psutil matplotlib "pyextremes[lmoments]" pymannkendall netCDF4 pyyaml openpyxl "hydromt==1.4.1" "hydromt-sfincs==2.0.0" ipython
+      - run: pip install pytest numpy pandas xarray geopandas pyogrio shapely rasterio pyproj rioxarray scipy numba psutil matplotlib "pyextremes[lmoments]" pymannkendall netCDF4 pyyaml openpyxl pyshtools "hydromt==1.4.1" "hydromt-sfincs==2.0.0" ipython
       - run: pytest

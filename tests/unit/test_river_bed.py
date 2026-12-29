@@ -399,3 +399,66 @@ def test_width_smoothing_crosses_a_bifurcation_only_along_the_main_path():
     width = {"1": 300.0, "2": 300.0, "3": 30.0}
     smooth = node_widths(net, width, sword, 2000.0, 500.0, reach_q=reach_q)
     assert smooth[side_first] == pytest.approx(30.0)
+
+
+def _mouth_chain():
+    """Reach 1 bifurcates into 2 and 3; 2 runs on through 4 to a mouth, 3 is a mouth."""
+    from src.gvf_target import build_node_network
+
+    rivers = gpd.GeoDataFrame(
+        {"reach_id": ["1", "2", "3", "4"]},
+        geometry=[
+            LineString([(0.0, 0.0), (1000.0, 0.0)]),
+            LineString([(1000.0, 0.0), (2000.0, 0.0)]),
+            LineString([(1000.0, 0.0), (1000.0, 1000.0)]),
+            LineString([(2000.0, 0.0), (4000.0, 0.0)]),
+        ],
+        crs=CRS,
+    )
+    down = {"1": ["2", "3"], "2": ["4"], "3": [], "4": []}
+    return build_node_network(rivers, down, 500.0)
+
+
+def test_terminal_stretch_runs_from_the_last_junction_to_the_mouth():
+    from src.river_bed import terminal_stretches
+
+    assert terminal_stretches(_mouth_chain()) == {"3": ["3"], "4": ["2", "4"]}
+
+
+def test_mouth_depth_never_exceeds_its_upstream_minimum_on_the_stretch():
+    from src.river_bed import cap_mouth_depth
+
+    net = _mouth_chain()
+    level = np.zeros(net.n_nodes)
+    nodes = list(dict.fromkeys(int(i) for r in ("2", "4") for i in net.reach_nodes[r]))
+    bed = np.full(net.n_nodes, -10.0)
+    bed[nodes] = -np.linspace(8.0, 20.0, len(nodes))  # deepens toward the mouth
+    bed[nodes[1]] = -6.0  # a shallow node upstream sets the cap
+    out = cap_mouth_depth(net, level, bed, 1e6, 0.0)
+    assert np.all(-out[nodes[1:]] <= 6.0 + 1e-9)
+    assert out[nodes[0]] == bed[nodes[0]]  # above the shallow node nothing changes
+    assert np.all(out[net.reach_nodes["1"]] == bed[net.reach_nodes["1"]])
+    assert np.all(cap_mouth_depth(net, level, bed, 1e6, 100.0) == bed)
+    assert np.all(cap_mouth_depth(net, level, bed, 0.0, 0.0) == bed)
+    # a zone short of the shallow node caps only from the zone's own start
+    near = cap_mouth_depth(net, level, bed, 500.0, 0.0)
+    assert np.all(near[nodes[:-2]] == bed[nodes[:-2]])
+    assert -near[nodes[-1]] <= -bed[nodes[-2]] + 1e-9
+
+
+def test_mouth_extension_bed_runs_linearly_into_the_sea_bed():
+    from src.river_bed import blend_mouth_extensions
+
+    net = _mouth_chain()
+    nodes = np.asarray(net.reach_nodes["4"], int)
+    chain = np.asarray(net.reach_chainage["4"], float)
+    bed = np.full(net.n_nodes, -10.0)
+    dem = np.full(net.n_nodes, np.nan)
+    dem[nodes[-1]] = -4.0
+    out = blend_mouth_extensions(net, bed, dem, {"4": 1000.0}, shallowest_m=-2.0)
+    on_ext = chain > chain[-1] - 1000.0
+    assert out[nodes[-1]] == -4.0
+    assert np.all(np.diff(out[nodes[on_ext]]) > 0)  # shallowing steadily toward the sea
+    assert np.all(out[nodes[~on_ext]] == -10.0)
+    dem[nodes[-1]] = 1.0  # sea bed above GEBCO's clamp: the clamp
+    assert blend_mouth_extensions(net, bed, dem, {"4": 1000.0}, -2.0)[nodes[-1]] == -2.0

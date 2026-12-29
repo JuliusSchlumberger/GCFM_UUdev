@@ -608,8 +608,8 @@ def plot_run_forcing(
     Read from the run's own sfincs.inp/.bzs/.dis, so every run (calibration,
     spin-up, scenario, adaptation) is shown the same way, from tstart to
     tstop. Water-level points are drawn as their range (band) and mean (line);
-    each discharge point as its own line. Water levels are in the GOCO06s
-    geoid frame (docs/methods.md, Datums). coastal_crest_m (GOCO06s) and
+    each discharge point as its own line. Water levels are in the XGM2019e
+    geoid frame (docs/methods.md, Datums). coastal_crest_m (XGM2019e) and
     river_protection_m3s (one value per .dis column) add dashed protection
     levels. span (tstart, tstop) replaces the inp's, for a run continued from
     restarts whose sfincs.inp holds only its last part. Writes PNG, PDF and the
@@ -622,7 +622,12 @@ def plot_run_forcing(
     if span is not None:
         forcing["tstart"], forcing["tstop"] = span
     panels = (
-        ("wl_times", "wl_m", "Water level (m +GOCO06s)", EVENT_STYLE["coast"]["color"]),
+        (
+            "wl_times",
+            "wl_m",
+            "Water level (m +XGM2019e)",
+            EVENT_STYLE["coast"]["color"],
+        ),
         (
             "q_times",
             "q_m3s",
@@ -733,7 +738,7 @@ def plot_run_forcing(
     write_caption(
         output_path,
         f"Boundary forcing of SFINCS run {run_label} in basin {basin_id}, as written to the run's input files.\n"
-        "(a) Water level in the GOCO06s geoid frame (blue): "
+        "(a) Water level in the XGM2019e geoid frame (blue): "
         + wl_text
         + "\n(b) River discharge (orange): "
         + q_text
@@ -910,7 +915,7 @@ def plot_surge_corrections(
         else np.full(n, np.nan)
     )
 
-    mdt_corr = mdt  # MSL -> GOCO06s adds MDT: positive (above 0) when MDT > 0
+    mdt_corr = mdt  # MSL -> XGM2019e adds MDT: positive (above 0) when MDT > 0
 
     # Each component gets its own column so tiny MDT bars stay visible.
     n_bars = 3
@@ -936,7 +941,7 @@ def plot_surge_corrections(
         mdt_corr,
         width=w,
         color="darkorange",
-        label="+MDT  (local MSL → GOCO06s)",
+        label="+MDT  (local MSL → XGM2019e)",
     )
 
     net_peak = raw + mdt
@@ -2287,7 +2292,7 @@ def plot_crest_profiles(
     profiles maps seed reach id to a DataFrame with 'along_path_m', 'dem_m',
     'river_depth_m' and 'weir_crest_m' (src.river_depth_calibration.
     gather_calibration_round_profile); the bed is dem_m - river_depth_m.
-    Elevations are in the GOCO06s geoid frame. Writes PNG, PDF and the caption file.
+    Elevations are in the XGM2019e geoid frame. Writes PNG, PDF and the caption file.
     """
     seeds = list(profiles) or [None]
     lines = (  # column(s), label, style; the crest is the calibration result, the only colour
@@ -2309,7 +2314,7 @@ def plot_crest_profiles(
             layout="constrained",
         )
         for ax, seed in zip(axes[:, 0], seeds):
-            ax.set_ylabel("Elevation (m +GOCO06s)")
+            ax.set_ylabel("Elevation (m +XGM2019e)")
             if seed is None:
                 ax.text(
                     0.5,
@@ -2358,7 +2363,7 @@ def plot_crest_profiles(
         output_path,
         f"Dike crest and river bed from the last crest-calibration round along each seed-to-mouth path of basin {basin_id}: {per_seed}.\n"
         "Grey dotted: DEM; dark solid: river bed (DEM minus river depth); vermillion dashed: dike crest. "
-        "Elevations in m above the GOCO06s geoid; distance along the widest path downstream from the seed reach.",
+        "Elevations in m above the XGM2019e geoid; distance along the widest path downstream from the seed reach.",
     )
 
 
@@ -2540,7 +2545,7 @@ def plot_skeleton_maps(
     grid is the model's mesh painted on its finest cells
     (``src.mesh_model.mesh_grid_data``: 'dep', 'mask', 'manning', nodata -9999)
     in the model CRS, mesh its ``src.grid.Mesh``; domain_poly is in WGS84. Inactive cells (mask 0) are left out of every map. Elevation is
-    in m above the GOCO06s geoid. Each map writes PNG, PDF and caption.
+    in m above the XGM2019e geoid. Each map writes PNG, PDF and caption.
     """
     model_crs = grid.raster.crs
     transform, shape = grid.raster.transform, grid.raster.shape
@@ -2615,7 +2620,7 @@ def plot_skeleton_maps(
                 )
             )
         cbar = fig.colorbar(im, ax=ax, extend=extend, shrink=0.6)
-        cbar.set_label("Bed elevation (m +GOCO06s)")
+        cbar.set_label("Bed elevation (m +XGM2019e)")
         _finish_model_map(ax, x_lim, y_lim, handles)
         save_figure_deliverable(fig, elevation_path)
         plt.close(fig)
@@ -2623,7 +2628,7 @@ def plot_skeleton_maps(
     write_caption(
         elevation_path,
         f"Bed elevation of the SFINCS mesh of basin {basin_id}: {lo:.1f} to {hi:.1f} m "
-        "above the GOCO06s geoid over the active cells.\n"
+        "above the XGM2019e geoid over the active cells.\n"
         "Colour: below 0 m in blues, above 0 m in browns, each side stretched to its own "
         f"range (capped at {ELEVATION_CAP_M[0]:g} and +{ELEVATION_CAP_M[1]:g} m; arrows mark "
         f"values beyond a cap). Black dots: the {n_obs} observation point(s). "
@@ -2755,7 +2760,7 @@ def plot_initial_water_level(
 
     Sea cells start at calm_sea_level_m, river channel cells at the water
     surface above it, isolated sea pockets dry at bed level below it, land is
-    nodata; levels in m above the GOCO06s geoid. The colour scale runs from
+    nodata; levels in m above the XGM2019e geoid. The colour scale runs from
     the calm level to the 98th percentile of the river cells (arrows beyond).
     Writes PNG, PDF and caption.
     """
@@ -2805,7 +2810,7 @@ def plot_initial_water_level(
         )
         domain_gdf.boundary.plot(ax=ax, color="black", linewidth=1.0, zorder=4)
         cbar = fig.colorbar(im, ax=ax, extend=extend, shrink=0.6)
-        cbar.set_label("Initial water level (m +GOCO06s)")
+        cbar.set_label("Initial water level (m +XGM2019e)")
         _finish_model_map(ax, x_lim, y_lim, [_DOMAIN_HANDLE, land_legend_handle()])
         save_figure_deliverable(fig, output_path)
         plt.close(fig)
@@ -2821,7 +2826,7 @@ def plot_initial_water_level(
         f"{pockets.size:,} isolated sea-pocket cells dry at bed level ({_span(pockets)}); "
         "land starts dry.\n"
         f"Colour: viridis from the calm level ({vmin:+.2f} m, darkest: the sea) to {vmax:+.2f} m "
-        "(98th percentile of the river cells); arrows: beyond. Levels in m above the GOCO06s "
+        "(98th percentile of the river cells); arrows: beyond. Levels in m above the XGM2019e "
         "geoid. Light grey: land (dry at the start); "
         "black line: model domain; grey lines: longitude/latitude graticule (degrees); scale "
         f"bar lower left. Map in the model CRS {model_crs.to_string()}.",
@@ -2993,7 +2998,7 @@ def plot_geoid_offset(
     land_polygons_path: str,
     output_path: str,
 ) -> None:
-    """Plot the geoid offset N_EGM2008 − N_GOCO06s over the domain (WGS84 lon/lat).
+    """Plot the geoid offset N_EGM2008 − N_XGM2019e over the domain (WGS84 lon/lat).
 
     The step-1 correction field, before resampling to the DEM grid.
     """
@@ -3028,12 +3033,12 @@ def plot_geoid_offset(
     if not land.empty:
         land.plot(ax=ax, color="#d9d9d9", edgecolor="#aaaaaa", linewidth=0.3, zorder=2)
     cb = plt.colorbar(im, ax=ax, fraction=0.03, pad=0.04, extend="both")
-    cb.set_label("Geoid offset (m)  [N_EGM2008 − N_GOCO06s]")
+    cb.set_label("Geoid offset (m)  [N_EGM2008 − N_XGM2019e]")
     ax.set_xlim(lon_min, lon_max)
     ax.set_ylim(lat_min, lat_max)
     ax.set_xlabel("Longitude (°)")
     ax.set_ylabel("Latitude (°)")
-    ax.set_title("Geoid offset: N_EGM2008 − N_GOCO06s (step 1 input)")
+    ax.set_title("Geoid offset: N_EGM2008 − N_XGM2019e (step 1 input)")
     ax.grid(True, alpha=0.3, linewidth=0.5)
     _save(fig, output_path)
 
@@ -3047,7 +3052,7 @@ def plot_mdt_ocean(
 ) -> None:
     """Plot the MDT counted from the model datum over ocean (NaN over land, lon/lat).
 
-    The GEBCO MSL -> GOCO06s correction field (added to GEBCO), before
+    The GEBCO MSL -> XGM2019e correction field (added to GEBCO), before
     inverse-distance extrapolation over land.
     """
     h, w = mdt_np.shape
@@ -3098,8 +3103,8 @@ def plot_datum_correction_delta(
     wgs84_bounds: tuple[float, float, float, float],
     land_polygons_path: str,
     output_path: str,
-    title: str = "Vertical datum correction\n(EGM2008 → GOCO06s geoid)",
-    colorbar_label: str = "Δ elevation (m)  [GOCO06s − EGM2008]",
+    title: str = "Vertical datum correction\n(EGM2008 → XGM2019e geoid)",
+    colorbar_label: str = "Δ elevation (m)  [XGM2019e − EGM2008]",
     vmax: float | None = None,
     symmetric: bool = True,
     note: str | None = None,
@@ -3107,7 +3112,7 @@ def plot_datum_correction_delta(
     """Plot a vertical datum correction delta (corrected − original) in UTM metres.
 
     For the single-step corrections of 06_get_elevation.py: the coastal DEM's
-    geoid offset (EGM2008 → GOCO06s) or GEBCO's +MDT (local MSL → GOCO06s).
+    geoid offset (EGM2008 → XGM2019e) or GEBCO's +MDT (local MSL → XGM2019e).
     NaN pixels are transparent. symmetric=True uses ±vmax (default the 95th
     percentile of |delta|) on RdBu_r; symmetric=False uses the data min/max on
     a sequential Reds map and ignores vmax, for one-signed corrections.

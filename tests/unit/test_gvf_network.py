@@ -209,3 +209,29 @@ def test_reach_past_the_mesh_edge_conveys_like_its_modelled_part():
     assert info_long["use"] == info_cut["use"] and info_cut["use"].startswith("network")
     assert f_long == pytest.approx(f_cut)
     assert f_seg is None or len(f_seg) == len(net_long.node_x) - 1
+
+
+def test_unconverged_passes_raise(monkeypatch):
+    levels = iter([np.zeros(3), np.ones(3)] * g.MAX_PASSES)
+    monkeypatch.setattr(g, "conveyance_widths", lambda net, width, burned: width)
+    monkeypatch.setattr(
+        g,
+        "solve_pass",
+        lambda *a, **k: SimpleNamespace(level_m=next(levels), sweeps=[], reach_q={}),
+    )
+    with pytest.raises(g.GvfNotConverged, match="not converged"):
+        g.gvf_levels(None, None, np.ones(3), {}, 0.03, {}, {}, None, {}, 1.0, 1.0)
+
+
+def test_converged_passes_return_the_last_pass(monkeypatch):
+    levels = iter([np.zeros(3), np.full(3, 0.001)])
+    monkeypatch.setattr(g, "conveyance_widths", lambda net, width, burned: width)
+    monkeypatch.setattr(
+        g,
+        "solve_pass",
+        lambda *a, **k: SimpleNamespace(level_m=next(levels), sweeps=[], reach_q={}),
+    )
+    result, passes = g.gvf_levels(
+        None, None, np.ones(3), {}, 0.03, {}, {}, None, {}, 1.0, 1.0
+    )
+    assert len(passes) == 2 and result.level_m[0] == 0.001

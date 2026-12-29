@@ -76,6 +76,38 @@ def bifurcation_rows(split_csv: Path) -> list[dict]:
     return rows
 
 
+def gvf_pass_rows(passes_csv: Path) -> list[dict]:
+    """Return rule 11's GVF pass count, its last level change and largest arm level difference."""
+    if not passes_csv.exists():
+        return [
+            _row(
+                "calibration",
+                "GVF passes",
+                "-",
+                None,
+                None,
+                "",
+                "INFO",
+                f"{passes_csv.name} not written",
+            )
+        ]
+    passes = pd.read_csv(passes_csv)
+    last = passes.iloc[-1]
+    return [
+        _row(
+            "calibration",
+            "GVF passes",
+            "river network",
+            int(len(passes)),
+            None,
+            "passes",
+            "INFO",
+            f"last pass moves a node {last['max_level_change_m']:.4f} m; largest arm level "
+            f"difference {last['max_arm_level_difference_m']:.2f} m",
+        )
+    ]
+
+
 def calibration_steady_rows(steady_csv: Path, near_fraction: float) -> list[dict]:
     """Return the round-1 steady test: largest rise of a centreline cell still to come at the run end."""
     if not steady_csv.exists():

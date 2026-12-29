@@ -110,8 +110,8 @@ plot_datum_correction_delta(
     wgs84_bounds=wgs84_bounds,
     land_polygons_path=land,
     output_path=out.plot_datum_fathomdem,
-    title="Vertical datum correction — FathomDEM\n(EGM2008 → GOCO06s geoid)",
-    colorbar_label="Δ elevation (m)  [GOCO06s − EGM2008]",
+    title="Vertical datum correction — FathomDEM\n(EGM2008 → XGM2019e geoid)",
+    colorbar_label="Δ elevation (m)  [XGM2019e − EGM2008]",
     note=(
         "Note: FathomDEM and the underlying land-use map (grey background) are not fully aligned.\n"
         "In areas without FathomDEM coverage, GEBCO data are used (see 06_datum_gebco_correction.png)."
@@ -122,8 +122,8 @@ plot_datum_correction_delta(
     wgs84_bounds=wgs84_bounds,
     land_polygons_path=land,
     output_path=out.plot_datum_gebco,
-    title="Vertical datum correction — GEBCO\n(local MSL → GOCO06s: + MDT_CNES-CLS22)",
-    colorbar_label="Δ elevation (m)  [GOCO06s − raw GEBCO]",
+    title="Vertical datum correction — GEBCO\n(local MSL → XGM2019e: + MDT_CNES-CLS22)",
+    colorbar_label="Δ elevation (m)  [XGM2019e − raw GEBCO]",
 )
 
 # 07 boundary forcing

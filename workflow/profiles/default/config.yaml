@@ -3,3 +3,6 @@
 # parallel readers seek against each other; raise it on a parallel file system.
 resources:
   raw_io: 1
+# A failed job (e.g. rule 11 when the GVF does not converge) stops only what depends on it;
+# other basins go on. --no-keep-going restores stop-on-first-failure.
+keep-going: true

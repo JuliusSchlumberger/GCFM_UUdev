@@ -1,7 +1,7 @@
 """Bankfull freeboard = bank top minus the GVF level at Q_bankfull, for two bed options.
 
 Bank top per node: 90th percentile of rule 06's merged DEM (FathomDEM on
-GOCO06s, before rule-10 conditioning) in a band from W/2 to W/2 + 200 m on
+XGM2019e, before rule-10 conditioning) in a band from W/2 to W/2 + 200 m on
 each side of the centreline, perpendicular to the reach and +-250 m along it;
 the lower of the two banks. water_body nodes and nodes without bankfull flow
 are skipped. Options: (a) the stored bed (design_discharge: bankfull), level =
@@ -143,7 +143,7 @@ def profile_figure(
         )
         ax.plot(rk, r[bed_col], "-", lw=1.2, color="k", label="bed" if first else None)
     ax.set_xlabel("distance to sea along the network (km)")
-    ax.set_ylabel("m (GOCO06s)")
+    ax.set_ylabel("m (XGM2019e)")
     ax.invert_xaxis()
     ax.grid(alpha=0.3)
     ax.legend(fontsize=8)

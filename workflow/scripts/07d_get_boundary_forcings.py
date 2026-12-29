@@ -79,7 +79,7 @@ domain_utm = domain_gdf.to_crs(domain_crs)
 log.info(f"Domain WGS84 bounds: {wgs84_bounds}, CRS: {domain_crs}")
 
 # existing flood-protection level
-# surge_protection_rp_yr sets the GOCO06s coastal protection crest
+# surge_protection_rp_yr sets the XGM2019e coastal protection crest
 # (coastal_protection_crest_m) for the coastal weir in rule 12a. river_protection_rp_yr
 # is unused: riverine protection is the calibrated riverbank weirs (rule 11).
 with open(snakemake.input.protection_levels) as f:
@@ -119,10 +119,10 @@ stations = load_selected_stations(
 )
 log.info(f"Most distant selected station: {stations['dist_m'].max() / 1000:.1f} km")
 
-# vertical-reference correction (MDT: local MSL -> GOCO06s geoid)
-# Mandatory: the DEM is GOCO06s-referenced (rule 06). MDT is the mean sea
+# vertical-reference correction (MDT: local MSL -> XGM2019e geoid)
+# Mandatory: the DEM is XGM2019e-referenced (rule 06). MDT is the mean sea
 # surface ABOVE the model datum (converted by load_mdt), so MSL-referenced COAST-RP
-# levels get +MDT (H_GOCO06s = H_MSL + MDT), as rule 06 does for GEBCO.
+# levels get +MDT (H_XGM2019e = H_MSL + MDT), as rule 06 does for GEBCO.
 mdt_fallback_search_deg = float(snakemake.params.mdt_fallback_search_deg)
 mdt_da = load_mdt(snakemake.input.mdt_data)
 stations = apply_mdt_correction(stations, mdt_da, mdt_fallback_search_deg)
@@ -135,7 +135,7 @@ if n_nan_mdt:
     stations["mdt"] = stations["mdt"].fillna(0.0)
 stations["storm_tide_at_rp_m"] = stations["storm_tide_at_rp_raw_m"] + stations["mdt"]
 log.info(
-    f"MDT vertical correction applied (local MSL -> GOCO06s, +MDT): "
+    f"MDT vertical correction applied (local MSL -> XGM2019e, +MDT): "
     f"delta = [{stations['mdt'].min():.3f}, {stations['mdt'].max():.3f}] m"
 )
 # SLR fingerprint (dimensionless, target-independent)
@@ -242,7 +242,7 @@ protection_level_raw = interpolate_protection_level(stations, surge_protection_r
 mean_prot_raw = float(protection_level_raw.mean())
 protection_level = np.full(len(stations), mean_prot_raw)  # uniform across stations
 
-# COAST-RP is local MSL; +MDT (as for storm_tide_at_rp_m) puts the crest in the DEM's GOCO06s frame.
+# COAST-RP is local MSL; +MDT (as for storm_tide_at_rp_m) puts the crest in the DEM's XGM2019e frame.
 coastal_protection_crest_m = mean_prot_raw + float(stations["mdt"].mean())
 
 surge_ds["protection_level"] = (
@@ -264,14 +264,14 @@ surge_ds["coastal_protection_crest_m"] = (
     {
         "units": "m",
         "long_name": (
-            f"GOCO06s-referenced coastal protection crest elevation (RP{surge_protection_rp_yr:g} yr, "
+            f"XGM2019e-referenced coastal protection crest elevation (RP{surge_protection_rp_yr:g} yr, "
             "FLOPROS coastal, MDT-corrected) -- the weir crest baked into the model in rule 12a"
         ),
     },
 )
 log.info(
     f"Coastal protection crest: raw(local MSL)={mean_prot_raw:+.4f} m -> "
-    f"crest(GOCO06s)={coastal_protection_crest_m:+.4f} m (mean across {len(stations)} stations, "
+    f"crest(XGM2019e)={coastal_protection_crest_m:+.4f} m (mean across {len(stations)} stations, "
     f"RP{surge_protection_rp_yr:g} yr; per-station range was "
     f"[{protection_level_raw.min():.3f}, {protection_level_raw.max():.3f}] m)"
 )

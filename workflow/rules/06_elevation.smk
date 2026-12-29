@@ -10,9 +10,9 @@ rule get_elevation:
           FathomDEM to NaN on its sea cells (land use 200): it is
           terrestrial and reports spurious shallow "elevation" over water,
           so step 4 falls back to GEBCO there.
-      2. DEM EGM2008 → GOCO06s (mandatory).
-      3. Clip GEBCO to domain UTM grid; re-reference MSL -> GOCO06s by
-         adding the MDT (mandatory; H_GOCO06s = H_MSL + MDT).
+      2. DEM EGM2008 → XGM2019e geoid shape (mandatory).
+      3. Clip GEBCO to domain UTM grid; re-reference MSL -> model datum by
+         adding the MDT (mandatory; H = H_MSL + MDT).
       3b. Clamp GEBCO between terrain.gebco_max_depth_m (deep water shrinks
           SFINCS's CFL time step) and, on sea cells, terrain.gebco_min_depth_m
           (too-shallow coastal artefacts; creeks GEBCO cannot resolve) below
@@ -35,8 +35,8 @@ rule get_elevation:
         # the water-level boundary also use.
         landuse_source          = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_landuse_source.tif"),
         # Datum-correction inputs (mandatory — FathomDEM's native EGM2008 datum
-        # must not be blended with GEBCO/COAST-RP/MDT, which share GOCO06s).
-        goco06s_gfc = raw_input("goco06s"),
+        # must not be blended with GEBCO/COAST-RP/MDT, which share the model datum).
+        xgm2019e_gfc = raw_input("xgm2019e"),
         egm2008_gfc = raw_input("egm2008_geoid"),
         mdt         = raw_input("mdt_cnes_cls22"),
     output:
@@ -44,7 +44,7 @@ rule get_elevation:
         # Land use on this grid (mode); its class 200 also blanks FathomDEM over sea.
         spec_landuse     = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_landuse.tif"),
         # Datum corrections, drawn by rule analysis_preprocess: geoid offset
-        # (EGM2008 - GOCO06s), converted MDT over the ocean, and the corrections
+        # (EGM2008 - XGM2019e), converted MDT over the ocean, and the corrections
         # applied to FathomDEM and GEBCO on this rule's UTM grid.
         geoid_offset     = diagnostics_path("geoid_offset.tif"),
         mdt_ocean        = diagnostics_path("mdt_ocean.tif"),

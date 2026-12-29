@@ -108,8 +108,9 @@ raise it, for example `--resources raw_io=4`.
 
 Useful Snakemake flags: `--forceall` (rerun every job of the target),
 `--forcerun <rule>` (rerun a rule and everything downstream), `--until <rule>`,
-`--keep-going` (continue other basins after a failure), `--unlock` (after a
-killed run).
+`--unlock` (after a killed run). The workflow profile sets `keep-going`: a failed
+job stops only the jobs that depend on it, other basins go on, and Snakemake exits
+non-zero at the end and names the failed jobs and their logs.
 
 ## `--config` keys
 

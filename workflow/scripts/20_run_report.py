@@ -16,6 +16,7 @@ from src.run_report import (
     flood_rows,
     forcing_rows,
     format_report,
+    gvf_pass_rows,
     log_warnings,
     spinup_rows,
     upstream_rows,
@@ -30,7 +31,7 @@ calib_root = Path(params.calib_root)
 runs_root = Path(params.runs_root)
 swing_max_m = float(params.swing_max_m)
 
-rows = []
+rows = gvf_pass_rows(calib_root / "round1" / "gvf_passes.csv")
 # crest_source gvf without verify_crests runs no SFINCS round 1: no split, no steady test.
 if params.round1_run:
     rows += bifurcation_rows(calib_root / "round1" / "bifurcation_split.csv")

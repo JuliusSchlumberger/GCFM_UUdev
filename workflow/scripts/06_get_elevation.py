@@ -5,10 +5,10 @@
     NaN on its sea cells (land use 200):
     a terrestrial DEM reports spurious shallow "elevation" over water, so GEBCO
     fills these, including sea-connected creeks, estuaries and lagoons.
-2.  FathomDEM EGM2008 -> GOCO06s: add N_EGM2008 - N_GOCO06s (pyshtools). Mandatory:
-    GEBCO/COAST-RP/MDT share the GOCO06s frame. No MDT on the DEM (sea only).
-3.  GEBCO local MSL -> GOCO06s by ADDING the MDT (HYBRID-CNES-CLS2022; MDT = mean
-    sea surface above the model datum, H_GOCO06s = H_MSL + MDT), IDW-extrapolated over
+2.  FathomDEM EGM2008 -> model datum: add N_EGM2008 - N_XGM2019e (src.vertical_datum).
+    Mandatory: GEBCO/COAST-RP/MDT share the model datum. No MDT on the DEM (sea only).
+3.  GEBCO local MSL -> model datum by ADDING the MDT (HYBRID-CNES-CLS2022; MDT = mean
+    sea surface above the model datum, H = H_MSL + MDT), IDW-extrapolated over
     land so nearshore pixels are not NaN-poisoned.
 3b. GEBCO clamped between terrain.gebco_max_depth_m and terrain.gebco_min_depth_m
     below local MSL (the MDT surface); the shallow limit on sea cells only.
@@ -47,7 +47,6 @@ from src.raster import (
     FLOAT_NODATA,
     _tile_intersects,
     blend_coast,
-    compute_geoid_offset_arr,
     find_fathomdem_tiles,
     latlon_dims,
     merge_tiled_raster,
@@ -57,6 +56,7 @@ from src.raster import (
     write_float_raster,
 )
 from src.surge import load_mdt
+from src.vertical_datum import geoid_offset_grid
 
 log = setup_logging(snakemake.log[0])
 
@@ -69,7 +69,7 @@ domain_meta_path = Path(snakemake.input.spec_basins_meta)
 topo_tiles_dir = snakemake.input.global_topography_tiles
 bathymetry_path = Path(snakemake.input.global_bathymetry)
 landuse_source_path = Path(snakemake.input.landuse_source)
-goco_path = Path(snakemake.input.goco06s_gfc)
+xgm_path = Path(snakemake.input.xgm2019e_gfc)
 egm_path = Path(snakemake.input.egm2008_gfc)
 mdt_path = snakemake.input.mdt
 
@@ -86,7 +86,7 @@ if not 0 <= gebco_min_depth_m < gebco_max_depth_m:
         f"terrain.gebco_max_depth_m ({gebco_max_depth_m})"
     )
 
-log.info("Topography source: FathomDEM (mandatory EGM2008 → GOCO06s datum correction)")
+log.info("Topography source: FathomDEM (mandatory EGM2008 → XGM2019e datum correction)")
 
 # domain
 wgs84_bounds, domain_crs_str, domain_poly = load_domain(
@@ -219,14 +219,14 @@ log.info(
     "GEBCO will fill these at the step 4 merge"
 )
 
-# 2. Vertical datum correction — EGM2008 → GOCO06s (mandatory)
+# 2. Vertical datum correction — EGM2008 → XGM2019e (mandatory)
 topo_egm2008 = topo_utm.copy()  # snapshot before correction for the delta plot
 valid_topo = ~np.isnan(topo_utm)
 
 log.info(
-    f"Computing EGM2008→GOCO06s geoid offset from {goco_path.name} / {egm_path.name} …"
+    f"Computing EGM2008→XGM2019e geoid offset from {xgm_path.name} / {egm_path.name} …"
 )
-offset_arr, offset_transform, offset_crs = compute_geoid_offset_arr(goco_path, egm_path)
+offset_arr, offset_transform, offset_crs = geoid_offset_grid(xgm_path, egm_path, wgs84_bounds)
 offset_on_dem = reproject_nan_aware(
     offset_arr.astype(np.float32),
     offset_transform,
@@ -252,7 +252,7 @@ delta_correction = np.where(valid_topo, topo_utm - topo_egm2008, np.nan).astype(
 )
 del topo_egm2008
 log.info(
-    f"DEM datum correction complete (EGM2008 → GOCO06s) — Δ: "
+    f"DEM datum correction complete (EGM2008 → XGM2019e) — Δ: "
     f"mean={np.nanmean(delta_correction):.4f} m, "
     f"std={np.nanstd(delta_correction):.4f} m, "
     f"range=[{np.nanmin(delta_correction):.4f}, {np.nanmax(delta_correction):.4f}] m"
@@ -319,8 +319,8 @@ else:
 
 log.info(f"GEBCO valid: {(~np.isnan(gebco_utm)).sum():,} px")
 
-# 3. GEBCO datum correction (add MDT: MSL → GOCO06s)
-# H_GOCO06s = H_MSL + MDT (HYBRID-CNES-CLS22, counted from the model datum by
+# 3. GEBCO datum correction (add MDT: MSL → XGM2019e)
+# H_XGM2019e = H_MSL + MDT (HYBRID-CNES-CLS22, counted from the model datum by
 # load_mdt), as rule 07d does for COAST-RP.
 # Applied to every valid GEBCO pixel: the merge may fall back to GEBCO on land.
 gebco_before_mdt = gebco_utm.copy()  # snapshot before correction for the delta plot
@@ -384,7 +384,7 @@ log.info(
     f"range=[{float(np.nanmin(mdt_on_gebco)):.4f}, {float(np.nanmax(mdt_on_gebco)):.4f}] m"
 )
 gebco_utm[valid_gebco] += mdt_on_gebco[valid_gebco]
-# Local mean sea level in the GOCO06s frame -- the reference of the clamp below.
+# Local mean sea level in the XGM2019e frame -- the reference of the clamp below.
 msl_utm = mdt_on_gebco
 del mdt_np, mdt_filled, mdt_on_gebco
 
@@ -393,14 +393,14 @@ gebco_delta_correction = np.where(
 ).astype(np.float32)
 del gebco_before_mdt
 log.info(
-    f"GEBCO datum correction complete (raw → GOCO06s via MDT) — Δ: "
+    f"GEBCO datum correction complete (raw → XGM2019e via MDT) — Δ: "
     f"mean={np.nanmean(gebco_delta_correction):.4f} m, "
     f"std={np.nanstd(gebco_delta_correction):.4f} m, "
     f"range=[{np.nanmin(gebco_delta_correction):.4f}, {np.nanmax(gebco_delta_correction):.4f}] m"
 )
 
 # 3b. Clamp GEBCO depth, relative to local mean sea level
-# Depths below MSL (msl_utm), after datum correction, in GOCO06s metres.
+# Depths below MSL (msl_utm), after datum correction, in XGM2019e metres.
 # Deepest: SFINCS's CFL time step (dt ~ dx/sqrt(g*h)) is set by the single
 # deepest active cell, and offshore forcing is prescribed at the boundary, so
 # deep water only slows the run.

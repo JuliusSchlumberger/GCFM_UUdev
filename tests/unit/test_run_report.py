@@ -9,6 +9,7 @@ from src.run_report import (
     check_table,
     flood_rows,
     format_report,
+    gvf_pass_rows,
     log_warnings,
     status_above_min,
     status_below_max,
@@ -220,3 +221,17 @@ def test_calibration_steady_row_fails_on_remaining_rise(tmp_path):
     ).to_csv(csv, index=False)
     (row,) = calibration_steady_rows(csv, near_fraction=0.8)
     assert row["status"] == "FAIL" and row["value"] == 0.2
+
+
+def test_gvf_pass_rows_report_count_and_last_change(tmp_path):
+    path = tmp_path / "gvf_passes.csv"
+    pd.DataFrame(
+        {
+            "pass": [1, 2, 3],
+            "max_level_change_m": [float("nan"), 0.2, 0.002],
+            "max_arm_level_difference_m": [0.5, 0.1, 0.05],
+        }
+    ).to_csv(path, index=False)
+    (row,) = gvf_pass_rows(path)
+    assert row["value"] == 3 and row["status"] == "INFO"
+    assert "0.0020 m" in row["note"]

@@ -79,4 +79,6 @@ def bed_cfg() -> dict:
         "slope_resolved_min": 3.0e-5,
         "inversion_width_exponent_fallback": 0.4,
         "velocity_head": False,
+        "mouth_depth_zone_m": 0.0,
+        "mouth_depth_growth_max_m": 0.0,
     }

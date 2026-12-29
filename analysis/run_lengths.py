@@ -14,6 +14,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import yaml
 from _common import REPO_ROOT, analysis_path, script_parser
+from coast_event_length import PEAK_M, RP_YR, SHORT_SURGE_HR, synthetic_surge
 from src.figure_style import (
     EVENT_STYLE,
     apply_style,
@@ -24,6 +25,7 @@ from src.figure_style import (
 )
 from src.river_forcing import cosine_ramp
 from src.sfincs_run import event_timeline
+from src.surge import build_design_surge_matrix, surge_event_window
 
 ILLUSTRATIVE_HR = {
     "calibration_restarts": 1,  # rule 11: restarts until the steady check passes
@@ -193,6 +195,10 @@ def spinup_panel(ax, cfg: dict) -> None:
 def event_panel(ax, cfg: dict) -> None:
     hg = cfg["boundary_forcings"]["surge"]["hydrograph"]
     surge_ramp, window = float(hg["ramp_hr"]), float(hg["window_hr"])
+    surge_ds = synthetic_surge(SHORT_SURGE_HR, hg)
+    before, after = surge_event_window(
+        surge_ds, RP_YR, window, float(hg["protection_fraction"]), 1.0
+    )
     fall_max = float(cfg["sfincs"]["boundary_setup"]["river_fall_max_hr"])
     rise_max = 24.0 * float(
         cfg["boundary_forcings"]["river"]["event_hydrograph"]["max_rising_days"]
@@ -204,8 +210,8 @@ def event_panel(ax, cfg: dict) -> None:
     surge_hr, river_hr, end_hr = event_timeline(
         0.0,
         surge_ramp,
-        window,
-        window,
+        before,
+        after,
         h["surge_travel"],
         river_lead,
         river_tail,
@@ -214,10 +220,12 @@ def event_panel(ax, cfg: dict) -> None:
         river_event=True,
     )
     t = np.linspace(0.0, end_hr, 1200)
-    blend_start = surge_hr - window - surge_ramp
-    tide = 0.12 * np.cos(2.0 * np.pi * (t - surge_hr) / 12.42)
-    surge = 0.8 * np.exp(-0.5 * ((t - surge_hr) / 9.0) ** 2)
-    sea = 0.3 + cosine_ramp(t, blend_start, surge_ramp) * (tide + surge)
+    # The pipeline's boundary (src.surge): tide ramped in from the restart, the surge ramped in
+    # over ramp_hr before the window start when the river part starts earlier.
+    run = surge_ds.assign_coords(time=t)
+    run.attrs.update(hg_peak_hr=surge_hr, hg_before_hr=before, lead_days=0.0)
+    sea = 0.3 + 0.9 * build_design_surge_matrix(run, RP_YR)[0] / PEAK_M
+    window_start = surge_hr - before
     ramp_start = river_hr - river_lead
     q_start = 0.45
     rise = q_start + (1.0 - q_start) * 0.5 * (
@@ -259,15 +267,15 @@ def event_panel(ax, cfg: dict) -> None:
     y = SEA_Y0 - 0.3
     _bracket(
         ax,
-        blend_start,
-        blend_start + surge_ramp,
+        window_start - surge_ramp,
+        window_start,
         y,
         f"ramp\n{surge_ramp:g} h",
         ha="right",
     )
-    _bracket(ax, blend_start + surge_ramp, surge_hr, y, f"window_hr {window:g} h")
-    _bracket(ax, surge_hr, surge_hr + window, y, f"window_hr {window:g} h")
-    _bracket(ax, surge_hr + window, end_hr, y, "surge\ntravel", ha="right")
+    _bracket(ax, window_start, surge_hr, y, f"before\n(>= {window:g} h)")
+    _bracket(ax, surge_hr, surge_hr + after, y, f"after\n(>= {window:g} h)")
+    _bracket(ax, surge_hr + after, end_hr, y, "surge\ntravel", ha="right")
     # river row
     y = RIVER_Y0 - 0.25
     _bracket(ax, ramp_start, river_hr - h["river_rise"], y, "ramp from\nthe mean")
@@ -324,8 +332,10 @@ def main() -> int:
         "steady check over the chunk's last window_hr (grey); its end is the events' "
         "restart time.\n"
         "(c) Rule 14 event run (compound, lag_hr auto; src.sfincs_run.event_timeline): "
-        "surge part = blend ramp + window_hr before and after the peak + surge travel "
-        "to the main mouth; river part = ramp from the mean to Q_start + rise from "
+        "surge part = ramp_hr to the cut hydrograph's first value + before and after the peak "
+        "(each until the storm tide falls below protection_fraction x the protection level, at "
+        "least window_hr; analysis/coast_event_length.py) + surge travel to the main mouth; the "
+        "tide ramps in from the restart when the river part starts earlier; river part = ramp from the mean to Q_start + rise from "
         "Q_start (<= max_rising_days) + fall to Q_start (<= river_fall_max_hr) + river "
         "travel. The peaks are offset by the lag so both reach the main mouth together "
         "(triangles); the part needing more time before its peak starts at the restart.\n"

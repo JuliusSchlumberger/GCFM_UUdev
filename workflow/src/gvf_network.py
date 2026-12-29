@@ -54,6 +54,14 @@ BURN_MIN_LENGTH_M = (
     2000.0  # shorter reaches pick up junction pixels: width + median offset
 )
 PASS_TOL_M = 0.003  # passes stop once no node level moves more than this
+PASS_RELAXATION = (
+    0.5  # weight of the last pass's levels in the next pass's grid-factor level
+)
+SEA_LINK_DH_TOL_M = 1e-4  # a sea link's head is solved to this
+SEA_LINK_DH_START_M = 1.0  # first head tried for a link dry at its end level ...
+SEA_LINK_DH_MAX_M = (
+    100.0  # ... doubled up to this, beyond which the link stays dry (no link)
+)
 MAX_PASSES = 8
 CREST_BUFFER_M = 0.05  # margin a GVF crest would carry over its level; edges below round 1 by more are reported
 
@@ -953,6 +961,39 @@ class GvfPass:
     sweeps: list = field(default_factory=list)
 
 
+def sea_link_at_own_level(mesh: MeshConveyance, x, y, w, z_end, z_floor, q, inside):
+    """Return mesh.sea_link at the level its own head lifts the end to: dh = r(z_end + dh) q|q|.
+
+    The link's resistance falls by orders of magnitude as shallow faces wet, so taking it at any
+    other level (e.g. the previous pass's) can make passes alternate between a dry and a wet link.
+    r falls with the level, so the root is unique; bisection to SEA_LINK_DH_TOL_M.
+    """
+
+    def link(dh):
+        return mesh.sea_link(x, y, w, max(z_end + dh, z_floor), inside)
+
+    r, info = link(0.0)
+    if r is None or q == 0.0:
+        return r, info
+    q2 = q * q
+    hi = r * q2 if np.isfinite(r) else SEA_LINK_DH_START_M
+    r_hi, info_hi = link(hi)
+    while hi - r_hi * q2 < 0.0:  # only for a link dry at the end level
+        if hi >= SEA_LINK_DH_MAX_M:
+            return r, info
+        hi = min(2.0 * hi, SEA_LINK_DH_MAX_M)
+        r_hi, info_hi = link(hi)
+    lo = 0.0
+    while hi - lo > SEA_LINK_DH_TOL_M:
+        mid = 0.5 * (lo + hi)
+        r_mid, info_mid = link(mid)
+        if mid - r_mid * q2 < 0.0:
+            lo = mid
+        else:
+            hi, r_hi, info_hi = mid, r_mid, info_mid
+    return r_hi, info_hi
+
+
 def solve_pass(
     net,
     bed,
@@ -966,12 +1007,14 @@ def solve_pass(
     froude_cap: float,
     max_step_m: float,
     level_f: np.ndarray | None = None,
+    q_end: dict | None = None,
 ) -> GvfPass:
     """Run one pass: grid factors at level_f (None: the routed GVF levels), sea links, balanced splits.
 
     width: the GVF conveyance width per node; width_mapped: the network's own width, which decides
     whether a channel is wider than a cell. chainage: per reach, along the model cells
-    (src.gvf_target.grid_path_chainage).
+    (src.gvf_target.grid_path_chainage). q_end: per reach, the discharge that sets each sea link's
+    head (None: reach_q).
     """
     n_nodes = net.n_nodes
     net, ends, reach_q, chainage, fill = cut_to_active(
@@ -1056,12 +1099,19 @@ def solve_pass(
         n = int(net.reach_nodes[r][-1])
         if net.downstream[r] or n not in ends or n in sunk:
             continue
-        r_link, info = mesh.sea_link(
-            net.node_x[n], net.node_y[n], width[n], float(level_at[n]), inside
+        q = reach_q.get(r, 0.0)
+        r_link, info = sea_link_at_own_level(
+            mesh,
+            net.node_x[n],
+            net.node_y[n],
+            width[n],
+            float(ends[n]),
+            float(bed[n]),
+            float((q_end or reach_q).get(r, q)),
+            inside,
         )
         if r_link is not None and np.isfinite(r_link):
             end_r[n] = r_link
-        q = reach_q.get(r, 0.0)
         links.append(
             {
                 "node": n,
@@ -1274,6 +1324,10 @@ def conveyance_widths(net, width, burned: dict[str, float]) -> np.ndarray:
     return np.where(out > 0, out, width)
 
 
+class GvfNotConverged(RuntimeError):
+    """The GVF passes stopped at MAX_PASSES with a node still moving more than PASS_TOL_M."""
+
+
 def gvf_levels(
     net,
     bed,
@@ -1289,11 +1343,15 @@ def gvf_levels(
 ) -> tuple[GvfPass, pd.DataFrame]:
     """Return the last pass and one row per pass; passes repeat until no node moves more than PASS_TOL_M.
 
-    Node conveyance width: the reach's burned width. Each pass takes the grid factors and sea links
-    at the previous pass's levels.
+    Raises GvfNotConverged when MAX_PASSES passes do not get there.
+
+    Node conveyance width: the reach's burned width. Each pass takes the grid factors at a relaxed
+    level, PASS_RELAXATION x the previous pass's levels + the rest x the level that pass took them at
+    (the plain previous levels made two arms swap discharge pass after pass, 4267691), and each sea
+    link's head from the previous pass's balanced discharge.
     """
     w = conveyance_widths(net, width, burned)
-    level_prev, result, rows = None, None, []
+    level_prev, level_f, result, rows = None, None, None, []
     for k in range(1, MAX_PASSES + 1):
         result = solve_pass(
             net,
@@ -1307,7 +1365,8 @@ def gvf_levels(
             mesh,
             froude_cap,
             max_step_m,
-            level_f=level_prev,
+            level_f=level_f,
+            q_end=result.reach_q if result is not None else None,
         )
         change = (
             float(np.nanmax(np.abs(result.level_m - level_prev)))
@@ -1327,9 +1386,22 @@ def gvf_levels(
         )
         log.info(f"GVF pass {k}: max level change {change:.4f} m")
         if np.isfinite(change) and change <= PASS_TOL_M:
-            break
+            return result, pd.DataFrame(rows)
         level_prev = result.level_m
-    return result, pd.DataFrame(rows)
+        level_f = (
+            level_prev
+            if level_f is None
+            else PASS_RELAXATION * level_prev + (1.0 - PASS_RELAXATION) * level_f
+        )
+    last = rows[-1]
+    msg = (
+        f"GVF not converged after {MAX_PASSES} passes: the last pass still moves a node "
+        f"{last['max_level_change_m']:.3f} m (tolerance {PASS_TOL_M} m), largest arm level "
+        f"difference {last['max_arm_level_difference_m']:.2f} m. Its crests and exit rating "
+        "are not used; no SFINCS run starts on this basin."
+    )
+    log.warning(msg)
+    raise GvfNotConverged(msg)
 
 
 def sfincs_node_levels(net, width, map_path: Path) -> pd.DataFrame:

@@ -31,6 +31,7 @@ import yaml
 from shapely.geometry import Polygon
 from hydromt_sfincs import SfincsModel
 
+from src.check_valves import check_valve_lines, polyline_faces
 from src.grid import create_model_grid, load_grid_def
 from src.mesh_model import QTR_FILE, QuadtreeTwin, copy_subgrid_table, mesh_grid_data
 from src.mesh_paint import PaintGrid
@@ -40,6 +41,7 @@ from src.hydromt_sfincs_patch import (
     raster_catalog_entry,
 )
 from src.landuse import LANDUSE_SEA_CODE
+from src.protection_weir import ocean_linked_wetland_mask
 from src.log import setup_logging
 from src.sfincs_run import (
     create_active_mask,
@@ -242,7 +244,8 @@ else:
     log.info(
         "Coastal protection weir: rule 11's own file has no segments -- sf.weirs left empty"
     )
-channel_pixels = paint.paint(channel_cells_on_mesh(rivers_utm, "width", paint), False)
+channel_cells = channel_cells_on_mesh(rivers_utm, "width", paint)
+channel_pixels = paint.paint(channel_cells, False)
 weir_landuse = paint.paint(paint.sample_raster(landuse_on_grid_path, "mode"), 0)
 weir_diagnostics = {
     "ocean_mask": weir_landuse == LANDUSE_SEA_CODE,
@@ -417,6 +420,30 @@ sf.observation_points.create(
     locations=obs_gdf[["obs_id", "geometry"]].assign(name=[f"obs{i}" for i in obs_gdf["obs_id"]]),
     merge=False,
 )
+
+# ── 6. Check valves on the weir ──
+# Water side as rule 11 traces the weir: sea (plus the sea-linked wetlands it leaves seaward)
+# or river channel; land the rest. A face with land or water on both sides gets no valve.
+check_valves = dict(snakemake.params.check_valves)
+if check_valves["enabled"] and not weir_gdf.empty:
+    _sea_px = weir_landuse == LANDUSE_SEA_CODE
+    if snakemake.params.unprotected_ocean_wetlands:
+        _sea_px = _sea_px | ocean_linked_wetland_mask(weir_landuse, _sea_px, weir_grid)
+    _water = paint.per_cell(_sea_px, "majority") | channel_cells
+    _mesh = twin.mesh()
+    _faces = list(
+        dict.fromkeys(f for line in weir_gdf.geometry for f in polyline_faces(list(line.coords), _mesh))
+    )
+    valves_gdf, _no_valve = check_valve_lines(
+        _faces, _water, _mesh, float(check_valves["coefficient"]), sf.crs
+    )
+    if len(valves_gdf):
+        sf.drainage_structures.set(valves_gdf, merge=False)
+        sf.config.set("drnfile", "sfincs.drn")
+    log.info(
+        f"Check valves (c {float(check_valves['coefficient']):g} m^2.5/s): {len(valves_gdf):,} of "
+        f"{len(_faces):,} weir face(s); {_no_valve:,} without a land and a water cell"
+    )
 
 # ── write ──
 # No forcing component was created, so sf.write() writes none.

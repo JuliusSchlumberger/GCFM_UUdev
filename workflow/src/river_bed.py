@@ -20,7 +20,10 @@ Manning at that slope; the surface places the bed.
    running median and mean along the network (``width_smoothing_m``) that run
    across reach boundaries. Every node needs Q > 0 (rule 08 drops the arms that
    get none); a node without raises.
-3. Bed = surface - h. Wide sea-class water bodies (where the DEM is GEBCO
+3. Bed = surface - h, the depth over the last ``mouth_depth_zone_m`` of each
+   terminal stretch (last junction to mouth) held within
+   ``mouth_depth_growth_max_m`` of its shallowest depth upstream in that zone, and over a mouth extension (rule 08: a mouth short of the open
+   sea run on to it) blended linearly into the sea bed at its end. Wide sea-class water bodies (where the DEM is GEBCO
    bathymetry, not a water surface) keep the DEM bed unless it sits at GEBCO's
    shallow clamp; river beds within ``bathymetry_handover_m`` of such a node
    blend linearly into it.
@@ -87,6 +90,8 @@ CFG_KEYS = (
     "slope_resolved_min",
     "inversion_width_exponent_fallback",
     "velocity_head",
+    "mouth_depth_zone_m",
+    "mouth_depth_growth_max_m",
 )
 BED_METHODS = ("manning", "manning_sea_inversion")
 _ROW_CHUNK = 500
@@ -252,6 +257,94 @@ def junction_depth(
     for i in branch_nodes(net):
         if i in best_up and i in best_dn:
             out[i] = level[i] - 0.5 * (bed[best_up[i][1]] + bed[best_dn[i][1]])
+    return out
+
+
+def terminal_stretches(net: GvfNetwork) -> dict[str, list[str]]:
+    """Return {mouth reach: reaches from the last junction above it down to it}.
+
+    A mouth reach has no downstream reach; the stretch runs upstream while each
+    reach has a single upstream reach that flows into it alone.
+    """
+    upstream: dict[str, list[str]] = {r: [] for r in net.reach_ids}
+    for r in net.reach_ids:
+        for d in net.downstream[r]:
+            upstream[d].append(r)
+    stretches = {}
+    for mouth in net.reach_ids:
+        if net.downstream[mouth]:
+            continue
+        chain = [mouth]
+        while len(upstream[chain[-1]]) == 1:
+            u = upstream[chain[-1]][0]
+            if len(net.downstream[u]) != 1 or u in chain:
+                break
+            chain.append(u)
+        stretches[mouth] = chain[::-1]
+    return stretches
+
+
+def cap_mouth_depth(
+    net: GvfNetwork,
+    level: np.ndarray,
+    bed: np.ndarray,
+    zone_m: float,
+    growth_max_m: float,
+) -> np.ndarray:
+    """Return bed with the depth near each mouth no more than ``growth_max_m`` above its upstream minimum.
+
+    Manning depth at a floored slope grows where SWORD narrows toward a mouth
+    (Mississippi bird's foot: 21 -> 34 m over its last 15 km); a channel
+    deepening into the sea's shallows then ends in a bar the GVF and SFINCS
+    cannot carry the discharge over. Over the last ``zone_m`` of each terminal
+    stretch (:func:`terminal_stretches`), walking downstream, depth =
+    min(depth, running minimum from the zone's start + ``growth_max_m``).
+    """
+    out = bed.copy()
+    if zone_m <= 0:
+        return out
+    for chain in terminal_stretches(net).values():
+        nodes = np.array(
+            list(dict.fromkeys(int(i) for r in chain for i in net.reach_nodes[r])), int
+        )
+        step = np.hypot(np.diff(net.node_x[nodes]), np.diff(net.node_y[nodes]))
+        to_mouth = np.r_[np.cumsum(step[::-1])[::-1], 0.0]
+        zone = nodes[to_mouth <= zone_m]
+        depth = level[zone] - out[zone]
+        capped = np.minimum(depth, np.minimum.accumulate(depth) + growth_max_m)
+        out[zone] = level[zone] - capped
+    return out
+
+
+def blend_mouth_extensions(
+    net: GvfNetwork,
+    bed: np.ndarray,
+    dem: np.ndarray,
+    extension_m: dict[str, float],
+    shallowest_m: float,
+) -> np.ndarray:
+    """Return bed running linearly, over each mouth extension, from its start to the sea bed at its end.
+
+    extension_m: per reach, the length rule 08 added to reach the open sea
+    (``mouth_extension_m``). The sea bed is the DEM at the last node (GEBCO),
+    at most ``shallowest_m`` (GEBCO's shallow clamp), so the channel never ends
+    above the sea floor it opens into.
+    """
+    out = bed.copy()
+    for r, ext in extension_m.items():
+        if not ext > 0 or r not in net.reach_nodes:
+            continue
+        nodes = np.asarray(net.reach_nodes[r], int)
+        chain = np.asarray(net.reach_chainage[r], float)
+        start = chain[-1] - ext
+        on_ext = chain > start
+        if on_ext.all() or not on_ext.any():
+            continue
+        i0 = int(np.flatnonzero(~on_ext)[-1])
+        sea_bed = dem[nodes[-1]] if np.isfinite(dem[nodes[-1]]) else out[nodes[i0]]
+        sea_bed = min(float(sea_bed), shallowest_m)
+        frac = (chain[on_ext] - chain[i0]) / (chain[-1] - chain[i0])
+        out[nodes[on_ext]] = (1.0 - frac) * out[nodes[i0]] + frac * sea_bed
     return out
 
 
@@ -597,6 +690,28 @@ def estimate_river_bed(
                 f"node(s), depth = {c:.3f} * width^{bexp:.2f}, level mismatch at the resolved node(s) "
                 f"{mismatch:+.3f} m"
             )
+    bed = cap_mouth_depth(
+        net,
+        level,
+        bed,
+        float(cfg["mouth_depth_zone_m"]),
+        float(cfg["mouth_depth_growth_max_m"]),
+    )
+    if "mouth_extension_m" in rivers_o.columns:
+        bed = blend_mouth_extensions(
+            net,
+            bed,
+            dem,
+            dict(
+                zip(
+                    rivers_o["reach_id"].map(normalize_reach_id),
+                    pd.to_numeric(rivers_o["mouth_extension_m"], errors="coerce")
+                    .fillna(0.0)
+                    .astype(float),
+                )
+            ),
+            gebco_shallow_m,
+        )
     bed = with_bathymetry(bed)
     forward = forward_network(net, bed, width, reach_q_net, manning_n, ends, **gvf)
     mean_level = (

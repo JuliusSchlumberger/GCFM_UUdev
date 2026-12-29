@@ -59,6 +59,12 @@ from _common import (
 )
 
 sys.path.insert(0, str(REPO_ROOT / "workflow"))
+from src.check_valves import (  # noqa: E402
+    polyline_faces,
+    weir_faces,
+    weir_polylines,
+    write_valve_file,
+)
 from src.figure_style import (  # noqa: E402
     FIGURE_WIDTH_MM,
     OKABE_ITO,
@@ -93,10 +99,6 @@ MAIN_COEF = (
     100.0  # m^2.5/s: an open 100 m face at about 0.5 m of water on land (Manning 0.04)
 )
 SENSITIVITY_COEFS = {20.0: ["river_100_0SLR"], 1000.0: SCENARIOS}
-SIDE_OFFSET_M = 1.0  # off a weir face, to find the mesh cell on each side
-CHECK_VALVE_TYPE = (
-    3  # SFINCS drainage type: Q = c sqrt(z_in - z_out), intake to outfall only
-)
 WEIRS, VALVES, NO_DIKES = "weirs", f"check_valves_c{MAIN_COEF:g}", "no_dikes"
 COASTAL = "coastal_dike_only"
 COASTAL_VALVES = f"coastal_dike_only_check_valves_c{MAIN_COEF:g}"
@@ -194,59 +196,14 @@ def copy_model(
     return rows
 
 
-def _weir_polylines(weir_file: Path) -> list[tuple[list[str], list[list[float]]]]:
-    """Return each polyline of a sfincs.weir file as (its text lines, its points)."""
-    out = []
-    lines = weir_file.read_text().split("\n")
-    i = 0
-    while i < len(lines):
-        s = lines[i].strip()
-        if s and s[0].isalpha():
-            nrow = int(lines[i + 1].split()[0])
-            block = lines[i : i + 2 + nrow]
-            out.append((block, [list(map(float, ln.split()[:2])) for ln in block[2:]]))
-            i += 2 + nrow
-        else:
-            i += 1
-    return out
-
-
-def _polyline_faces(pts: list[list[float]], mesh: Mesh) -> list[tuple[int, int]]:
-    # Mesh cells (a, b) beside each finest-cell stretch of a face-following polyline,
-    # a west/south of b, each pair once.
-    step_m = float(mesh.size.min())
-    faces = []
-    for (xa, ya), (xb, yb) in zip(pts[:-1], pts[1:]):
-        k = max(1, round(np.hypot(xb - xa, yb - ya) / step_m))
-        f = (np.arange(k) + 0.5) / k
-        mx, my = xa + f * (xb - xa), ya + f * (yb - ya)
-        ox, oy = (SIDE_OFFSET_M, 0.0) if abs(xa - xb) < 1e-6 else (0.0, SIDE_OFFSET_M)
-        a, b = mesh.locate(mx - ox, my - oy), mesh.locate(mx + ox, my + oy)
-        faces += [
-            (int(i), int(j)) for i, j in zip(a, b) if i >= 0 and j >= 0 and i != j
-        ]
-    return list(dict.fromkeys(faces))
-
-
-def weir_faces(weir_file: Path, mesh: Mesh) -> list[tuple[int, int]]:
-    """Return the two mesh cells beside every face of a sfincs.weir file, each pair once."""
-    return list(
-        dict.fromkeys(
-            f
-            for _, pts in _weir_polylines(weir_file)
-            for f in _polyline_faces(pts, mesh)
-        )
-    )
-
-
 def coastal_weir(weir_file: Path, dst: Path, sea: np.ndarray, mesh: Mesh) -> dict:
     """Write the polylines of weir_file with a sea cell beside any of their faces to dst.
 
     sea: boolean per mesh cell, True for open-sea cells.
     """
     kept, dropped = [], 0
-    for block, pts in _weir_polylines(weir_file):
-        if any(sea[a] or sea[b] for a, b in _polyline_faces(pts, mesh)):
+    for block, pts in weir_polylines(weir_file):
+        if any(sea[a] or sea[b] for a, b in polyline_faces(pts, mesh)):
             kept.append("\n".join(block))
         else:
             dropped += 1
@@ -269,35 +226,6 @@ def write_coastal_weir(basin_id: str, dst: Path) -> dict:
         sea,
         mesh,
     )
-
-
-def write_valve_file(
-    path: Path,
-    faces: list,
-    wet: np.ndarray,
-    active: np.ndarray,
-    xy: Callable,
-    coef: float,
-) -> dict:
-    """Write one check valve per face from its dry to its wet cell; faces without that pair get none.
-
-    Cells are any keys of wet and active; xy gives a cell's centre.
-    """
-    valves, skipped = [], 0
-    for a, b in faces:
-        if not (active[a] and active[b]) or wet[a] == wet[b]:
-            skipped += 1
-            continue
-        land, water = (a, b) if wet[b] else (b, a)
-        valves.append((land, water))
-
-    with open(path, "w") as fh:
-        for land, water in valves:
-            (xl, yl), (xw, yw) = xy(land), xy(water)
-            fh.write(
-                f"{xl:.1f} {yl:.1f} {xw:.1f} {yw:.1f} {CHECK_VALVE_TYPE} {coef:g}\n"
-            )
-    return {"valves": len(valves), "faces": len(faces), "faces_without_valve": skipped}
 
 
 def write_check_valves(

@@ -4,8 +4,8 @@ Stages, rebuilt on rule 10's node network from its stored node medians
 (src.water_surface.build_water_surface): raw FathomDEM median, sea pin (every
 node at or above the calm sea level, mouths at it), the network isotonic fit,
 and the smoothed level. SWOT: SWORD v17c wse_obs_p50 on nodes with n_obs >= 10,
-shifted from EGM2008 to the model datum (GOCO06s) with
-src.raster.compute_geoid_offset_arr, matched to the nearest network node of the
+shifted from EGM2008 to the model datum with
+src.vertical_datum.geoid_offset_grid, matched to the nearest network node of the
 same reach within 500 m.
 
 Writes per basin 90_surface_stages_{reaches.csv,along.png} to
@@ -63,11 +63,18 @@ def _sword(
 def geoid_offset_at(cfg: dict, lon: np.ndarray, lat: np.ndarray) -> np.ndarray:
     import rasterio
     from src.io import load_catalogue, raw_input_path
-    from src.raster import compute_geoid_offset_arr
+    from src.vertical_datum import geoid_offset_grid
 
     cat = load_catalogue(REPO_ROOT / cfg["data_catalogue"])
-    arr, transform, crs = compute_geoid_offset_arr(
-        raw_input_path(cat, "goco06s"), raw_input_path(cat, "egm2008_geoid")
+    arr, transform, crs = geoid_offset_grid(
+        raw_input_path(cat, "xgm2019e"),
+        raw_input_path(cat, "egm2008_geoid"),
+        (
+            float(np.min(lon)),
+            float(np.min(lat)),
+            float(np.max(lon)),
+            float(np.max(lat)),
+        ),
     )
     x, y = Transformer.from_crs("EPSG:4326", crs, always_xy=True).transform(lon, lat)
     rows, cols = rasterio.transform.rowcol(transform, x, y)
@@ -244,10 +251,10 @@ def _plot(basin_id: str, nodes: pd.DataFrame, net, main: set[str]) -> None:
         "o",
         ms=3,
         color="tab:blue",
-        label="SWOT wse_obs_p50 (GOCO06s)",
+        label="SWOT wse_obs_p50 (XGM2019e)",
     )
     ax.set_xlabel("km along the main path (downstream)")
-    ax.set_ylabel("level (m, GOCO06s)")
+    ax.set_ylabel("level (m, XGM2019e)")
     ax.grid(alpha=0.3)
     ax.legend(fontsize=8)
     ax.set_title(f"{basin_id}: rule-10 surface stages against SWOT")

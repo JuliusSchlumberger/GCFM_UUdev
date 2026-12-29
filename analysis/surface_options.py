@@ -284,22 +284,32 @@ def profile_data_path(basin_id: str):
 
 
 def profile_table(profiles, bank, surfaces) -> pd.DataFrame:
-    """Return the profile figure's data: one row per node on the largest-discharge paths.
+    """Return the profile figure's data: one row per reach and node on the largest-discharge paths.
+
+    A junction node appears once for each reach it ends or starts, so the reach lines meet.
 
     Columns: reach_id, dist_to_sea_km, swot_level_m (NaN off SWOT-observed
     nodes), bank_top_m, and <surface>_surface_m / <surface>_bed_m for the
-    PROFILE_OPTIONS; levels in m above the GOCO06s geoid.
+    PROFILE_OPTIONS; levels in m above the XGM2019e geoid.
     """
     from src.water_surface import read_water_surface
 
     ref = profiles[PROFILE_OPTIONS[0]]
-    on_path = np.asarray(ref.main_path)
+    main = np.asarray(ref.main_path, dtype=bool)
+    # Each reach keeps its own end nodes, so its line meets the next reach's at the junction.
+    reach_ids, on_path = [], []
+    for r in ref.net.reach_ids:
+        ids = np.asarray(ref.net.reach_nodes[r], dtype=int)
+        ids = ids[main[ids]]
+        reach_ids += [r] * len(ids)
+        on_path += ids.tolist()
+    on_path = np.asarray(on_path, dtype=int)
     sw, _ = read_water_surface(surfaces["swot_two_scale"])
     sw = sw.drop_duplicates("node_id").set_index("node_id").sort_index()
     observed = (sw["level_source"] == "swot").to_numpy()
     table = pd.DataFrame(
         {
-            "reach_id": np.asarray(ref.net.owner)[on_path],
+            "reach_id": reach_ids,
             "dist_to_sea_km": ref.dist_to_sea_m[on_path] / 1e3,
             "swot_level_m": np.where(observed, sw["level_source_m"].to_numpy(), np.nan)[
                 on_path
@@ -368,7 +378,7 @@ def plot_profile(basin_id: str, table: pd.DataFrame) -> None:
         ax_s.set_ylim(*y_lim)
         ax_s.invert_xaxis()
         for ax in (ax_s, ax_b):
-            ax.set_ylabel("Elevation (m +GOCO06s)")
+            ax.set_ylabel("Elevation (m +XGM2019e)")
         ax_b.set_xlabel("Distance to the sea (km)")
         panel_letters([ax_s, ax_b])
         fig.legend(
@@ -427,7 +437,7 @@ def plot_profile(basin_id: str, table: pd.DataFrame) -> None:
         "sky-blue dotted: SWOT, single fit; one line per reach. Dark dots: SWOT node levels "
         "(window median); grey dots: bank top (90th percentile of the lower bank)"
         + clipped
-        + ". Elevations in m above the GOCO06s geoid; distance to the sea along the path, "
+        + ". Elevations in m above the XGM2019e geoid; distance to the sea along the path, "
         "sea on the right.",
     )
 
