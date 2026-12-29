@@ -689,3 +689,17 @@ def test_read_map_reads_a_refined_map_per_cell(refined):
     np.testing.assert_array_equal(
         read_map(root / "sfincs_map.nc", "zs", cells).values[1], keep[:3] + 1.0
     )
+
+
+def test_closed_boundary_cells_are_written_as_plain_active_cells(tmp_path):
+    from src.grid import Mesh
+    from src.mesh_model import QTR_FILE
+
+    burn, dem = _burn_raster(tmp_path / "burn.tif"), _plane_raster(tmp_path / "dem.tif")
+    sf, twin, mesh = _refined_twin(tmp_path / "m", burn, dem)
+    held = np.flatnonzero(mesh.mask == 2)
+    twin.close_boundary_cells(held[:2])
+    twin.write_grid(tmp_path / "m")
+    written = Mesh.from_quadtree(tmp_path / "m" / QTR_FILE).mask
+    assert np.all(written[held[:2]] == 1) and np.all(written[held[2:]] == 2)
+    assert np.array_equal(written, mesh.mask)

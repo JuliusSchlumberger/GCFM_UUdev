@@ -224,3 +224,21 @@ def test_line_through_coarse_cells_is_routed_along_their_faces(tmp_path):
         )
     )
     paint.to_faces(cut)
+
+
+def test_int32_cell_index_paints_faces_and_cells_like_int64(tmp_path, monkeypatch):
+    from src import mesh_paint
+
+    mesh = _refined_mesh(tmp_path)
+    small = PaintGrid(mesh)
+    monkeypatch.setattr(mesh_paint, "_cell_dtype", lambda n: np.int64)
+    wide = PaintGrid(mesh)
+    assert small.cell.dtype == np.int32 and wide.cell.dtype == np.int64
+    np.testing.assert_array_equal(small.cell, wide.cell)
+    face_values = np.arange(len(mesh.face_a), dtype=np.float32)
+    for a, b in zip(small.paint_faces(face_values), wide.paint_faces(face_values)):
+        np.testing.assert_array_equal(a, b)
+    field = np.arange(small.cell.size, dtype=float).reshape(small.shape)
+    np.testing.assert_array_equal(
+        small.per_cell(field, "max"), wide.per_cell(field, "max")
+    )

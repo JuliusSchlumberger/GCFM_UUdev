@@ -220,3 +220,50 @@ def test_fill_pool_gives_the_in_process_fill_without_rerunning_main(tmp_path):
     )
     assert "IDENTICAL True" in out.stdout
     assert marker.read_text().count("ran") == 1
+
+
+def _concurrency_probe(monkeypatch, free_bytes):
+    import threading
+    import time
+
+    monkeypatch.setattr(hydromt_sfincs_patch, "_fill_pool", lambda n: None)
+    monkeypatch.setattr(hydromt_sfincs_patch, "_tree_rss_bytes", lambda: 0)
+    monkeypatch.setattr(
+        hydromt_sfincs_patch, "_available_memory_bytes", lambda: free_bytes
+    )
+    monkeypatch.setitem(hydromt_sfincs_patch._BLOCK_WORKERS, "n", 4)
+    monkeypatch.setitem(hydromt_sfincs_patch._MEMORY, "reserve_bytes", 2**30)
+    lock, state = threading.Lock(), {"now": 0, "max": 0, "done": []}
+
+    def job(ii, jj, ib):
+        with lock:
+            state["now"] += 1
+            state["max"] = max(state["max"], state["now"])
+        time.sleep(0.01)
+        with lock:
+            state["now"] -= 1
+            state["done"].append(ib)
+
+    return job, state
+
+
+def test_blocks_run_one_at_a_time_when_memory_is_short(monkeypatch):
+    job, state = _concurrency_probe(monkeypatch, 2**30 + 300 * 2**20)
+    hydromt_sfincs_patch._run_blocks(job, 4, 5)
+    assert sorted(state["done"]) == list(range(20))
+    assert state["max"] == 1
+
+
+def test_blocks_use_every_thread_when_memory_is_ample(monkeypatch):
+    job, state = _concurrency_probe(monkeypatch, 100 * 2**30)
+    hydromt_sfincs_patch._run_blocks(job, 4, 5)
+    assert sorted(state["done"]) == list(range(20))
+    assert state["max"] > 1
+
+
+def test_block_thread_map_keeps_order_when_memory_is_short(monkeypatch):
+    _concurrency_probe(monkeypatch, 2**30 + 300 * 2**20)
+    items = list(range(30))
+    assert list(hydromt_sfincs_patch.map_on_block_threads(lambda i: i * i, items)) == [
+        i * i for i in items
+    ]

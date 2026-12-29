@@ -32,8 +32,11 @@ from src.sfincs_run import parse_sfincs_inp, write_sfincs_inp, write_weir_file
 log = setup_logging(snakemake.log[0])
 patch_subgrid_write()
 patch_nearest_extrapolation()
+# From the config, not params: the reserve changes no output, so it triggers no rerun.
 patch_quadtree_subgrid(
-    float(snakemake.params.subgrid_pixel_max_m), n_workers=snakemake.threads
+    float(snakemake.params.subgrid_pixel_max_m),
+    n_workers=snakemake.threads,
+    memory_reserve_gb=float(snakemake.config["sfincs"]["subgrid"]["memory_reserve_gb"]),
 )
 
 # 0. params and inputs

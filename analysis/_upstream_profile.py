@@ -131,13 +131,16 @@ def first_above(dist_m: np.ndarray, level_m: np.ndarray, threshold_m: float) -> 
 
 
 def boundary_verdict(
-    x_f_m: float, delta_f_m: float, x_inf_m: float, level_tol_m: float, margin_m: float
+    x_f_m: float, delta_f_m: float, x_inf_m: float, threshold_m: float, margin_m: float
 ) -> tuple[bool, str]:
-    """Return whether a forcing point passes, and the failing criteria ('level', 'distance') or 'pass'."""
+    """Return whether a forcing point passes, and the failing criteria ('level', 'distance') or 'pass'.
+
+    ``threshold_m`` is the one that ended the influence at ``x_inf_m``.
+    """
     failed = [
         name
         for name, bad in (
-            ("level", delta_f_m >= level_tol_m),
+            ("level", delta_f_m >= threshold_m),
             ("distance", x_f_m < x_inf_m + margin_m),
         )
         if bad

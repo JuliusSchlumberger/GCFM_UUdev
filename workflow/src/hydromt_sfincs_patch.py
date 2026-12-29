@@ -406,6 +406,157 @@ def _start_fill_pool(n_workers: int):
     return pool
 
 
+def _commit_available_bytes() -> int | None:
+    import ctypes
+    import sys
+
+    if sys.platform != "win32":
+        return None
+
+    class _Status(ctypes.Structure):
+        _fields_ = [
+            ("dwLength", ctypes.c_ulong),
+            ("dwMemoryLoad", ctypes.c_ulong),
+            ("ullTotalPhys", ctypes.c_ulonglong),
+            ("ullAvailPhys", ctypes.c_ulonglong),
+            ("ullTotalPageFile", ctypes.c_ulonglong),
+            ("ullAvailPageFile", ctypes.c_ulonglong),
+            ("ullTotalVirtual", ctypes.c_ulonglong),
+            ("ullAvailVirtual", ctypes.c_ulonglong),
+            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+        ]
+
+    status = _Status(dwLength=ctypes.sizeof(_Status))
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        raise OSError("GlobalMemoryStatusEx failed")
+    return int(status.ullAvailPageFile)
+
+
+def _available_memory_bytes() -> int:
+    """Return free physical memory, or the free commit charge if that is smaller.
+
+    Windows refuses an allocation once the commit charge (RAM + page file) is
+    used up, however much physical memory is free.
+    """
+    import psutil
+
+    free = int(psutil.virtual_memory().available)
+    commit = _commit_available_bytes()
+    return free if commit is None else min(free, commit)
+
+
+def _tree_rss_bytes() -> int:
+    import psutil
+
+    proc = psutil.Process()
+    total = proc.memory_info().rss
+    for child in proc.children(recursive=True):
+        try:
+            total += child.memory_info().rss
+        except psutil.NoSuchProcess:
+            pass
+    return total
+
+
+def _own_memory_bytes() -> int:
+    import psutil
+
+    info = psutil.Process().memory_info()
+    return int(getattr(info, "private", info.rss))  # Windows: committed bytes
+
+
+def memory_status() -> str:
+    """Return this process's memory and the free memory, for a log line."""
+    return (
+        f"this process {_own_memory_bytes() / 2**30:.1f} GB, "
+        f"free {_available_memory_bytes() / 2**30:.1f} GB"
+    )
+
+
+class _MemoryGate:
+    """Start a task only while free memory holds its peak on top of the running tasks'.
+
+    The peak of one task is the largest rise of this process tree's resident memory
+    while the first tasks of a pass run alone (until one exceeds ``PROBE_MIN_BYTES``,
+    at most ``PROBE_MAX`` tasks), times ``MARGIN``, and at least ``PROBE_MIN_BYTES``.
+    Running tasks are charged that peak less the memory the tree has gained since
+    the pass started; ``reserve_bytes`` is always left free.
+    """
+
+    PROBE_MAX = 8
+    PROBE_MIN_BYTES = 256 * 2**20
+    MARGIN = 1.5
+    SAMPLE_S = 0.05
+
+    def __init__(self, n_workers: int):
+        self.n_workers = n_workers
+        self.reserve = _MEMORY["reserve_bytes"]
+        self.peak = 0
+        self.n_probed = 0
+        self.n_waits = 0
+        self.max_running = 0
+        self.rss_base = 0
+        self.free_at_start = _available_memory_bytes()
+
+    def probing(self) -> bool:
+        return self.n_probed < self.PROBE_MAX and self.peak < self.PROBE_MIN_BYTES
+
+    def probe(self, fn, *args):
+        import threading
+
+        base = _tree_rss_bytes()
+        top = [base]
+        stop = threading.Event()
+
+        def sample():
+            while not stop.wait(self.SAMPLE_S):
+                top[0] = max(top[0], _tree_rss_bytes())
+
+        sampler = threading.Thread(target=sample, daemon=True)
+        sampler.start()
+        try:
+            result = fn(*args)
+        finally:
+            stop.set()
+            sampler.join()
+        self.peak = max(self.peak, max(top[0], _tree_rss_bytes()) - base)
+        self.n_probed += 1
+        if not self.probing():
+            self.peak = max(self.PROBE_MIN_BYTES, int(self.MARGIN * self.peak))
+            self.rss_base = _tree_rss_bytes()
+        return result
+
+    def _fits(self, n_busy: int) -> bool:
+        if n_busy == 0:
+            return True
+        if n_busy >= self.n_workers:
+            return False
+        gained = max(0, _tree_rss_bytes() - self.rss_base)
+        still_to_come = max(0, n_busy * self.peak - gained)
+        return _available_memory_bytes() - still_to_come - self.reserve >= self.peak
+
+    def wait_for_room(self, futures) -> None:
+        from concurrent.futures import FIRST_COMPLETED, wait
+
+        busy = [f for f in futures if not f.done()]
+        while not self._fits(len(busy)):
+            if len(busy) < self.n_workers:
+                self.n_waits += 1
+            wait(busy, return_when=FIRST_COMPLETED)
+            busy = [f for f in busy if not f.done()]
+        self.max_running = max(self.max_running, len(busy) + 1)
+
+    def report(self, what: str) -> None:
+        if self.n_waits:
+            log.info(
+                f"{what}: {self.n_waits} start(s) held back for memory, at most "
+                f"{self.max_running} of {self.n_workers} threads at once (task peak "
+                f"{self.peak / 2**30:.2f} GB, reserve {self.reserve / 2**30:.1f} GB, "
+                f"free {self.free_at_start / 2**30:.1f} GB at the start, this process "
+                f"{_own_memory_bytes() / 2**30:.1f} GB)"
+            )
+
+
 def _run_blocks(job, nrbm: int, nrbn: int) -> None:
     blocks = [(ii, jj, ii * nrbn + jj) for ii in range(nrbm) for jj in range(nrbn)]
     n_workers = min(_BLOCK_WORKERS["n"], len(blocks))
@@ -416,19 +567,31 @@ def _run_blocks(job, nrbm: int, nrbn: int) -> None:
     from concurrent.futures import ThreadPoolExecutor
 
     _FILL_POOL["active"] = _fill_pool(_BLOCK_WORKERS["n"])
+    gate = _MemoryGate(n_workers)
     try:
+        todo = iter(blocks)
+        for args in todo:
+            gate.probe(job, *args)
+            if not gate.probing():
+                break
+        futures = []
         with ThreadPoolExecutor(max_workers=n_workers) as pool:
-            for future in [pool.submit(job, *args) for args in blocks]:
+            for args in todo:
+                gate.wait_for_room(futures)
+                futures.append(pool.submit(job, *args))
+            for future in futures:
                 future.result()
     finally:
         _FILL_POOL["active"] = None
+    gate.report("Subgrid blocks")
 
 
 def map_on_block_threads(func, items):
     """Yield ``func(item)`` for each item in order, on the subgrid block threads.
 
     Uses the ``n_workers`` of ``patch_quadtree_subgrid`` and its ``fill_nodata``
-    processes; at most two results per thread are held ahead of the consumer.
+    processes; at most two results per thread are held ahead of the consumer, and
+    an item starts only when free memory allows (``_MemoryGate``).
     """
     items = list(items)
     n_workers = min(_BLOCK_WORKERS["n"], len(items))
@@ -439,17 +602,25 @@ def map_on_block_threads(func, items):
     from concurrent.futures import ThreadPoolExecutor
 
     _FILL_POOL["active"] = _fill_pool(_BLOCK_WORKERS["n"])
+    gate = _MemoryGate(n_workers)
     pending: deque = deque()
     try:
+        todo = iter(items)
+        for item in todo:
+            result = gate.probe(func, item)
+            yield result
+            if not gate.probing():
+                break
         with ThreadPoolExecutor(max_workers=n_workers) as pool:
-            todo = iter(items)
             for item in todo:
+                gate.wait_for_room(pending)
                 pending.append(pool.submit(func, item))
                 if len(pending) >= 2 * n_workers:
                     break
             while pending:
                 result = pending.popleft().result()
                 for item in todo:
+                    gate.wait_for_room(pending)
                     pending.append(pool.submit(func, item))
                     break
                 yield result
@@ -457,16 +628,21 @@ def map_on_block_threads(func, items):
         for future in pending:
             future.cancel()
         _FILL_POOL["active"] = None
+    gate.report("Subgrid tiles")
 
 
 # Worker threads per level pass; set by patch_quadtree_subgrid, read at build time.
 _BLOCK_WORKERS = {"n": 1}
+# Free memory the threaded passes leave untouched; set by patch_quadtree_subgrid.
+_MEMORY = {"reserve_bytes": 2 * 2**30}
 # Processes for fill_nodata, started at the first threaded pass and kept for the
 # process lifetime; "active" only while a threaded pass runs.
 _FILL_POOL = {"pool": None, "n": 0, "active": None}
 
 
-def patch_quadtree_subgrid(pixel_max_m: float, n_workers: int = 1) -> None:
+def patch_quadtree_subgrid(
+    pixel_max_m: float, n_workers: int = 1, memory_reserve_gb: float = 2.0
+) -> None:
     """Give every mesh level pixels of at most ``pixel_max_m``; search and run blocks faster.
 
     hydromt_sfincs uses ``nr_subgrid_pixels`` per side on every level, so pixels
@@ -480,7 +656,9 @@ def patch_quadtree_subgrid(pixel_max_m: float, n_workers: int = 1) -> None:
     threads. Blocks write disjoint cells and uv points and a uv pass reads only
     zmin of levels whose cell pass is done, so the table is identical to a serial
     build; the numba block kernels are recompiled without the GIL and the geotiff
-    block writes share a lock. Applied by source substitution, so it fails
+    block writes share a lock. A block starts only while free memory holds its
+    peak with ``memory_reserve_gb`` to spare (``_MemoryGate``), so a large basin
+    runs fewer blocks at once. Applied by source substitution, so it fails
     loudly if the installed release lacks the exact code.
     """
     from hydromt_sfincs.components.quadtree import subgrid_quadtree_builder as mod
@@ -490,6 +668,7 @@ def patch_quadtree_subgrid(pixel_max_m: float, n_workers: int = 1) -> None:
             f"patch_quadtree_subgrid: n_workers must be >= 1, got {n_workers}"
         )
     _BLOCK_WORKERS["n"] = int(n_workers)
+    _MEMORY["reserve_bytes"] = int(memory_reserve_gb * 2**30)
     cls = mod.SubgridTableQuadtree
     if getattr(cls.build, "_pixel_max_m", None) == pixel_max_m:
         return

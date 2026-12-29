@@ -270,34 +270,55 @@ def flood_rows(
     return rows
 
 
+def _case_label(case: str, scenario) -> str:
+    source, _, kind = case.partition("_")
+    label = source.upper()
+    return (
+        f"{label} {scenario}"
+        if isinstance(scenario, str) and scenario
+        else f"{label} {kind}"
+    )
+
+
 def upstream_rows(
     table: pd.DataFrame, margin_km: float, near_fraction: float
 ) -> list[dict]:
-    """Return per forcing point and case the margin beyond the sea's influence."""
+    """Return per forcing point the sea's rise there in every case, worst case as the value.
+
+    A case fails when the rise at the forcing point reaches the threshold that ends the
+    sea's influence, or when the forcing point lies less than ``margin_km`` beyond that end.
+    """
     rows = []
-    for r in table.itertuples():
-        scope = f"{r.case} {r.scenario}" if isinstance(r.scenario, str) else r.case
-        status = (
-            "FAIL"
-            if not r.passes
-            else status_above_min(r.margin_km, margin_km, near_fraction)
-        )
-        reach = (
-            f"sea reaches {r.x_inf_km:.1f} km"
-            if r.x_inf_km != float("inf")
-            else "sea reaches past the forcing point"
-        )
+    for reach_id, cases in table.groupby("reach_id", sort=True):
+        lines, statuses = [], []
+        for r in cases.itertuples():
+            status = (
+                "FAIL"
+                if not r.passes
+                else status_above_min(r.margin_km, margin_km, near_fraction)
+            )
+            reach = (
+                "sea influence reaches the forcing point"
+                if r.x_inf_km == float("inf")
+                else f"sea influence ends {r.x_inf_km:.1f} km from the mouth, "
+                f"{r.margin_km:.1f} km below the forcing point"
+            )
+            lines.append(
+                f"{status:4}  {_case_label(r.case, r.scenario):24}  {r.rise_at_forcing_m:5.2f} m"
+                f"  (limit {r.threshold_m:.2f} m, mouth {r.rise_mouth_m:.2f} m)  {reach}"
+            )
+            statuses.append(status)
+        worst = cases.loc[(cases["rise_at_forcing_m"] / cases["threshold_m"]).idxmax()]
         rows.append(
             _row(
                 "boundary",
-                "upstream distance",
-                scope,
-                float(r.margin_km),
-                margin_km,
-                "km",
-                status,
-                f"reach {r.reach_id}: forcing point {r.x_f_km:.1f} km from the mouth, {reach}, "
-                f"rise there {r.rise_at_forcing_m:.2f} m (mouth {r.rise_mouth_m:.2f} m); {r.deciding}",
+                "sea rise at forcing point",
+                f"reach {reach_id} ({cases['x_f_km'].iloc[0]:.0f} km)",
+                round(float(worst["rise_at_forcing_m"]), 2),
+                round(float(worst["threshold_m"]), 2),
+                "m",
+                min(statuses, key=STATUS_ORDER.__getitem__),
+                "\n".join(lines),
             )
         )
     return rows
@@ -367,7 +388,7 @@ def format_report(
             f"{_fmt(r.value, r.unit):>12}  {limit:>10}"
         )
         if r.note:
-            lines.append(f"{'':8}{r.note}")
+            lines.extend(f"{'':8}{note}" for note in r.note.split("\n"))
     lines.append("-" * width)
     if warnings.empty:
         lines.append("Log warnings: none")

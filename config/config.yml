@@ -162,7 +162,7 @@ river_processing:
     side_arm_cap: {tol_m: 0.5, max_iterations: 8}  # round 0: a side arm (not the widest arm with a share) whose deepest reach down to the next junction is more than tol_m deeper than
                                     # its parent (median depth below rule 10's surface per reach) gets its share scaled by (h_parent / h_arm)**(5/3), the rest to
                                     # the widest arm; routing and bed redone until none is
-    crest_source: round1            # river weir crests from round 1's SFINCS water level (round1) or from the 1D GVF (gvf: round 1 is built but not run)
+    crest_source: gvf               # river weir crests from round 1's SFINCS water level (round1) or from the 1D GVF (gvf: round 1 is built but not run)
     gvf_crest_buffer_m: 0.05        # crest_source gvf: added to the GVF level on a river edge's water side
     coastal_crest_stations: 3       # crest_source gvf: coastal crest = inverse-distance mean of the storm tide at the FLOPROS RP of this many nearest stations
     verify_crests: false            # run round 2 (production crests, reports overtopped edges); false: round 1 only
@@ -355,7 +355,7 @@ sfincs:
       channel_cell_m: 50           # cells over the burned river channels and their bank buffer
       channel_bank_buffer_m: 25    # channel refinement reaches this far beyond the burned pixels
       coast_cell_m: 100            # cells within the coast band
-      coast_band_half_width_m: 500 # coast band = sea/land boundary inside the domain, buffered by this
+      coast_band_half_width_m: 200 # coast band = sea/land boundary inside the domain, buffered by this
       refinement_tile_m: 2000      # channel polygons split into tiles of this size (faster refinement)
       active_fraction_min: 0.5     # a mesh cell is active when this fraction of its area is active frame cells
   advection: 0                  # SFINCS momentum advection (0 off, 1 on); rules 11 and 12a, so calibration
@@ -390,6 +390,8 @@ sfincs:
                                  # than this (400 m cells 40 x 10 m, 50 m cells 6 x 8.3 m)
     nr_levels: 20                 # water-level bins for subgrid tables; memory scales linearly with this (default: 20)
     nrmax: 2000                  # tile size for subgrid computation (default 2000)
+    memory_reserve_gb: 2.0       # threaded subgrid passes start a block only while this much RAM stays free
+                                 # beyond its measured peak; no effect on the tables
   observation_points:
     spacing_m: 1000              # a point at every active inflow, then one per spacing_m along every reach downstream
                                  # of them (on rule 11's 500 m river-bed nodes) and along each mouth's fastest wet path

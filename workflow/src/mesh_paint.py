@@ -22,6 +22,10 @@ log = logging.getLogger(__name__)
 _CORNER_TOL = 1e-6  # in pixels: traced vertices lie on pixel corners
 
 
+def _cell_dtype(n_cells: int) -> type:
+    return np.int32 if n_cells < np.iinfo(np.int32).max else np.int64
+
+
 class PaintGrid:
     """Raster at the mesh's finest cell size (rows = y ascending, as hydromt's regular grid).
 
@@ -39,7 +43,7 @@ class PaintGrid:
         self.pixels_per_cell = (2 ** (top - mesh.level)).astype(np.int64)
         k = self.pixels_per_cell
         r0, c0 = (mesh.n - 1) * k, (mesh.m - 1) * k
-        cell = np.full(self.shape, -1, dtype=np.int64)
+        cell = np.full(self.shape, -1, dtype=_cell_dtype(mesh.n_cells))
         for kk in np.unique(k):
             sel = np.flatnonzero(k == kk)
             for dr in range(kk):
@@ -136,6 +140,7 @@ class PaintGrid:
         """Face index between cells a and b, -1 where none."""
         if not self._face_keys.size:
             return np.full(a.shape, -1, dtype=np.int64)
+        a, b = a.astype(np.int64), b.astype(np.int64)  # keys reach n_cells**2
         keys = np.minimum(a, b) * self.mesh.n_cells + np.maximum(a, b)
         pos = np.clip(
             np.searchsorted(self._face_keys, keys), 0, self._face_keys.size - 1

@@ -128,7 +128,7 @@ def reach_basin(basin_id: str, scenario: str) -> tuple[pd.DataFrame, pd.DataFram
         a0 = float(dz[-1])
         thr = max(level_tol_m, frac * a0)
         x_inf = influence_length(dist, dz, thr)
-        ok, why = boundary_verdict(x_f, float(dz[0]), x_inf, level_tol_m, margin_m)
+        ok, why = boundary_verdict(x_f, float(dz[0]), x_inf, thr, margin_m)
         lag = t_peak[j] - t_surge_hr
         reached = dz >= thr
         rows.append(

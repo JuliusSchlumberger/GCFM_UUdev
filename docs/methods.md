@@ -226,8 +226,8 @@ scenario in `scenarios.yml` with a surge RP and the stress case
 1 m). Along each forcing point's main stem, the sea's influence ends
 where the rise of the river level falls below `max(level_tol_m,
 amplitude_threshold_fraction × A0)`; at mean discharge the forcing point
-passes if its rise is below `level_tol_m` and it lies `margin_km` beyond that
-end. Steady SFINCS runs of built models at mean discharge, with the sea calm
+passes if its rise there is below the same threshold and it lies `margin_km`
+beyond that end. Steady SFINCS runs of built models at mean discharge, with the sea calm
 and at SWL_ext, compared with GVF along the main arms: in three basins
 (low gradient with small and with 4 m surge, one steep) SFINCS put the
 influence end within 2.9 km of the GVF estimate, with no amplification along
@@ -596,7 +596,9 @@ channel-water component, none where its cell bed is not below that level. The GV
 sea mouth at the held level of round 1's closest water-level forcing point (`sfincs.bnd`),
 so it starts from the boundary SFINCS is forced with; round 1's forcing is set whether or
 not round 1 runs. The GVF runs before round 1. At each delta outflow point (a reach
-leaving the domain inland) SFINCS gets a water-level boundary (mask 2) held at a rating
+leaving the domain inland) SFINCS gets a water-level boundary (mask 2) on the mesh-edge
+cells inside the weir corridor only, so the weir seals it off from the land beside it
+(cells outside are closed in rule 11), held at a rating
 level (`src.river_exit`): `level = bed + d_mean · (Q_in / Q_in,mean)^b`, with `Q_in` the
 run's summed river inflow (`sfincs.dis`), `d_mean` the GVF depth at the exit node at the
 mean inflow and `b` set so the curve passes the GVF level at the calibration inflow too.

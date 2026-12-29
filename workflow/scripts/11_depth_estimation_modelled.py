@@ -102,6 +102,7 @@ import os
 import shutil
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import geopandas as gpd
 import numpy as np
@@ -136,11 +137,18 @@ from src.gvf_network import (
     weir_edge_levels,
 )
 from src.gvf_target import grid_path_chainage
-from src.mesh_model import QTR_FILE, SUBGRID_FILE, LevelSubgrid, QuadtreeTwin, write_subgrid_sources
+from src.mesh_model import (
+    QTR_FILE,
+    SUBGRID_FILE,
+    LevelSubgrid,
+    QuadtreeTwin,
+    write_subgrid_sources,
+)
 from src.mesh_paint import PaintGrid
 from src.sfincs_map import MapCells, fold_max_fields, max_over_time, model_mesh
 from src.hydromt_sfincs_patch import (
     ReusableSubgrid,
+    memory_status,
     patch_nearest_extrapolation,
     patch_quadtree_subgrid,
     patch_subgrid_write,
@@ -219,7 +227,12 @@ log = setup_logging(snakemake.log[0])
 patch_subgrid_write()
 patch_nearest_extrapolation()
 subgrid_pixel_max_m = float(snakemake.params.subgrid_pixel_max_m)
-patch_quadtree_subgrid(subgrid_pixel_max_m, n_workers=snakemake.threads)
+# From the config, not params: the reserve changes no output, so it triggers no rerun.
+patch_quadtree_subgrid(
+    subgrid_pixel_max_m,
+    n_workers=snakemake.threads,
+    memory_reserve_gb=float(snakemake.config["sfincs"]["subgrid"]["memory_reserve_gb"]),
+)
 mesh_spec = MeshSpec.from_config(snakemake.params.mesh)
 
 # paths & params
@@ -463,7 +476,9 @@ ocean_mask_grid = landuse_on_grid == LANDUSE_SEA_CODE
 # Regular dep before the excavation: the mesh cells' elevation for the weir tracer.
 if grid.transform.e <= 0:
     raise ValueError("rule 11 expects the regular grid's rows from y0 upward")
-dep_unexcavated = np.where(grid.valid_mask, grid.bed_elevation_m, np.nan).astype(np.float32)
+dep_unexcavated = np.where(grid.valid_mask, grid.bed_elevation_m, np.nan).astype(
+    np.float32
+)
 
 # Written to file: compute_max_inundation/compute_flood_progression take a path.
 # Not weir-aware (no protected_pocket_mask before round 1).
@@ -560,7 +575,9 @@ log.info(
 # from the first round; the mesh is round-invariant.
 map_cells = None
 centerline_cells = None
-cross_section_cells = None  # (mesh cells read, per unique regular cell its positions among them)
+cross_section_cells = (
+    None  # (mesh cells read, per unique regular cell its positions among them)
+)
 
 # One cell per reach (nearest its along_m midpoint) for the timeseries plot.
 # Positional (cell_gdf has a RangeIndex), so also column indices into final_zs.
@@ -579,7 +596,9 @@ def _resolve_map(round_root: Path) -> None:
             map_cells = MapCells(ds, model_mesh(round_root))
 
 
-def _mesh_cells_under(rows: np.ndarray, cols: np.ndarray, what: str) -> list[np.ndarray]:
+def _mesh_cells_under(
+    rows: np.ndarray, cols: np.ndarray, what: str
+) -> list[np.ndarray]:
     # The mesh cells covering each regular cell, read off the paint grid; none
     # for an inactive regular cell outside the mesh, which reads NaN.
     k = paint_px_per_regular_cell
@@ -591,7 +610,9 @@ def _mesh_cells_under(rows: np.ndarray, cols: np.ndarray, what: str) -> list[np.
     if n_off == len(out):
         raise ValueError(f"every {what} cell lies outside the SFINCS mesh")
     if n_off:
-        log.info(f"{n_off} of {len(out)} {what} cell(s) outside the SFINCS mesh (inactive): NaN")
+        log.info(
+            f"{n_off} of {len(out)} {what} cell(s) outside the SFINCS mesh (inactive): NaN"
+        )
     return out
 
 
@@ -612,9 +633,15 @@ def _read_zs_and_resolve(round_root: Path):
     if centerline_cells is None:
         with xr.open_dataset(round_root / SUBGRID_FILE) as table:
             z_zmin = np.asarray(table["z_zmin"].values).ravel()
-        under = _mesh_cells_under(cell_gdf["row"].to_numpy(), cell_gdf["col"].to_numpy(), "centreline")
-        centerline_cells = np.array([u[np.argmin(z_zmin[u])] if u.size else -1 for u in under])
-        log.info(f"Resolved {len(centerline_cells):,} centerline cell(s) to SFINCS mesh cells")
+        under = _mesh_cells_under(
+            cell_gdf["row"].to_numpy(), cell_gdf["col"].to_numpy(), "centreline"
+        )
+        centerline_cells = np.array(
+            [u[np.argmin(z_zmin[u])] if u.size else -1 for u in under]
+        )
+        log.info(
+            f"Resolved {len(centerline_cells):,} centerline cell(s) to SFINCS mesh cells"
+        )
     on = centerline_cells >= 0
     zs_on, times_s = _read_map_zs_at_cells(round_root, centerline_cells[on])
     zs = np.full((zs_on.shape[0], centerline_cells.size), np.nan, dtype=zs_on.dtype)
@@ -626,7 +653,9 @@ def _read_cross_section_period_max_zs(round_root: Path) -> np.ndarray:
     global cross_section_cells
     _resolve_map(round_root)
     if cross_section_cells is None:
-        under = _mesh_cells_under(cross_section_unique_rows, cross_section_unique_cols, "cross-section")
+        under = _mesh_cells_under(
+            cross_section_unique_rows, cross_section_unique_cols, "cross-section"
+        )
         cells, inverse = np.unique(np.concatenate(under), return_inverse=True)
         bounds = np.cumsum([0] + [len(u) for u in under])
         cross_section_cells = (
@@ -692,11 +721,15 @@ def _run_calibration_round(round_label: str, round_root: Path):
         _continue_round(round_label, round_root, chunk, end_hr, next_hr)
         zs_more, times_more_s = _read_zs_and_resolve(round_root)
         if times_more_s[0] != 0.0:
-            raise ValueError(f"[{round_label}] continued map does not start at its restart time")
+            raise ValueError(
+                f"[{round_label}] continued map does not start at its restart time"
+            )
         # The continued map's first frame is the restart state, already the last frame.
         zs = np.vstack([zs, zs_more[1:]])
         times_s = np.concatenate([times_s, end_hr * 3600.0 + times_more_s[1:]])
-        period_max_zs = np.fmax(period_max_zs, _read_cross_section_period_max_zs(round_root))
+        period_max_zs = np.fmax(
+            period_max_zs, _read_cross_section_period_max_zs(round_root)
+        )
         end_hr, chunk = next_hr, chunk + 1
     log.info(
         f"[{round_label}] Period max water level (cross-section): min={period_max_zs.min():.3f} m, "
@@ -706,19 +739,31 @@ def _run_calibration_round(round_label: str, round_root: Path):
     return period_max_zs, zs, times_s, end_hr
 
 
-def _continue_round(round_label: str, round_root: Path, chunk: int, t0_hr: float, t1_hr: float) -> None:
+def _free_globals(*names: str) -> None:
+    for name in names:
+        globals().pop(name, None)
+    gc.collect()
+
+
+def _continue_round(
+    round_label: str, round_root: Path, chunk: int, t0_hr: float, t1_hr: float
+) -> None:
     # Earlier parts keep their maps under the chunk's name (SFINCS cannot
     # recreate a netCDF file left in place on Windows); the new map's zsmax
     # and zvolmax are raised to the whole run's.
     t0, t1 = tref + timedelta(hours=t0_hr), tref + timedelta(hours=t1_hr)
     rst = round_root / f"sfincs.{t0.strftime('%Y%m%d.%H%M%S')}.rst"
     if not rst.exists():
-        raise FileNotFoundError(f"[{round_label}] restart to continue from not found: {rst}")
+        raise FileNotFoundError(
+            f"[{round_label}] restart to continue from not found: {rst}"
+        )
     gc.collect()
     xr.backends.file_manager.FILE_CACHE.clear()
     earlier_map = round_root / f"sfincs_map_chunk{chunk:02d}.nc"
     os.replace(round_root / "sfincs_map.nc", earlier_map)
-    os.replace(round_root / "sfincs_his.nc", round_root / f"sfincs_his_chunk{chunk:02d}.nc")
+    os.replace(
+        round_root / "sfincs_his.nc", round_root / f"sfincs_his_chunk{chunk:02d}.nc"
+    )
     update_sfincs_inp(
         round_root / "sfincs.inp",
         {
@@ -805,9 +850,10 @@ def _create_subgrid(
     # geotiffs feed the pocket cap (LevelSubgrid); manning_subgrid.tif is read
     # only from the production table's copy in the skeleton.
     roughness_list = [{"manning": "local_roughness_native"}]
-    sources = [d["elevation"] for d in elevation_list + (regular_elevation_list or [])] + [
-        d["manning"] for d in roughness_list
-    ]
+    log.info(f"[{round_label}] memory before the subgrid: {memory_status()}")
+    sources = [
+        d["elevation"] for d in elevation_list + (regular_elevation_list or [])
+    ] + [d["manning"] for d in roughness_list]
     built = subgrid_builder.create(
         sorted({Path(local_catalog[name]["uri"]) for name in sources}),
         elevation_list=elevation_list,
@@ -892,7 +938,10 @@ def _round_diagnostics(
         getattr(out, f"plot_forcing_r{round_idx}"),
         basin_id,
         run,
-        span=(pd.Timestamp(tref), pd.Timestamp(tref + timedelta(hours=round_end_hr[round_idx]))),
+        span=(
+            pd.Timestamp(tref),
+            pd.Timestamp(tref + timedelta(hours=round_end_hr[round_idx])),
+        ),
     )
     da_hmax, _da_dep = compute_max_inundation(
         round_root,
@@ -984,10 +1033,14 @@ def _round0_bed(share_override: dict):
 # water is not the surface (1416812 west arm 12210000035: 7.8 m below the DEM
 # against its parent's 6.1 m, 9.2 m below the surface against 8.6 m).
 for _it in range(int(side_arm_cap["max_iterations"]) + 1):
-    river_bed, q_design, _seed_q, q_mean, rivbed_cell, round0_zs = _round0_bed(split_override)
-    _depth = pd.Series(np.maximum(round0_zs - rivbed_cell, 0.0)).groupby(
-        cell_gdf["reach_id"].map(normalize_reach_id).to_numpy()
-    ).median()
+    river_bed, q_design, _seed_q, q_mean, rivbed_cell, round0_zs = _round0_bed(
+        split_override
+    )
+    _depth = (
+        pd.Series(np.maximum(round0_zs - rivbed_cell, 0.0))
+        .groupby(cell_gdf["reach_id"].map(normalize_reach_id).to_numpy())
+        .median()
+    )
     split_override, _capped = cap_side_arm_shares(
         rivers,
         _depth.to_dict(),
@@ -1198,6 +1251,24 @@ def _regular_cell_mean(values: np.ndarray) -> np.ndarray:
 weir_grid = paint.grid_arrays(sf.crs, _regular_cell_mean(dep_unexcavated))
 weir_channel_cells = channel_cells_on_mesh(rivers_utm, "width", paint)
 weir_channel_mask = paint.paint(weir_channel_cells, False)
+# A river exit holds the corridor the weir encloses; a held cell behind the weir would
+# flood the land beside it, and every corridor face towards those cells carries the weir.
+_exit_xy = delta_outflow_gdf.to_crs(sf.crs).geometry
+_exit_bank = exit_cells(
+    mesh.x,
+    mesh.y,
+    mesh.mask,
+    np.c_[_exit_xy.x, _exit_xy.y],
+    outflow_buffer_m + np.asarray(mesh.size) * np.sqrt(0.5),
+) & ~np.asarray(weir_channel_cells, bool)
+twin.close_boundary_cells(np.flatnonzero(_exit_bank))
+mesh_info["cells_exit_bank_closed"] = int(_exit_bank.sum())
+with open(calib_root / "mesh_info.json", "w") as _f:
+    json.dump(mesh_info, _f, indent=1)
+if _exit_bank.any():
+    log.info(
+        f"River exits: {int(_exit_bank.sum())} water-level cell(s) outside the weir corridor closed"
+    )
 weir_landuse = paint.paint(paint.sample_raster(landuse_on_grid_path, "mode"), 0).astype(
     landuse_on_grid.dtype
 )
@@ -1315,7 +1386,9 @@ twin.zsini, _n_fix_zsini, _n_river_zsini = initial_levels_on_mesh(
     weir_channel_mask,
 )
 if _n_fix_zsini > 0:
-    log.info(f"zsini connectivity fix: {_n_fix_zsini} isolated wet sea pixel(s) set to the bed")
+    log.info(
+        f"zsini connectivity fix: {_n_fix_zsini} isolated wet sea pixel(s) set to the bed"
+    )
 log.info(
     f"Initial conditions: {int(np.isfinite(twin.zsini).sum()):,} wet mesh cell(s) "
     f"({_n_river_zsini:,} river channel pixel(s) at the mean-discharge level); "
@@ -1372,7 +1445,9 @@ if calibration_first_hr < 3.0 * _window_hr:
         f"({3.0 * _window_hr:g} h): the steady check extrapolates from the last three window means"
     )
 if calibration_chunk_hr <= 0.0:
-    raise ValueError(f"calibration_run.chunk_hr must be positive, got {calibration_chunk_hr:g}")
+    raise ValueError(
+        f"calibration_run.chunk_hr must be positive, got {calibration_chunk_hr:g}"
+    )
 run_hr = float(np.ceil(ramp_hr + calibration_first_hr))
 if run_hr > calibration_max_hr:
     raise ValueError(
@@ -1393,9 +1468,9 @@ sf.config.update({"tstop": forcing_stop, "dtmaxout": trstout_s, "trstout": trsto
 round_end_hr: dict[int, float] = {}
 
 calib_times = pd.date_range(tref, forcing_stop, periods=int(calibration_max_hr) + 1)
-_ramp_frac = cosine_ramp(np.linspace(0.0, calibration_max_hr, len(calib_times)), 0.0, ramp_hr)[
-    :, None
-]
+_ramp_frac = cosine_ramp(
+    np.linspace(0.0, calibration_max_hr, len(calib_times)), 0.0, ramp_hr
+)[:, None]
 _start_q = np.where(np.isfinite(crossing_q_start), crossing_q_start, 0.0)
 dis_values = _start_q[None, :] + (crossing_q[None, :] - _start_q[None, :]) * _ramp_frac
 dis_df = pd.DataFrame(
@@ -1472,7 +1547,9 @@ if sea_forcing_level_m.shape != (len(sea_forcing_points),):
     )
 
 
-def _window_means(zs: np.ndarray, times_s: np.ndarray) -> tuple[np.ndarray, np.ndarray, int]:
+def _window_means(
+    zs: np.ndarray, times_s: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, int]:
     # Trailing means over window_hr: steep reaches carry hourly noise of up to
     # metres around a settled mean, which single snapshots would flag.
     dt_s = float(np.median(np.diff(times_s)))
@@ -1549,13 +1626,21 @@ def _steady_check(
             msg + " -- not steady at the run end (steady_check.fail: true)"
         )
     else:
-        log.warning(msg + f" -- not steady at the run end ({end_hr:.0f} h): raise calibration_run.max_days")
+        log.warning(
+            msg
+            + f" -- not steady at the run end ({end_hr:.0f} h): raise calibration_run.max_days"
+        )
 
 
 # round 1: confined, excavated
 # sf.weirs still holds round 0's confinement weir -- unchanged here.
 round_label = ROUND_TITLES[1]
 round_root = _start_round(1)
+# Arrays nothing below reads (functions included): the subgrid passes need the memory.
+_free_globals(
+    "dep_unexcavated", "ocean_mask_grid", "channel_mask", "round0_zs", "valid_burn",
+    "river_ds", "_sea_cells", "_exit_bank", "_alt_weir_gdf", "_weir_off", "_weir_on",
+)
 _create_subgrid(excavated_subgrid_elevation_list, round_label)
 # Discharge through each arm and the parent of the seeds' bifurcations (sfincs_his.nc),
 # against the share accumulate_discharge routed q_calib with; lines reach two finest
@@ -1599,9 +1684,7 @@ _gvf_mesh = MeshConveyance(
     paint.per_cell(~confinement_weir_diagnostics["land_mask"], "majority"),
     exit_cells=_exit_cells,
 )
-_gvf_q = {
-    normalize_reach_id(r): float(q) for r, q in zip(rivers["reach_id"], q_calib)
-}
+_gvf_q = {normalize_reach_id(r): float(q) for r, q in zip(rivers["reach_id"], q_calib)}
 _mouths = sorted({int(m) for m in river_bed.mouths})
 _mouth_level_m = dict(
     zip(
@@ -1624,7 +1707,9 @@ _gvf_ends = {}
 for _r in _net.reach_ids:
     if not _net.downstream[_r]:
         _n = int(_net.reach_nodes[_r][-1])
-        _gvf_ends[_n] = _mouth_level_m[_n] if _n in _mouth_level_m else float(river_bed.level_m[_n])
+        _gvf_ends[_n] = (
+            _mouth_level_m[_n] if _n in _mouth_level_m else float(river_bed.level_m[_n])
+        )
 gvf_round1, _gvf_passes = gvf_levels(
     _net,
     river_bed.bed_m,
@@ -1632,7 +1717,9 @@ gvf_round1, _gvf_passes = gvf_levels(
     {r: _gvf_q.get(r, 0.0) for r in _net.reach_ids},
     channel_manning_n,
     _gvf_ends,
-    grid_path_chainage(_net, float(grid_def["x0"]), float(grid_def["y0"]), float(grid_def["dx"])),
+    grid_path_chainage(
+        _net, float(grid_def["x0"]), float(grid_def["y0"]), float(grid_def["dx"])
+    ),
     _gvf_mesh,
     burned_reach_widths(
         rivers_utm.assign(reach_id=rivers_utm["reach_id"].map(normalize_reach_id)),
@@ -1687,9 +1774,18 @@ if run_round1:
 else:
     _write_calibration_round(round_root)
     # A previous run's output would sit next to this unrun round 1 as if current.
-    for _name in ("sfincs_map.nc", "sfincs_his.nc", "steady_check.csv", "bifurcation_split.csv", "gvf_weir_edges.csv"):
+    for _name in (
+        "sfincs_map.nc",
+        "sfincs_his.nc",
+        "steady_check.csv",
+        "bifurcation_split.csv",
+        "gvf_weir_edges.csv",
+    ):
         (round_root / _name).unlink(missing_ok=True)
-    for _stale in [*round_root.glob("sfincs_*_chunk*.nc"), *round_root.glob("sfincs.*.rst")]:
+    for _stale in [
+        *round_root.glob("sfincs_*_chunk*.nc"),
+        *round_root.glob("sfincs.*.rst"),
+    ]:
         _stale.unlink()
     log.info(f"[{round_label}] written, not run (crest_source: gvf)")
 
@@ -1705,18 +1801,30 @@ gvf_nodes = pd.DataFrame(
     }
 )
 if run_round1:
-    gvf_nodes = gvf_nodes.join(sfincs_node_levels(_net, river_bed.width_m, round_root / "sfincs_map.nc"))
+    gvf_nodes = gvf_nodes.join(
+        sfincs_node_levels(_net, river_bed.width_m, round_root / "sfincs_map.nc")
+    )
 gvf_nodes.index.name = "node"
 gvf_nodes.to_csv(round_root / "gvf_nodes.csv", float_format="%.4f")
 _gvf_passes.to_csv(round_root / "gvf_passes.csv", index=False, float_format="%.4f")
-gvf_round1.reach_f.to_csv(round_root / "gvf_reach_f.csv", index=False, float_format="%.4f")
-gvf_round1.sea_links.to_csv(round_root / "gvf_sea_links.csv", index=False, float_format="%.4g")
+gvf_round1.reach_f.to_csv(
+    round_root / "gvf_reach_f.csv", index=False, float_format="%.4f"
+)
+gvf_round1.sea_links.to_csv(
+    round_root / "gvf_sea_links.csv", index=False, float_format="%.4g"
+)
 gvf_summary = {"passes": int(len(_gvf_passes)), "crest_source": crest_source}
 if run_round1:
-    gvf_summary["nodes_vs_zsmax"] = level_stats(gvf_nodes["gvf_level_m"] - gvf_nodes["zsmax_m"], CREST_BUFFER_M)
-    gvf_summary["nodes_vs_zs_end"] = level_stats(gvf_nodes["gvf_level_m"] - gvf_nodes["zs_end_m"], CREST_BUFFER_M)
-    log.info(f"[{round_label}] GVF beside round 1 ({len(_gvf_passes)} pass(es)), GVF - SFINCS per node: "
-             f"{json.dumps(gvf_summary, default=float)}")
+    gvf_summary["nodes_vs_zsmax"] = level_stats(
+        gvf_nodes["gvf_level_m"] - gvf_nodes["zsmax_m"], CREST_BUFFER_M
+    )
+    gvf_summary["nodes_vs_zs_end"] = level_stats(
+        gvf_nodes["gvf_level_m"] - gvf_nodes["zs_end_m"], CREST_BUFFER_M
+    )
+    log.info(
+        f"[{round_label}] GVF beside round 1 ({len(_gvf_passes)} pass(es)), GVF - SFINCS per node: "
+        f"{json.dumps(gvf_summary, default=float)}"
+    )
 
 
 def _bifurcation_split(round_label: str, round_root: Path) -> None:
@@ -1757,11 +1865,18 @@ else:
     # Rivers: the GVF level of the node the water side reaches through channel water. Sea and
     # estuary: at least the storm tide at the FLOPROS RP, inverse-distance from the nearest stations.
     _ocean = weir_landuse == LANDUSE_SEA_CODE
-    _channel_water = ~confinement_weir_diagnostics["land_mask"] & weir_grid.valid_mask & ~_ocean
+    _channel_water = (
+        ~confinement_weir_diagnostics["land_mask"] & weir_grid.valid_mask & ~_ocean
+    )
     with xr.open_dataset(round_root / SUBGRID_FILE) as _sg:
         _cell_zmin = paint.paint(np.asarray(_sg["z_zmin"].values, float), np.nan)
     _river_level = channel_level_field(
-        weir_grid, _channel_water, _cell_zmin, _net, gvf_round1.level_m, river_bed.width_m
+        weir_grid,
+        _channel_water,
+        _cell_zmin,
+        _net,
+        gvf_round1.level_m,
+        river_bed.width_m,
     )
     _stations_utm = _surge_stations.to_crs(sf.crs)
     _coastal_level = coastal_level_field(
@@ -1774,7 +1889,10 @@ else:
     )
     # One level per mesh cell, so every pixel edge of a coarse face gets the same crest.
     water_side_level = paint.paint(
-        paint.per_cell(np.fmax(_river_level + gvf_crest_buffer_m, _coastal_level), "max"), np.nan
+        paint.per_cell(
+            np.fmax(_river_level + gvf_crest_buffer_m, _coastal_level), "max"
+        ),
+        np.nan,
     )
     # The station levels already floor every water side; this floor only fills edges off the grid.
     crest_floor_m = float(np.min(coastal_design_peaks))
@@ -1801,7 +1919,9 @@ weir_gdf, final_weir_diagnostics = build_coastal_protection_weir(
 weir_gdf = paint.to_faces(weir_gdf, uniform=("elevation",))
 if run_round1:
     # The crest each edge would get from the GVF level instead of round 1's, by the same rule.
-    _edges = weir_edge_levels(weir_gdf, _net, gvf_round1.level_m, river_bed.width_m, _gvf_mesh)
+    _edges = weir_edge_levels(
+        weir_gdf, _net, gvf_round1.level_m, river_bed.width_m, _gvf_mesh
+    )
     _edges["crest_round1_m"] = weir_gdf["elevation"].to_numpy(float)
     _edges["crest_gvf_m"] = ceil_crest(
         np.maximum(_edges["gvf_level_m"], coastal_protection_crest_m) + weir_freeboard_m
@@ -1811,9 +1931,13 @@ if run_round1:
         _edges["crest_gvf_m"] - _edges["crest_round1_m"], CREST_BUFFER_M
     )
     gvf_summary["weir_edges_total"] = int(len(_edges))
-    log.info(f"[{round_label}] GVF crest - round-1 crest on {gvf_summary['weir_edges_crest'].get('n', 0)}"
-             f"/{len(_edges)} river weir edge(s): {json.dumps(gvf_summary['weir_edges_crest'], default=float)}")
-(round_root / "gvf_summary.json").write_text(json.dumps(gvf_summary, indent=1, default=float))
+    log.info(
+        f"[{round_label}] GVF crest - round-1 crest on {gvf_summary['weir_edges_crest'].get('n', 0)}"
+        f"/{len(_edges)} river weir edge(s): {json.dumps(gvf_summary['weir_edges_crest'], default=float)}"
+    )
+(round_root / "gvf_summary.json").write_text(
+    json.dumps(gvf_summary, indent=1, default=float)
+)
 # SFINCS drops a weir face whose crest is not above the face's subgrid
 # minimum (uv_zmin); floor every crest there so all runs keep round 1's dike.
 # The production table below only lowers pixels, so every face stays below
@@ -1866,16 +1990,31 @@ try:
 finally:
     _level_subgrid.close()
 pocket_cells = np.isfinite(pocket_cap_m)
-log.info(f"Pocket cap: {_level_subgrid.n_filled} weir cell block(s) completed past the level geotiffs")
+log.info(
+    f"Pocket cap: {_level_subgrid.n_filled} weir cell block(s) completed past the level geotiffs"
+)
 
 
 def _sparse_raster(path: Path, shape: tuple[int, int], transform: Affine):
     # NaN everywhere but the blocks written into it.
     path.parent.mkdir(parents=True, exist_ok=True)
     return rasterio.open(
-        path, "w+", driver="GTiff", dtype="float32", width=shape[1], height=shape[0], count=1,
-        crs=sf.crs, transform=transform, nodata=np.nan, compress="deflate", tiled=True,
-        blockxsize=256, blockysize=256, sparse_ok=True, BIGTIFF="IF_SAFER",
+        path,
+        "w+",
+        driver="GTiff",
+        dtype="float32",
+        width=shape[1],
+        height=shape[0],
+        count=1,
+        crs=sf.crs,
+        transform=transform,
+        nodata=np.nan,
+        compress="deflate",
+        tiled=True,
+        blockxsize=256,
+        blockysize=256,
+        sparse_ok=True,
+        BIGTIFF="IF_SAFER",
     )
 
 
@@ -1883,25 +2022,35 @@ for _lev, _path in pocket_cap_level_paths.items():
     _cell_m = mesh_levels.cell_m(_lev - 1)
     _n_px = pixels_per_side(_cell_m, subgrid_pixel_max_m)
     _shape = (mesh.nmax * 2 ** (_lev - 1) * _n_px, mesh.mmax * 2 ** (_lev - 1) * _n_px)
-    with _sparse_raster(_path, _shape, Affine(_cell_m / _n_px, 0.0, mesh.x0, 0.0, _cell_m / _n_px, mesh.y0)) as _dst:
+    with _sparse_raster(
+        _path,
+        _shape,
+        Affine(_cell_m / _n_px, 0.0, mesh.x0, 0.0, _cell_m / _n_px, mesh.y0),
+    ) as _dst:
         for _i, _block in pocket_overlays.items():
             if int(mesh.level[_i]) != _lev:
                 continue
             if _block.shape != (_n_px, _n_px):
-                raise ValueError(f"pocket cell {_i}: block {_block.shape}, level {_lev} has {_n_px} px per side")
+                raise ValueError(
+                    f"pocket cell {_i}: block {_block.shape}, level {_lev} has {_n_px} px per side"
+                )
             _dst.write(
                 _block,
                 1,
                 window=Window(
-                    (int(mesh.m[_i]) - 1) * _n_px, (int(mesh.n[_i]) - 1) * _n_px, _n_px, _n_px
+                    (int(mesh.m[_i]) - 1) * _n_px,
+                    (int(mesh.n[_i]) - 1) * _n_px,
+                    _n_px,
+                    _n_px,
                 ),
             )
 
 # The same cap on the regular subgrid pixels of round 1's dep_subgrid.tif, for
 # the flood-depth raster.
-with rasterio.open(round_root / "subgrid" / "dep_subgrid.tif") as _src, _sparse_raster(
-    pocket_cap_subgrid_path, _src.shape, _src.transform
-) as _dst:
+with (
+    rasterio.open(round_root / "subgrid" / "dep_subgrid.tif") as _src,
+    _sparse_raster(pocket_cap_subgrid_path, _src.shape, _src.transform) as _dst,
+):
     _t = _src.transform
     for _i in np.flatnonzero(pocket_cells):
         _half = 0.5 * float(mesh.size[_i])
@@ -1914,11 +2063,17 @@ with rasterio.open(round_root / "subgrid" / "dep_subgrid.tif") as _src, _sparse_
         _z = _src.read(1, window=_win)
         _xs = _t.c + (_win.col_off + np.arange(_win.width) + 0.5) * _t.a
         _ys = _t.f + (_win.row_off + np.arange(_win.height) + 0.5) * _t.e
-        _inside = (np.abs(_xs[None, :] - mesh.x[_i]) < _half) & (np.abs(_ys[:, None] - mesh.y[_i]) < _half)
+        _inside = (np.abs(_xs[None, :] - mesh.x[_i]) < _half) & (
+            np.abs(_ys[:, None] - mesh.y[_i]) < _half
+        )
         _lowered = _inside & np.isfinite(_z) & (_z > pocket_cap_m[_i])
         if _lowered.any():
             _old = _dst.read(1, window=_win)
-            _dst.write(np.where(_lowered, pocket_cap_m[_i], _old).astype(np.float32), 1, window=_win)
+            _dst.write(
+                np.where(_lowered, pocket_cap_m[_i], _old).astype(np.float32),
+                1,
+                window=_win,
+            )
 log.info(
     f"Pocket cells lowered to crest - {pocket_cap['below_crest_m']:g} m: {int(pocket_cells.sum()):,} cell(s), "
     f"{sum(int(np.isfinite(b).sum()) for b in pocket_overlays.values()):,} subgrid pixel(s). "
@@ -1935,6 +2090,85 @@ production_regular_elevation_list = [
     {"elevation": "local_pocket_cap_subgrid"},
     *excavated_subgrid_elevation_list,
 ]
+# Crest-setting fields on the paint grid that nothing below reads (functions
+# included), and the diagnostics' keys the rounds and outputs below do not use.
+_free_globals(
+    "confinement_weir_diagnostics", "weir_channel_mask", "water_side_level", "_ocean",
+    "_channel_water", "_sg", "_cell_zmin", "_river_level", "_coastal_level", "_u_zmin",
+    "_v_zmin", "_floored_surface", "_level_subgrid", "_edges", "gvf_nodes", "_gvf_mesh",
+    "pocket_overlays", "pocket_cells", "pocket_cap_m", "_z", "_old", "_lowered",
+    "_inside", "_xs", "_ys", "_block", "_src",
+)
+# Real open sea on this rule's grid, no reprojection
+# Mostly a GRID-RESOLUTION MISALIGNMENT fix, not an isolated-pocket one --
+# the weir is traced on landuse_on_grid (rule grid_align_landuse, 09b:
+# native landuse.tif resampled by mode onto the much coarser
+# SFINCS regular grid, ONCE, upstream), so the protected side disagrees with
+# native landuse.tif along the whole coast where coarse cell edges cut the
+# coastline (basin 2433835 has one connected sea component at native
+# resolution: a coastline-wide fringe, not discrete pockets).
+# The single sea/land classification for rule 12a's zsini (uncorrected, fringe
+# cells would start wet behind the weir) and for flood diagnostics
+# (src.postprocessing sea_mask_path), which reproject it onto subgrid- or
+# cell-resolution grids; that is alignment-safe only from a grid-aligned source.
+_protected_pocket_mask = final_weir_diagnostics.get(
+    "protected_pocket_mask", np.zeros(weir_landuse.shape, dtype=bool)
+)
+_sea_cells_on_grid = (weir_landuse == LANDUSE_SEA_CODE) & ~_protected_pocket_mask
+_sea_cells_arr = np.where(_sea_cells_on_grid, np.float32(1.0), np.float32(FLOAT_NODATA))
+_sea_cells_profile = {
+    "driver": "GTiff",
+    "height": _sea_cells_arr.shape[0],
+    "width": _sea_cells_arr.shape[1],
+    "count": 1,
+    "dtype": "float32",
+    "crs": weir_grid.crs,
+    "transform": weir_grid.transform,
+    "nodata": FLOAT_NODATA,
+}
+Path(snakemake.output.zsini_sea_cells).parent.mkdir(parents=True, exist_ok=True)
+with rasterio.open(snakemake.output.zsini_sea_cells, "w", **_sea_cells_profile) as _dst:
+    _dst.write(_sea_cells_arr, 1)
+log.info(
+    f"zsini sea cells (this rule's own grid, no reprojection): "
+    f"{int(_sea_cells_on_grid.sum()):,} real open-sea cell(s). "
+    f"Written: {snakemake.output.zsini_sea_cells}"
+)
+
+# Each edge's production crest, kept sparse: the rounds and outputs below need only
+# the edge water-side cells, and the paint-grid fields go before the production table.
+_edge_crest_full = _edge_crest_on_grid(final_weir_diagnostics)
+_edge_cells = (
+    None
+    if _edge_crest_full is None
+    else np.flatnonzero(final_weir_diagnostics["edge_water_side_mask"])
+)
+_edge_crest_values = None if _edge_crest_full is None else _edge_crest_full.ravel()[_edge_cells]
+final_weir_diagnostics = {"applicable": final_weir_diagnostics.get("applicable", True)}
+# The weir grid's frame is all that is read below; paint is rebuilt for round 2.
+weir_grid = SimpleNamespace(
+    shape=weir_grid.shape, transform=weir_grid.transform, crs=weir_grid.crs
+)
+_free_globals(
+    "_edge_crest_full", "weir_landuse", "paint", "_protected_pocket_mask",
+    "_sea_cells_on_grid", "_sea_cells_arr",
+)
+
+
+def _edge_crest_dense() -> np.ndarray | None:
+    if _edge_cells is None:
+        return None
+    crest = np.full(weir_grid.shape, np.nan, dtype=np.float32)
+    crest.flat[_edge_cells] = _edge_crest_values
+    return crest
+
+
+def _edge_mask_dense() -> np.ndarray:
+    mask = np.zeros(weir_grid.shape, dtype=bool)
+    mask.flat[_edge_cells] = True
+    return mask
+
+
 production_root = calib_root / "production"
 production_root.mkdir(parents=True, exist_ok=True)
 sf.root.set(production_root)
@@ -1957,10 +2191,15 @@ write_subgrid_sources(
 sf.root.set(round_root)
 
 if not run_round1:
-    period_max_zs_1 = values_at_points(_net, gvf_round1.level_m, cell_gdf["reach_id"], _cx, _cy)
+    period_max_zs_1 = values_at_points(
+        _net, gvf_round1.level_m, cell_gdf["reach_id"], _cx, _cy
+    )
 # Per-centerline-cell summary of the same rule; reporting only.
 weir_crest_cell = ceil_crest(
-    np.fmax(period_max_zs_1 + (0.0 if run_round1 else gvf_crest_buffer_m), coastal_protection_crest_m)
+    np.fmax(
+        period_max_zs_1 + (0.0 if run_round1 else gvf_crest_buffer_m),
+        coastal_protection_crest_m,
+    )
     + weir_freeboard_m
 )
 log.info(
@@ -1979,10 +2218,12 @@ if verify_crests:
     if run_round1:
         _round_diagnostics(1, round_root, final_zs, final_times_s, confinement_weir_gdf)
 elif not run_round1:
-    _crest_on_grid = _edge_crest_on_grid(final_weir_diagnostics)
+    _crest_on_grid = _edge_crest_dense()
     write_float_raster(
         snakemake.output.crest_on_grid,
-        np.full(weir_grid.shape, np.nan, dtype=np.float32) if _crest_on_grid is None else _crest_on_grid,
+        np.full(weir_grid.shape, np.nan, dtype=np.float32)
+        if _crest_on_grid is None
+        else _crest_on_grid,
         weir_grid.transform,
         weir_grid.crs,
     )
@@ -1997,7 +2238,7 @@ else:
         final_zs,
         final_times_s,
         weir_gdf,
-        crest_gap_crest_on_grid=_edge_crest_on_grid(final_weir_diagnostics),
+        crest_gap_crest_on_grid=_edge_crest_dense(),
     )
     # A previous run's round 2 would sit next to this round 1 as if current.
     shutil.rmtree(calib_root / "round2", ignore_errors=True)
@@ -2007,6 +2248,7 @@ else:
 if verify_crests:
     round_label = ROUND_TITLES[2]
     round_root = _start_round(2)
+    paint = PaintGrid(mesh)
     _set_weir(
         weir_gdf,
         final_weir_diagnostics,
@@ -2024,10 +2266,10 @@ if verify_crests:
     )
     _steady_check(round_label, final_zs, final_times_s, round_end_hr[2])
 
-    edge_crest_on_grid = _edge_crest_on_grid(final_weir_diagnostics)
+    edge_crest_on_grid = _edge_crest_dense()
     if edge_crest_on_grid is not None:
         zs_field_2 = _read_period_max_zs_field(round_root)
-        _edge_mask = final_weir_diagnostics["edge_water_side_mask"]
+        _edge_mask = _edge_mask_dense()
         # NaN (never-wetted) water side compares False -- nothing to overtop there.
         _exceedance = zs_field_2[_edge_mask] - edge_crest_on_grid[_edge_mask]
         _n_overtopped = int((_exceedance > CREST_PRECISION_M).sum())
@@ -2087,42 +2329,6 @@ Path(snakemake.output.coastal_protection_weir).parent.mkdir(parents=True, exist_
 weir_gdf.to_file(snakemake.output.coastal_protection_weir, driver="GPKG")
 log.info(
     f"Written: {snakemake.output.coastal_protection_weir} ({len(weir_gdf)} segment(s))"
-)
-
-# Real open sea on this rule's grid, no reprojection
-# Mostly a GRID-RESOLUTION MISALIGNMENT fix, not an isolated-pocket one --
-# the weir is traced on landuse_on_grid (rule grid_align_landuse, 09b:
-# native landuse.tif resampled by mode onto the much coarser
-# SFINCS regular grid, ONCE, upstream), so the protected side disagrees with
-# native landuse.tif along the whole coast where coarse cell edges cut the
-# coastline (basin 2433835 has one connected sea component at native
-# resolution: a coastline-wide fringe, not discrete pockets).
-# The single sea/land classification for rule 12a's zsini (uncorrected, fringe
-# cells would start wet behind the weir) and for flood diagnostics
-# (src.postprocessing sea_mask_path), which reproject it onto subgrid- or
-# cell-resolution grids; that is alignment-safe only from a grid-aligned source.
-_protected_pocket_mask = final_weir_diagnostics.get(
-    "protected_pocket_mask", np.zeros(weir_landuse.shape, dtype=bool)
-)
-_sea_cells_on_grid = (weir_landuse == LANDUSE_SEA_CODE) & ~_protected_pocket_mask
-_sea_cells_arr = np.where(_sea_cells_on_grid, np.float32(1.0), np.float32(FLOAT_NODATA))
-_sea_cells_profile = {
-    "driver": "GTiff",
-    "height": _sea_cells_arr.shape[0],
-    "width": _sea_cells_arr.shape[1],
-    "count": 1,
-    "dtype": "float32",
-    "crs": weir_grid.crs,
-    "transform": weir_grid.transform,
-    "nodata": FLOAT_NODATA,
-}
-Path(snakemake.output.zsini_sea_cells).parent.mkdir(parents=True, exist_ok=True)
-with rasterio.open(snakemake.output.zsini_sea_cells, "w", **_sea_cells_profile) as _dst:
-    _dst.write(_sea_cells_arr, 1)
-log.info(
-    f"zsini sea cells (this rule's own grid, no reprojection): "
-    f"{int(_sea_cells_on_grid.sum()):,} real open-sea cell(s). "
-    f"Written: {snakemake.output.zsini_sea_cells}"
 )
 
 # seed-to-mouth profiles: DEM, bed and crest of the last round, from each

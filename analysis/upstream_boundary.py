@@ -165,10 +165,11 @@ def verdict(dist_m: np.ndarray, dz_m: np.ndarray) -> dict:
     margin_m = float(test["margin_km"]) * 1000
     thr = max(tol, frac * float(dz_m[-1]))
     x_inf = influence_length(dist_m, dz_m, thr)
-    ok, why = boundary_verdict(dist_m[0], float(dz_m[0]), x_inf, tol, margin_m)
+    ok, why = boundary_verdict(dist_m[0], float(dz_m[0]), x_inf, thr, margin_m)
     return {
         "rise_mouth_m": float(dz_m[-1]),
         "rise_at_forcing_m": float(dz_m[0]),
+        "threshold_m": thr,
         "x_inf_km": x_inf / 1000,
         "margin_km": (dist_m[0] - x_inf) / 1000,
         "passes": ok,

@@ -111,6 +111,11 @@ def test_forcing_point_at_the_influence_length_fails_only_with_a_margin():
     )
 
 
+def test_rise_below_the_influence_threshold_passes_the_level_criterion():
+    assert boundary_verdict(168000.0, 0.12, 138500.0, 0.18, 5000.0) == (True, "pass")
+    assert boundary_verdict(168000.0, 0.18, 138500.0, 0.18, 5000.0) == (False, "level")
+
+
 def test_mouth_bed_above_the_sea_starts_at_the_bed():
     net, ids, dist = _network()
     bed, h_n = _uniform_bed(net)

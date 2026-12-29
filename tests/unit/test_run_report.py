@@ -3,6 +3,7 @@ import logging
 import pandas as pd
 from src.log import WARNING_MARK, setup_logging
 from src.run_report import (
+    _row,
     bifurcation_rows,
     calibration_steady_rows,
     check_table,
@@ -98,27 +99,46 @@ def test_flood_rows_fail_when_compound_floods_less_than_a_single_driver():
     assert sum(r["check"] == "flood extent" for r in rows) == 2
 
 
-def test_upstream_rows_fail_when_sea_reaches_past_forcing_point():
+def test_upstream_rows_give_one_row_per_forcing_point_with_its_worst_case():
+    case = {"reach_id": "7", "x_f_km": 158.0, "rise_mouth_m": 3.6}
     table = pd.DataFrame(
         [
-            {
+            case
+            | {
                 "case": "gvf_extreme",
                 "scenario": float("nan"),
-                "reach_id": "7",
-                "x_f_km": 58.7,
-                "rise_mouth_m": 1.6,
-                "rise_at_forcing_m": 0.09,
+                "rise_at_forcing_m": 1.56,
+                "threshold_m": 0.25,
                 "x_inf_km": float("inf"),
                 "margin_km": float("-inf"),
                 "passes": False,
-                "deciding": "level+distance",
-            }
+            },
+            case
+            | {
+                "case": "sfincs_event",
+                "scenario": "coast_100_0SLR",
+                "rise_at_forcing_m": 0.12,
+                "threshold_m": 0.18,
+                "x_inf_km": 138.5,
+                "margin_km": 19.5,
+                "passes": True,
+            },
         ]
     )
     (row,) = upstream_rows(table, 5.0, 0.8)
     assert row["status"] == "FAIL"
-    assert row["scope"] == "gvf_extreme"
-    assert "past the forcing point" in row["note"]
+    assert row["scope"] == "reach 7 (158 km)"
+    assert (row["value"], row["limit"]) == (1.56, 0.25)
+    gvf, sfincs = row["note"].split("\n")
+    assert gvf.startswith("FAIL") and "reaches the forcing point" in gvf
+    assert sfincs.startswith("PASS") and "19.5 km below the forcing point" in sfincs
+    assert " inf " not in row["note"] and "-inf" not in row["note"]
+
+
+def test_report_indents_every_line_of_a_note():
+    table = check_table([_row("boundary", "x", "s", 1.0, 2.0, "m", "PASS", "a\nb")])
+    text = format_report("1", table, pd.DataFrame(columns=["log", "message", "count"]))
+    assert "\n        a\n        b\n" in text
 
 
 def test_setup_logging_marks_only_warnings(tmp_path):

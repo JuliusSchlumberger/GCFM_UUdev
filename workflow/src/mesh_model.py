@@ -152,6 +152,16 @@ class QuadtreeTwin:
     def refined(self) -> bool:
         return self._built is not None
 
+    def close_boundary_cells(self, cells: np.ndarray) -> None:
+        """Make ``cells`` of the built mesh plain active cells (mask 1)."""
+        if self._built is None:
+            raise ValueError("close_boundary_cells: needs a built mesh")
+        ds = self.qt.quadtree_grid.data
+        mask = np.asarray(ds["mask"].values).copy()
+        mask[cells] = 1
+        ds["mask"] = ds["mask"].copy(data=mask)
+        self._built.mask[cells] = 1
+
     def set_cell_elevation(self, z: np.ndarray) -> None:
         """Cell elevation per mesh cell of the built mesh, for readers of ``sfincs.nc``."""
         z = np.asarray(z, dtype=np.float32)

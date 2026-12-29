@@ -12,7 +12,7 @@ both, so the bed's offset from rule 10's surface cancels.
 
 - x_inf: first node, going upstream, where dWL < max(level_tol_m,
   amplitude_threshold_fraction x A0), A0 = SWL - calm at the mouth;
-- verdict at (Q_mean, SWL_ext): pass if dWL at the forcing point < level_tol_m
+- verdict at (Q_mean, SWL_ext): pass if dWL at the forcing point < that threshold
   and the forcing point lies margin_km beyond x_inf;
 - reported: x_SWL (WL(Q_mean, calm) rises above SWL_ext; rule 10's surface
   runs metres higher at mean flow on steep rivers), the backwater length h/S
@@ -303,7 +303,7 @@ def check_basin(
                 threshold = max(opts.level_tol_m, frac * a0)
                 x_inf = influence_length(dist, delta, threshold)
                 ok, why = boundary_verdict(
-                    x_f, float(delta[0]), x_inf, opts.level_tol_m, opts.margin_km * 1000
+                    x_f, float(delta[0]), x_inf, threshold, opts.margin_km * 1000
                 )
                 rows.append(
                     common
@@ -410,7 +410,7 @@ def plot_profile(prof: dict, opts: SimpleNamespace, path: Path, title: str) -> N
         color="k",
         lw=0.8,
         ls="--",
-        label=f"level_tol {opts.level_tol_m:g} m",
+        label=f"threshold floor {opts.level_tol_m:g} m",
     )
     ax[1].set_ylabel("dWL vs calm sea (m)")
     ax[1].set_xlabel("distance from the mouth along the mainstem (km)")
