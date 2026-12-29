@@ -3,7 +3,7 @@
 The weir is the protection standard itself: defences run continuously along
 the whole coast and river network, hugging it with no inland offset, so
 nothing floods below the crest until overtopped. Built only by rule
-modelled_depth_estimation (10); rule 12a imports the final gpkg as-is.
+modelled_depth_estimation (11); rule 12a imports the final gpkg as-is.
 Confinement rounds use a very high crest (e.g. 1000 m) and an all-NaN
 water_side_crest_on_grid, confining coast and river alike (the confined
 river can exceed a low coastal crest near the mouth); the production weir
@@ -370,7 +370,7 @@ def cap_pocket_cells(
     SFINCS sets the weir discharge from the previous step's levels without
     relaxation (sfincs_structures.f90), so once overtopped the level of such a
     cell overshoots every time step when dt * sum(dQ/dz) / wet area > 2, at
-    any alpha (Ebro, TODO B42). Its subgrid pixels above crest - below_crest_m
+    any alpha (Ebro). Its subgrid pixels above crest - below_crest_m
     are lowered to that level, so the whole cell is wet once overtopped; the
     crest is the lowest of the cell's weir faces. Pixels are only lowered, so a
     face's subgrid minimum never rises above a crest floored on it.
@@ -679,7 +679,7 @@ def build_coastal_protection_weir(
     # puts them on the protected side.
     #  (a) Grid misalignment along the whole coast: the native landuse.tif
     #      (~30 m) resampled by mode onto the ~70 m SFINCS grid (rule
-    #      grid_align_landuse, 09b) generalizes the coastline, so land_mask is
+    #      grid_align_landuse, 09) generalizes the coastline, so land_mask is
     #      taken as ground truth; callers subtract it from the landuse==200
     #      cells on the same grid, without reprojection.
     #  (b) an ocean component surviving into water_like but not the main open

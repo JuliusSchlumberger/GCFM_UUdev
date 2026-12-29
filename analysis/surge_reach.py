@@ -25,7 +25,6 @@ Usage: python analysis/surge_reach.py [basin_id ...] [--scenario coast_100_03SLR
 """
 
 import logging
-import sys
 from pathlib import Path
 
 import matplotlib
@@ -35,8 +34,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import xarray as xr
-from _basin_inputs import spinup_dir, split_override
-from _common import REPO_ROOT, analysis_dir, analysis_path, script_parser, site_path
+from _basin_inputs import git_hash, load_config, spinup_dir, split_override
+from _common import analysis_dir, analysis_path, script_parser, site_path
 from _upstream_profile import (
     boundary_verdict,
     influence_length,
@@ -44,12 +43,10 @@ from _upstream_profile import (
     path_nodes,
     routed_discharge,
 )
-from check_river_bed import _config, _git_hash, run_round0
+from check_river_bed import run_round0
 from check_upstream_boundary import forcing_points
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
-from src.river_exit import read_sea_bzs  # noqa: E402
-from src.sfincs_map import model_mesh, nearest_active_cells, read_map  # noqa: E402
+from src.river_exit import read_sea_bzs
+from src.sfincs_map import model_mesh, nearest_active_cells, read_map
 
 log = logging.getLogger(__name__)
 
@@ -69,7 +66,7 @@ def sample_frames(map_path, x: np.ndarray, y: np.ndarray, var: str):
 
 
 def reach_basin(basin_id: str, scenario: str) -> tuple[pd.DataFrame, pd.DataFrame]:
-    cfg = _config()
+    cfg = load_config()
     test = cfg["testing"]["upstream_boundary_check"]
     level_tol_m = float(test["level_tol_m"])
     frac = float(test["amplitude_threshold_fraction"])
@@ -235,7 +232,7 @@ def main() -> None:
     parser.add_argument("--scenario", default="coast_100_03SLR")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    tag = _git_hash()
+    tag = git_hash()
     summaries = []
     for basin_id in map(str, args.basin_ids):
         summary, prof = reach_basin(basin_id, args.scenario)

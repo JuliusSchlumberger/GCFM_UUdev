@@ -13,7 +13,6 @@ Usage:
 """
 
 import logging
-import sys
 
 import cartopy.io.shapereader as shpreader
 import geopandas as gpd
@@ -24,9 +23,7 @@ import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
 import numpy as np
 import yaml
-from _common import REPO_ROOT, analysis_path, script_parser  # noqa: E402
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
+from _common import REPO_ROOT, analysis_path, script_parser
 from src.io import load_catalogue, raw_input_path
 from src.plots import _save
 from src.protection_levels import load_flopros_table

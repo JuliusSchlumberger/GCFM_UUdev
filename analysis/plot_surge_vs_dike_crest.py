@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-import sys
 
 import geopandas as gpd
 import matplotlib
@@ -29,7 +28,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import xarray as xr
 import yaml
-from _common import (  # noqa: E402
+from _common import (
     REPO_ROOT,
     add_basin_id_argument,
     analysis_path,
@@ -37,8 +36,6 @@ from _common import (  # noqa: E402
     script_parser,
     site_path,
 )
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
 from src.surge import ceil_crest, lookup_storm_tide_at_rp
 
 
@@ -52,6 +49,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=500.0,
         help="scenario surge return period in years (default: 500)",
+    )
+    parser.add_argument(
+        "--slr-m",
+        type=float,
+        default=0.0,
+        help="global-mean sea level rise of the scenario in m (default: 0)",
     )
     return parser
 
@@ -67,8 +70,6 @@ def main() -> None:
 
     with open(REPO_ROOT / "config" / "config.yml") as fh:
         config = yaml.safe_load(fh)
-    with open(REPO_ROOT / "config" / "scenarios.yml") as fh:
-        SCENARIO_DEFS = yaml.safe_load(fh) or {}
     # results_dir is a site setting; see config/site.example.yml.
     RESULTS_DIR = site_path("results_dir")
 
@@ -102,9 +103,8 @@ def main() -> None:
 
     # surge: per-station storm tide at every COAST-RP tabulated RP
     # surge_forcing.nc's storm_tide_at_rp_m/calm_sea_level_m are MDT-only (SLR is stored as a
-    # dimensionless slr_fingerprint, see src.surge.apply_slr_fingerprint). The
-    # "default" scenario's slr_m from scenarios.yml is applied as
-    # 14_build_sfincs.py does at build time.
+    # dimensionless slr_fingerprint, see src.surge.apply_slr_fingerprint).
+    # --slr-m is applied as 14_build_sfincs.py does at build time.
     surge_ds = xr.open_dataset(surge_forcing_path, decode_times=False)
     rps_yr = surge_ds["rp_yr"].values.astype(float)
     n_stations = surge_ds.sizes["station"]
@@ -122,8 +122,7 @@ def main() -> None:
     calm_sea_level_m = float(surge_ds["calm_sea_level_m"].values)
 
     slr_cfg = config["boundary_forcings"]["surge"]["slr"]
-    default_slr_m = float(SCENARIO_DEFS.get("default", {}).get("slr_m", 0.0))
-    effective_slr_m = default_slr_m if slr_cfg["enabled"] else 0.0
+    effective_slr_m = args.slr_m if slr_cfg["enabled"] else 0.0
 
     levels_by_rp = np.stack(
         [
@@ -144,7 +143,7 @@ def main() -> None:
         f"calm_sea_level_m (mean sea level correction, MDT-only): {calm_sea_level_m:+.4f} m"
     )
     log.info(
-        f"SLR target applied (scenarios.yml 'default' slr_m): "
+        f"SLR target applied (--slr-m): "
         f"{effective_slr_m:+.3f} m x per-station fingerprint "
         f"(enabled={slr_cfg['enabled']}) -- levels below already include this"
     )

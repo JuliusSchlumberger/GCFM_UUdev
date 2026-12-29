@@ -46,6 +46,7 @@ import numpy as np
 import pandas as pd
 import rasterio
 import xarray as xr
+from _basin_inputs import git_hash
 from _common import (
     DEFAULT_BASIN_ID,
     REPO_ROOT,
@@ -54,12 +55,9 @@ from _common import (
     script_parser,
     site_path,
 )
-from check_river_bed import _git_hash
 from scipy.ndimage import distance_transform_edt
 from scipy.spatial import cKDTree
 from shapely.geometry import Point
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
 from src.io import catalogue_entry, load_catalogue
 from src.landuse import LANDUSE_SEA_CODE
 from src.mesh_model import mesh_grid_data
@@ -568,8 +566,8 @@ def main() -> int:
     )
     parser.add_argument(
         "--scenario",
-        default="default",
-        help="run whose zsmax and sfincs.bzs are used (default: default)",
+        default="coast_100_0SLR",
+        help="run whose zsmax and sfincs.bzs are used (default: coast_100_0SLR)",
     )
     parser.add_argument(
         "--rp-yr",
@@ -607,7 +605,7 @@ def main() -> int:
     scenario_rp_yr, slr_m = _scenario(args.scenario)
     rp_yr = args.rp_yr if args.rp_yr is not None else (scenario_rp_yr or 100.0)
     gebco_dir = _gebco_dir()
-    tag = _git_hash()
+    tag = git_hash()
 
     summaries, failed = [], []
     for basin_id in basin_ids:

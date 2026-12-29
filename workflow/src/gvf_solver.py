@@ -34,12 +34,6 @@ def friction_slope(q, w, h, n):
     return n**2 * q**2 / (area**2 * radius ** (4.0 / 3.0))
 
 
-def froude(q, w, h):
-    """Froude number Q / (w h sqrt(g h))."""
-    h = np.maximum(h, 1e-6)
-    return q / (w * h * np.sqrt(G * h))
-
-
 def critical_depth(q: float, w: float, fr: float = 1.0) -> float:
     """Depth at which the Froude number equals ``fr`` (1: critical depth)."""
     if q <= 0:

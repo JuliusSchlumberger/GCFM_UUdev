@@ -27,8 +27,7 @@ from hydromt_sfincs.workflows import downscale_floodmap
 # subdivision of the coarse grid, sharing its origin/axes).
 
 # Memory budget for area/volume statistics. Stats are computed one frame at a
-# time, so this bounds a SINGLE frame and can exceed _coarsen_for_memory's
-# animation default (5e8, shared across all frames).
+# time, so this bounds a single frame.
 STATS_MAX_BYTES: float = 1.5e9
 
 
@@ -448,8 +447,8 @@ def compute_risk_metrics(
     """Return scalar flood-risk metrics from a downscaled, land-masked flood map.
 
     ``da_hmax``/``da_dep`` come from ``compute_max_inundation`` (areas are shares
-    of the land domain). Column names match risk_metrics.csv as read by
-    downstream adaptation measures (e.g. retreat).
+    of the land domain). Keys are the columns of the flood-metrics csv
+    written by 16_flood_metrics.py and 17c_adapt_post.py.
     ``exclude_geom_path``: polygon(s) where da_hmax AND da_dep are set to NaN
     before any metric, so the zone drops out of numerator and denominator.
     Meant for a water_retention strategy's retention zone, where captured water

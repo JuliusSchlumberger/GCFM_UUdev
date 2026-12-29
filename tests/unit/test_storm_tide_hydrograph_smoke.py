@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 from src.storm_tide_hydrograph import (
     STEPS_PER_HR,
+    average_tide_signal,
     select_events_for_level,
     station_hydrograph_components,
 )
@@ -63,6 +64,22 @@ def test_average_tide_has_high_water_at_t0(components):
     assert tide[t0] == pytest.approx(tide.max())
     assert components["high_water_m"] == pytest.approx(tide.max())
     assert components["n_tidal_cycles"] > 300
+
+
+def test_average_mixed_tide_has_no_step_at_the_cycle_joins():
+    # Semidiurnal tide with spring-neap and a weak diurnal inequality: the daily
+    # higher high water switches between the two high waters of a day.
+    t_hr = np.arange(0, 200 * 24, 1 / STEPS_PER_HR)
+    tide10 = (
+        1.0 * np.cos(2 * np.pi * t_hr / 12.42)
+        + 0.4 * np.cos(2 * np.pi * t_hr / 12.0)
+        + 0.15 * np.cos(2 * np.pi * t_hr / 23.93)
+        + 0.1 * np.cos(2 * np.pi * t_hr / 25.82)
+    )
+    signal, _ = average_tide_signal(tide10, 72.0)
+    step = np.abs(np.diff(signal))
+    neighbour = np.maximum(step[:-2], step[2:])
+    assert np.max(step[1:-1] / np.maximum(neighbour, 1e-9)) < 1.5
 
 
 def test_return_level_above_record_uses_largest_events(components):

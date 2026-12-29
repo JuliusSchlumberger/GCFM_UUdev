@@ -18,9 +18,9 @@ surge shape per return level instead of one average over the largest peaks:
   shape for a return level: the events whose peak lies within a window
             around the target -- the return level itself for
             "water_level", the surge it needs (return level - average high
-            water) for "surge". With fewer than MIN_EVENTS in the window the
-            MIN_EVENTS nearest events are taken; a target above every
-            recorded peak takes the MIN_EVENTS largest. Per limb, the mean
+            water) for "surge". With fewer than min_events in the window the
+            min_events nearest events are taken; a target above every
+            recorded peak takes the min_events largest. Per limb, the mean
             time those events spend above each fraction 0..1 of their own
             surge peak (HGRAPHER's duration averaging), over
             +-half_window_hr.
@@ -40,6 +40,7 @@ log = logging.getLogger(__name__)
 
 STEPS_PER_HR = 6  # 10-min, as HGRAPHER
 LUNAR_STEPS = 149  # 24 h 50 min
+JOIN_BLEND_STEPS = 12  # 2 h
 LEVELS = np.round(np.arange(0, 1.0001, 0.005), 3)
 EVENT_SEPARATION_HR = 72
 SURGE_PEAK_SEARCH_HR = 12.5  # one tidal cycle either side of the water-level peak
@@ -76,8 +77,11 @@ def average_tide_signal(
 ) -> tuple[np.ndarray, int]:
     """Return the average tide on +-half_window_hr (10-min), high water at t=0.
 
-    Returns (signal of length 2 * half_window_hr * 6 + 1, number of tidal
-    cycles averaged).
+    The anchor (daily higher high or lower low water) does not recur exactly
+    24 h 50 min later, so the mean cycle's end does not meet its start; its
+    last JOIN_BLEND_STEPS blend (half-cosine) into the mean tide just before
+    the next anchor, so the tiling has no step at the joins. Returns (signal
+    of length 2 * half_window_hr * 6 + 1, number of tidal cycles averaged).
     """
     use_min = abs(np.quantile(tide10, 0.99)) < abs(np.quantile(tide10, 0.01))
     arg = np.argmin if use_min else np.argmax
@@ -91,6 +95,15 @@ def average_tide_signal(
         [tide10[a : a + LUNAR_STEPS] for a in anchors if a + LUNAR_STEPS <= len(tide10)]
     )
     mean_cycle = cycles.mean(axis=0)
+    before_next = np.array(
+        [tide10[a - JOIN_BLEND_STEPS : a] for a in anchors[1:]]
+    ).mean(axis=0)
+    w = 0.5 * (
+        1.0 - np.cos(np.pi * np.arange(1, JOIN_BLEND_STEPS + 1) / JOIN_BLEND_STEPS)
+    )
+    mean_cycle[-JOIN_BLEND_STEPS:] = (1.0 - w) * mean_cycle[
+        -JOIN_BLEND_STEPS:
+    ] + w * before_next
     half = int(round(half_window_hr * STEPS_PER_HR))
     n_tiles = 2 * (half // LUNAR_STEPS + 2) + 1
     i_max = int(mean_cycle.argmax()) + (n_tiles // 2) * LUNAR_STEPS

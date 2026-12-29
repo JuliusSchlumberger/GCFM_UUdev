@@ -633,7 +633,6 @@ def main():
     csv = results_root / BASIN_ID / "runs" / "metrics_comparison.csv"
     baselines, d = load_comparison(csv)
     d = d[d.event.isin(EVENT_ORDER)].copy()
-    d = d[d.event.isin(EVENT_ORDER)]
 
     print(
         "\n# Rows sharing an identical metric vector (i.e. the approach cannot "

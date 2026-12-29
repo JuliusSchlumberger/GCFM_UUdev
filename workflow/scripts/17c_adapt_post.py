@@ -68,7 +68,6 @@ for measure_type, raw_params in strategy_def["measures"].items():
         flood_map_path=flood_map_path,
         scenario_root=str(baseline_sfincs_root),
         measure_def=measure_def,
-        catalog_path=None,  # TODO - remove? accepted but never used/forwarded by dispatch_rules
         output_dir=str(output_dir),
         hmin=hmin,
         landuse_path=landuse_path,

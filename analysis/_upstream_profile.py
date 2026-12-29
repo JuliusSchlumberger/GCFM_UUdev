@@ -1,7 +1,7 @@
 """Mainstem profiles from a forcing point to the sea for the upstream boundary and river-bed checks.
 
 The profile helpers (path, node profile, steady levels) live in src.river_profile,
-shared with rule 11; this module adds the influence helpers, which read a
+shared with rule event_timing (12d); this module adds the influence helpers, which read a
 sea-level perturbation along such a path.
 """
 
@@ -189,22 +189,4 @@ def routed_discharge(
     )
     return dict(
         zip(rivers["reach_id"].map(normalize_reach_id), np.asarray(q, dtype=float))
-    )
-
-
-def sample_sfincs_at_nodes(
-    map_path: str | Path, profile: pd.DataFrame, var: str = "zs"
-):
-    """Return ``var`` of a SFINCS map file at the active cell nearest each profile node.
-
-    The result has dims (time, node) and a ``cell_distance_m`` coordinate.
-    """
-    from src.sfincs_map import model_mesh, nearest_active_cells, read_map
-
-    cells, dist = nearest_active_cells(
-        model_mesh(Path(map_path).parent), profile["x"], profile["y"]
-    )
-    out = read_map(map_path, var, cells, decode_times=False)
-    return out.rename({out.dims[0]: "time", "cell": "node"}).assign_coords(
-        node=profile["node"].to_numpy(), cell_distance_m=("node", dist)
     )

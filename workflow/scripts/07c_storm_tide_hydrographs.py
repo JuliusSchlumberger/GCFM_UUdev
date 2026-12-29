@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 import xarray as xr
 
+from src.io import zlib_encoding
 from src.log import setup_logging
 from src.storm_tide_hydrograph import station_hydrograph_components
 from src.surge import _COASTRP_RPS
@@ -169,7 +170,7 @@ out = xr.Dataset(
     },
 )
 Path(snakemake.output.hydrographs).parent.mkdir(parents=True, exist_ok=True)
-out.to_netcdf(snakemake.output.hydrographs)
+out.to_netcdf(snakemake.output.hydrographs, encoding=zlib_encoding(out))
 log.info(
     f"Written: {snakemake.output.hydrographs} ({len(results)} station(s), {len(rps_yr)} return periods)"
 )

@@ -12,10 +12,7 @@ extend-select = ["I", "UP"]
 [tool.pyright]
 typeCheckingMode = "off"
 exclude = [
-    "analyze_dem_coverage.py",
-    "_diag_river.py",
-    "_diag_river2.py",
-    "download_glofas.py",
+    "tools/download_glofas.py",
     "plot_dag.py",
 ]
 

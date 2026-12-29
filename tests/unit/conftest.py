@@ -8,10 +8,32 @@ import sys
 from pathlib import Path
 
 import geopandas as gpd
+import numpy as np
 import pytest
 from shapely.geometry import LineString
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "workflow"))
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+# workflow/: `src.<module>`; analysis/: its scripts by name; repo root: plot_dag.
+for _path in (_REPO_ROOT, _REPO_ROOT / "analysis", _REPO_ROOT / "workflow"):
+    sys.path.insert(0, str(_path))
+
+
+def _face_segments(mesh) -> np.ndarray:
+    """End points (x0, y0, x1, y1) of every face; a face spans the smaller of its two cells."""
+    a, b = mesh.face_a, mesh.face_b
+    small = np.where(mesh.size[a] <= mesh.size[b], a, b)
+    half = 0.5 * mesh.size[small]
+    u = mesh.face_dir == 0
+    xe = np.where(u, mesh.x[a] + 0.5 * mesh.size[a], mesh.x[small] - half)
+    ye = np.where(u, mesh.y[small] - half, mesh.y[a] + 0.5 * mesh.size[a])
+    x1 = np.where(u, xe, mesh.x[small] + half)
+    y1 = np.where(u, mesh.y[small] + half, ye)
+    return np.c_[xe, ye, x1, y1]
+
+
+@pytest.fixture
+def face_segments():
+    return _face_segments
 
 
 def _network(reaches: dict[str, dict]) -> gpd.GeoDataFrame:
@@ -55,9 +77,6 @@ def water_surface_cfg() -> dict:
         "structure_min_drop_m": 0.2,
         "use_sword_obstructions": True,
         "structures": [],
-        "surface_source": "fathom",
-        "swot_min_obs": 10,
-        "swot_max_mad_m": 3.0,
         "surface_fit": "two_scale",
         "single_smoothing_m": 20000,
     }

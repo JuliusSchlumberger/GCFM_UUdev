@@ -72,11 +72,7 @@ def _write_records(path: Path, records: list[bytes]) -> None:
 
 
 def read_ind(ind_path: Path) -> np.ndarray:
-    """0-based (row, col) for each active cell, in sfincs.ind's own order.
-
-    Returns:
-        (rows, cols): two (n_active,) int arrays.
-    """
+    """Return the 0-based Fortran-order flat index of each active cell, in sfincs.ind's order."""
     ind_raw = np.fromfile(ind_path, dtype="<i4")
     n_active = int(ind_raw[0])
     if len(ind_raw) - 1 != n_active:

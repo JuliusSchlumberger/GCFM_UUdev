@@ -37,7 +37,7 @@ def _crest_label(elevation) -> str:
 # Advance
 def apply_offshore_barrier(
     flood_map_path: str, scenario_root: str, output_dir: str, elevation: float, **kwargs
-) -> str:
+) -> dict:
     """Remove coastal and compound flooding if the barrier tops the max coastal water level.
 
     elevation >= max coastal water level of the scenario: classes 2 and 3 are
@@ -363,7 +363,7 @@ def apply_coastal_levee(
     elevation: float,
     strategy_measures: dict = None,
     **kwargs,
-) -> str:
+) -> dict:
     """Remove coastal (and compound) flooding if the levee tops the max coastal water level.
 
     elevation >= max coastal water level: class 2 is cleared, and class 3 too
@@ -804,7 +804,7 @@ def apply_retreat(
 
     The flood map is copied unchanged. The deepest-flooded `retreat_fraction` of
     urban AND flooded cells move from `urban_code` to `target_code` (landuse only,
-    no subgrid rebuild), and the new raster is returned as `landuse_path`. No risk_metrics.csv is written:
+    no subgrid rebuild), and the new raster is returned as `landuse_path`. No metrics are written here:
     17c_adapt_post.py computes every metric once, at the end of the measure chain,
     from the final flood and landuse rasters.
     """
@@ -870,7 +870,6 @@ def dispatch_rules(
     flood_map_path: str,
     scenario_root: str,
     measure_def: dict,
-    catalog_path: str,
     output_dir: str,
     hmin: float,
     landuse_path: str = None,
@@ -883,13 +882,13 @@ def dispatch_rules(
     Entry point called by 17c_adapt_post.py for the post-processing method.
     hmin: config metrics.hmin [m]; measures that lower depths part-way count a
     cell left at or below it as dry, as the baseline flood map does.
-    landuse_path: read only by apply_retreat.
+    landuse_path: read by apply_retreat and apply_urban_raising.
     strategy_measures: the strategy's full measures dict
     (config/adaptation_strategies.yml), passed through unvalidated, so
     apply_coastal_levee/apply_river_levee can decide compound (class 3) flooding
     jointly.
     **params: the measure's parameters from the strategy entry in
-    config/adaptation_strategies.yml (e.g. height=2.0)
+    config/adaptation_strategies.yml (e.g. elevation=2.0)
     Returns {"method": ..., "out_raster": adapted flood map path}.
     """
     if measure_type not in selected_measures:

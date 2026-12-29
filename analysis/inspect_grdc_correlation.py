@@ -14,7 +14,6 @@ Usage:
 """
 
 import logging
-import sys
 from pathlib import Path
 
 import geopandas as gpd
@@ -22,7 +21,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 import yaml
-from _common import (  # noqa: E402
+from _common import (
     REPO_ROOT,
     analysis_dir,
     analysis_path,
@@ -30,8 +29,6 @@ from _common import (  # noqa: E402
     site_path,
 )
 from shapely.geometry import Polygon
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
 from src.domain import load_domain
 from src.extreme_values import (
     _plot_overlap_timeseries,

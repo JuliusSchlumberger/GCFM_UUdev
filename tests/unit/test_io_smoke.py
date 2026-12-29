@@ -9,7 +9,7 @@ import yaml
 from shapely.geometry import box
 from src.io import (
     catalogue_entry,
-    general_path,
+    compress_netcdf,
     load_catalogue,
     raw_input_path,
     read_geometry,
@@ -92,7 +92,6 @@ def test_load_catalogue_roots_paths_at_raw_data_root(tmp_path, monkeypatch):
     cat = load_catalogue(_catalogue(tmp_path))
     assert cat["meta"]["root"] == str(tmp_path / "raw")
     assert Path(raw_input_path(cat, "landuse")) == tmp_path / "raw" / "lc" / "lc100.tif"
-    assert Path(general_path(cat, "dem")).parts[-2:] == ("dem", "tiles")
 
 
 def test_catalogue_entry_unknown_name_raises_keyerror(tmp_path, monkeypatch):
@@ -147,3 +146,26 @@ def test_fresh_path_removes_file_and_creates_parent(tmp_path):
     old.write_bytes(b"old")
     assert not src.io.fresh_path(old).exists()
     assert src.io.fresh_path(tmp_path / "sub" / "b.bin").parent.is_dir()
+
+
+def test_compress_netcdf_keeps_dtypes_fill_values_and_values(tmp_path):
+    import netCDF4
+    import numpy as np
+    import xarray as xr
+
+    path = tmp_path / "grid.nc"
+    level = np.array([1, 2, 2, 3], dtype=np.int8)
+    z = np.array([0.5, np.nan, -1.25, 2.0], dtype=np.float32)
+    xr.Dataset(
+        {"level": ("cell", level), "z": ("cell", z, {"units": "m"})},
+        attrs={"title": "mesh"},
+    ).to_netcdf(path, encoding={"z": {"_FillValue": -9999.0}})
+    compress_netcdf(path)
+    with netCDF4.Dataset(path) as ds:
+        assert ds["z"].filters()["zlib"] and ds["level"].filters()["zlib"]
+        assert ds["z"].getncattr("_FillValue") == -9999.0
+        assert ds["level"].dtype == np.int8 and ds.getncattr("title") == "mesh"
+    with xr.open_dataset(path) as ds:
+        np.testing.assert_array_equal(ds["level"].values, level)
+        np.testing.assert_array_equal(ds["z"].values, z)
+        assert ds["z"].attrs["units"] == "m"

@@ -27,9 +27,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import yaml
+from _basin_inputs import DEFAULT_BASINS, git_hash
 from _common import REPO_ROOT, analysis_path, script_parser, site_path
-from check_river_bed import _git_hash
-from peak_lag import DEFAULT_BASINS, _his, _table, godin, peak_hr
+from peak_lag import _his, _table, godin, peak_hr
 from src.river_exit import read_sea_bzs
 from src.sfincs_run import observation_levels
 
@@ -201,7 +201,7 @@ def main() -> int:
         args.coast,
         args.river,
         args.plateau_frac,
-        _git_hash(),
+        git_hash(),
         analysis_path(None, __file__, f"{stem}.png"),
     )
     df = pd.DataFrame([{k: v for k, v in r.items() if k != "_series"} for r in rows])

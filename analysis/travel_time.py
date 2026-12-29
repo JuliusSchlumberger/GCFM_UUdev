@@ -34,13 +34,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from _basin_inputs import basin_paths, load_config, split_override
-from _common import REPO_ROOT, script_parser, site_path
+from _common import script_parser, site_path
 from _upstream_profile import routed_discharge
 from lag_plateau import plateau_basin
 from src.figure_style import panel_letters, save_figure, write_caption
 from src.river_exit import max_sea_level_m
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
 
 log = logging.getLogger(__name__)
 

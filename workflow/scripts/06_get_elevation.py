@@ -15,7 +15,7 @@
 4.  FathomDEM where valid, GEBCO elsewhere, linear blend over terrain.coast_blend_m
     seaward of the coast in open water only; FathomDEM pixels never change.
 5.  Write elevation_merged.tif (nodata -9999).
-6.  Diagnostic maps: elevation, land use, geoid offset, MDT, both datum-correction deltas.
+6.  Diagnostic rasters: geoid offset, MDT over the ocean, both datum corrections (drawn by rule analysis_preprocess).
 
 zsini.tif is NOT produced here: rule modelled_depth_estimation (11) writes
 its sea cells (zsini_sea_cells_on_grid.tif) and rule build_sfincs_skeleton

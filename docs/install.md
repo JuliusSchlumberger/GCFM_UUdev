@@ -72,7 +72,7 @@ this repository and is licensed and obtained separately.
 
 | | |
 |---|---|
-| needed by | rules that run the solver: `modelled_depth_estimation` (11), `run_spinup` (13), `run_event` (15), `adapt_run_event_pre` (17b) |
+| needed by | rules that run the solver: `modelled_depth_estimation` (11, only with `crest_source: round1` or `verify_crests: true`), `run_spinup` (13), `run_event` (15), `adapt_run_event_pre` (17b) |
 | not needed by | every other rule, including `build_sfincs`, which only writes input files |
 | version | SFINCS v2.5.0 ("Hautacam" release), multithreaded build; the restart files follow the `sfincs.YYYYMMDD.HHMMSS.rst` naming |
 | reruns | the solver rules take the binary's build revision (its `$Rev:` strings) as a param: a binary of another release reruns them, the same binary at another path does not |
@@ -86,7 +86,7 @@ built.
 
 ## Site settings
 
-Three machine-specific paths live in `config/site.yml` (gitignored). Create it
+Four machine-specific paths live in `config/site.yml` (gitignored). Create it
 from the template and fill in the keys:
 
 ```bash
@@ -190,14 +190,14 @@ pre-commit run --all-files           # ruff, pyright, pydocstyle, lock-file sync
 snakemake -n preprocess --cores 1 --config target_basins="[2433835]" target_scenarios="['compound_100_0SLR']"
 ```
 
-`pytest -q` reports 524 passed in about 3 minutes. `pre-commit` needs a git
+`pytest -q` runs in a few minutes. `pre-commit` needs a git
 clone and the one-time `pre-commit install` under [Pre-commit](#pre-commit).
 The tests and the health check need no input data. Quick-look figure titles carry the git
 commit hash; outside a git clone (for example an unpacked ZIP) they show `nogit`
 and the tests still pass. The dry run needs the site
 settings and the delta polygons under `<raw_data_root>`; for basin `2433835`
 (Ebro) and scenario `compound_100_0SLR` it lists 15 jobs for `preprocess` on an empty
-`<results_dir>` (22 for `build`). Tests that need real data carry the
+`<results_dir>` (24 for `build`). Tests that need real data carry the
 `needs_data` marker and are excluded by default.
 
 ## Pre-commit

@@ -2,7 +2,6 @@
 
 import geopandas as gpd
 import numpy as np
-import pandas as pd
 import pytest
 import rasterio
 from rasterio.transform import from_origin
@@ -10,7 +9,6 @@ from shapely.geometry import LineString
 from src.water_surface import (
     build_water_surface,
     condition_channels_to_surface,
-    raise_wet_cells_to,
     read_water_surface,
     river_cells_at_surface,
     sample_centrelines,
@@ -83,63 +81,6 @@ def test_long_slope_smoothing_keeps_the_level_and_lifts_tread_slopes(water_surfa
     ]  # within the first tread, away from its riser
     assert np.max(short.slope[tread]) < 1e-5
     assert np.min(long_.slope[tread]) > 2e-5
-
-
-def _swot(xs, level, mad=0.5, n_obs=20, reach="1"):
-    return pd.DataFrame(
-        {
-            "reach_id": reach,
-            "x": xs,
-            "y": 0.0,
-            "level_m": level,
-            "mad_m": mad,
-            "n_obs": n_obs,
-        }
-    )
-
-
-def test_swot_source_replaces_the_fathom_staircase(water_surface_cfg):
-    rivers = _rivers({"1": {"xy": [(0, 0), (40000, 0)]}})
-    staircase = _sampler(lambda r, a: 8.0 - 2.0 * np.floor(a / 10000.0))
-    xs = np.arange(0.0, 40001.0, 200.0)
-    swot = _swot(xs, 4.0 - 1e-4 * xs)
-    surface, _ = build_water_surface(
-        rivers,
-        staircase,
-        dict(water_surface_cfg, surface_source="sword_swot"),
-        swot_nodes=swot,
-    )
-    ch, lvl = _reach_profile(surface, "1")
-    interior = (ch > 5000) & (ch < 35000)
-    assert np.max(np.abs(lvl - (4.0 - 1e-4 * ch))[interior]) < 0.1
-    assert set(surface.level_source) == {"swot"}
-    # FathomDEM medians are kept as level_raw_m
-    assert np.nanmax(surface.level_raw_m) == pytest.approx(8.0)
-
-
-def test_swot_nodes_failing_the_filters_are_filled_from_neighbours(water_surface_cfg):
-    rivers = _rivers({"1": {"xy": [(0, 0), (20000, 0)]}})
-    xs = np.arange(0.0, 20001.0, 200.0)
-    mad = np.where((xs > 8000) & (xs < 12000), 5.0, 0.5)  # rejected stretch
-    level = np.where(mad > 3, 50.0, 3.0 - 1e-4 * xs)  # its values are outliers
-    surface, _ = build_water_surface(
-        rivers,
-        _sampler(lambda r, a: 9.0 + 0 * a),
-        dict(water_surface_cfg, surface_source="sword_swot"),
-        swot_nodes=_swot(xs, level, mad=mad),
-    )
-    assert "filled" in set(surface.level_source)
-    assert np.nanmax(surface.level_m) < 3.5
-
-
-def test_sword_swot_without_swot_nodes_fails(water_surface_cfg):
-    rivers = _rivers({"1": {"xy": [(0, 0), (5000, 0)]}})
-    with pytest.raises(ValueError, match="swot_nodes"):
-        build_water_surface(
-            rivers,
-            _sampler(lambda r, a: 1.0 + 0 * a),
-            dict(water_surface_cfg, surface_source="sword_swot"),
-        )
 
 
 def test_single_fit_uses_one_length_for_level_and_slope(water_surface_cfg):
@@ -449,13 +390,3 @@ def test_no_sea_mouth_fails_loudly(water_surface_cfg):
             water_surface_cfg,
             sea_level_m=0.0,
         )
-
-
-def test_raise_wet_cells_lifts_only_wet_masked_cells_below_the_level():
-    ini = np.array([[0.5, 2.0, np.nan], [0.1, 0.1, 0.1]], dtype=np.float32)
-    mask = np.array([[True, True, True], [True, False, False]])
-    out, n = raise_wet_cells_to(ini, mask, 1.0)
-    np.testing.assert_array_equal(out[0, :2], [1.0, 2.0])
-    assert np.isnan(out[0, 2])
-    np.testing.assert_allclose(out[1], [1.0, 0.1, 0.1], rtol=1e-6)
-    assert n == 2

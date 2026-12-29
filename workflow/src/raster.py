@@ -251,7 +251,7 @@ def vectorize_land_from_landuse(
     """Vectorize landuse != 200 (not sea) within wgs84_bounds into land polygons.
 
     No reprojection: the result keeps the source CRS (EPSG:4326). Used by rules
-    prepare_landuse (05) and get_protection_levels (03). The window is
+    prepare_landuse (05) and analysis_preprocess (19). The window is
     decimated by mode (no class invented) to at most max_pixels before tracing;
     the polygons are a figure background only, and a 10 m source (ESA
     WorldCover) gives ~26M pixels per delta. None disables decimation.
@@ -331,7 +331,7 @@ def restrict_water_level_boundary_to_sea(
     """Turn water-level boundary cells (mask == 2) not on grid sea (200) into active cells (1).
 
     Applied after hydromt create_boundary(btype="waterlevel") by rules
-    modelled_depth_estimation (10) and build_sfincs_skeleton (13) instead of
+    modelled_depth_estimation (11) and build_sfincs_skeleton (12a) instead of
     exclude_polygon=<land polygons>: those are traced from the native land-use
     raster and can disagree with the grid's land/sea split at the domain edge.
     Returns (new_mask, n_cells_moved_off_the_boundary).

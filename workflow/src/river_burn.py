@@ -347,7 +347,7 @@ def channel_polygons(rivers: gpd.GeoDataFrame, width_column: str = "width") -> l
     """Return each reach's channel: its centreline buffered by width / 2, in the rivers' CRS.
 
     The one definition of the channel: rule 11 burns the bed into it, and the
-    channel land use and Manning n (rules 09, 09, 09) are set inside it.
+    channel land use and Manning n (rule 09) are set inside it.
     Reaches without a positive width are skipped. Raises ValueError for a
     geographic CRS, where width / 2 would be read as degrees.
     """

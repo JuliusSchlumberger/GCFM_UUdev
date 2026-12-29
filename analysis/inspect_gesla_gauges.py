@@ -21,7 +21,6 @@ Usage:
 """
 
 import logging
-import sys
 from pathlib import Path
 
 import geopandas as gpd
@@ -32,13 +31,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import xarray as xr
-from _common import REPO_ROOT, analysis_path, script_parser, site_path
+from _common import analysis_path, script_parser, site_path
+from matplotlib.lines import Line2D
 from scipy import stats
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
-from matplotlib.lines import Line2D  # noqa: E402
-from src.domain import load_domain  # noqa: E402
-from src.figure_style import (  # noqa: E402
+from src.domain import load_domain
+from src.figure_style import (
     OKABE_ITO,
     figure_size,
     panel_letters,

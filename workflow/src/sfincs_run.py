@@ -1005,14 +1005,19 @@ def discharge_kinks(
     return lines
 
 
+FLAT_STEP_M = 1e-4  # neighbouring hourly steps below this count as a flat level
+
+
 def water_level_jumps(
     hours: np.ndarray, zs: np.ndarray, jump_ratio_max: float, jump_min_m: float
 ) -> list[str]:
     """Return a line per boundary point with an hourly step out of line with its neighbours.
 
     A step larger than jump_min_m counts when it exceeds jump_ratio_max times
-    the larger of the steps before and after it. Tidal turns stay below 2;
-    a step from a flat sea is unbounded.
+    the larger of the steps before and after it and the point's median hourly
+    step. Tidal turns stay below 2; the median keeps a short flat stretch of
+    a large tide (a double low water) from reading as a jump; a step from a
+    flat sea is unbounded.
     """
     lines = []
     if zs.shape[0] < 2:
@@ -1020,15 +1025,20 @@ def water_level_jumps(
     d = np.diff(zs, axis=0)
     pad = np.vstack([np.zeros((1, d.shape[1])), d, np.zeros((1, d.shape[1]))])
     neighbour = np.maximum(np.abs(pad[:-2]), np.abs(pad[2:]))
+    reference = np.maximum(neighbour, np.median(np.abs(d), axis=0)[None, :])
     big = np.abs(d) > jump_min_m
-    ratio = np.where(big, np.abs(d) / np.maximum(neighbour, 1e-12), 0.0)
+    ratio = np.where(big, np.abs(d) / np.maximum(reference, 1e-12), 0.0)
     for j in range(zs.shape[1]):
         if ratio[:, j].max() > jump_ratio_max:
             k = int(np.argmax(ratio[:, j]))
+            size = (
+                f"{ratio[k, j]:.1f} x its neighbours or median step (max {jump_ratio_max:g})"
+                if reference[k, j] >= FLAT_STEP_M
+                else "from a flat level"
+            )
             lines.append(
                 f"water-level point {j + 1}: step {d[k, j]:+.3f} m from {hours[k]:g} to "
-                f"{hours[k + 1]:g} h, {min(ratio[k, j], 1e6):.1f} x its neighbours "
-                f"(max {jump_ratio_max:g})"
+                f"{hours[k + 1]:g} h, {size}"
             )
     return lines
 

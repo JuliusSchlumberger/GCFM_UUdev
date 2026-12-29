@@ -5,18 +5,15 @@ import logging
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import rasterio
 import yaml
 from _basin_inputs import load_config
 from _common import REPO_ROOT, site_path
-from dike_drainage import (
-    _model_time,
-    _read_inp,
-    _write_inp,
-    write_valve_file,
-)
 from rasterio.transform import from_origin
 from scipy.interpolate import PchipInterpolator
+from src.check_valves import write_valve_file
+from src.figure_style import OKABE_ITO
 from src.hydromt_sfincs_patch import patch_subgrid_write
 from src.sfincs_run import run_sfincs_subprocess
 from src.surge import ceil_crest
@@ -28,6 +25,48 @@ WEIR_COEF = 0.6  # par1 of the production sfincs.weir
 CONFINED_CREST_M = 1000.0
 TREF = "20000101 000000"
 RUN_TIMEOUT_S = 3 * 3600
+
+MAIN_COEF = (
+    100.0  # m^2.5/s: an open 100 m face at about 0.5 m of water on land (Manning 0.04)
+)
+WEIRS, VALVES, NO_DIKES = "weirs", f"check_valves_c{MAIN_COEF:g}", "no_dikes"
+COASTAL = "coastal_dike_only"
+COASTAL_VALVES = f"coastal_dike_only_check_valves_c{MAIN_COEF:g}"
+# Dike configuration: (label, colour, line style, marker).
+CONFIG_STYLE = {
+    WEIRS: ("All dikes", OKABE_ITO[6], "-", "o"),
+    VALVES: ("All dikes + check valves", OKABE_ITO[5], "--", "s"),
+    COASTAL: ("Coastal dike only", OKABE_ITO[7], "-.", "D"),
+    COASTAL_VALVES: (
+        "Coastal dike + check valves",
+        OKABE_ITO[1],
+        (0, (5, 1, 1, 1)),
+        "v",
+    ),
+    NO_DIKES: ("No dikes", OKABE_ITO[0], ":", "^"),
+}
+
+
+def valves_config(coef: float) -> str:
+    return f"check_valves_c{coef:g}"
+
+
+def _read_inp(path: Path) -> list[tuple[str, str]]:
+    rows = []
+    for line in path.read_text().splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            rows.append((k.strip(), v.strip()))
+    return rows
+
+
+def _write_inp(path: Path, rows: list[tuple[str, str]]) -> None:
+    path.write_text("".join(f"{k:<20} = {v}\n" for k, v in rows))
+
+
+def _model_time(tref: pd.Timestamp, seconds: float) -> str:
+    return (tref + pd.Timedelta(seconds=seconds)).strftime("%Y%m%d %H%M%S")
+
 
 Cell = tuple[int, int]
 
@@ -245,7 +284,6 @@ def run_model(
 
     faces and valve_faces are (land cell, water cell) pairs.
     """
-    import pandas as pd
 
     dst.mkdir(parents=True, exist_ok=True)
     rows = []

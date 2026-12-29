@@ -1,6 +1,6 @@
 """Plot the study basin's input maps, return-period curves and forced hydrographs.
 
-Same WGS84 style (land polygons + river network) as flood_maps.py. Uses the
+Same WGS84 style (land polygons + river network) as flood_map_attribution.py. Uses the
 SFINCS-grid-aligned rasters fed to the model. Both are clipped to the
 model domain polygon: landuse_on_grid.tif has no nodata and fills its whole
 rectangle with valid classes, so unclipped panels would differ in extent.
@@ -13,7 +13,6 @@ Output, in <results_dir>/<BASIN_ID>/figures/analysis/ (BASIN_ID = 2433835):
 """
 
 import json
-import sys
 
 import geopandas as gpd
 import matplotlib.dates as mdates
@@ -21,20 +20,18 @@ import matplotlib.pyplot as plt
 import numpy as np
 import shapely
 import xarray as xr
-from _common import REPO_ROOT, analysis_path, script_parser, site_path  # noqa: E402
+from _common import analysis_path, script_parser, site_path
 from hydromt_sfincs import SfincsModel
 from matplotlib.colors import BoundaryNorm, ListedColormap, TwoSlopeNorm, to_hex
 from matplotlib.patches import Patch
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
-from src.plots import (  # noqa: E402
+from src.plots import (
     _BATHY_CMAP,
     _LC_COLORS,
     _LC_NAMES,
     read_raster_reprojected_for_plot,
 )
-from src.river_exit import sea_bnd_indices  # noqa: E402
-from src.sfincs_run import read_discharge_by_crossing  # noqa: E402
+from src.river_exit import sea_bnd_indices
+from src.sfincs_run import read_discharge_by_crossing
 
 BASIN_ID = "2433835"
 
@@ -214,38 +211,6 @@ def main() -> None:
     domain_dir = basin_root / "preprocessing_inputs" / "domain"
     domain_poly = _read_domain_poly(domain_dir)
 
-    # standalone elevation
-    fig, ax = plt.subplots(figsize=(8, 7))
-    im = draw_elevation_panel(ax, domain_dir, domain_poly)
-    cbar = fig.colorbar(im, ax=ax, extend="max", fraction=0.03, pad=0.04)
-    cbar.set_label("Elevation (m)")
-    ax.set_xlabel("Longitude (°)")
-    ax.set_ylabel("Latitude (°)")
-    ax.set_title(f"Elevation -- basin {BASIN_ID}")
-    fig.tight_layout()
-    # out_path = out_dir / "fig_elevation_map.png"
-    # fig.savefig(out_path, dpi=150, bbox_inches="tight")
-    # plt.close(fig)
-    # print(f"Wrote {out_path}")
-
-    # standalone land use
-    fig, ax = plt.subplots(figsize=(9, 7))
-    present = draw_landuse_panel(ax, domain_dir, domain_poly)
-    ax.set_xlabel("Longitude (°)")
-    ax.set_ylabel("Latitude (°)")
-    ax.set_title(f"Land use (Copernicus LC100, 2019) -- basin {BASIN_ID}")
-    ax.legend(
-        handles=_lc_legend_handles(present),
-        loc="lower right",
-        fontsize=8,
-        framealpha=0.9,
-    )
-    fig.tight_layout()
-    # out_path = out_dir / "fig_landuse_map.png"
-    # fig.savefig(out_path, dpi=150, bbox_inches="tight")
-    # plt.close(fig)
-    # print(f"Wrote {out_path}")
-
     # combined elevation | land use
     # Colorbar in its own gridspec column: fig.colorbar(ax=ax1) would shrink ax1
     # relative to ax2.
@@ -264,13 +229,11 @@ def main() -> None:
     cbar.set_label("Elevation (m)")
     ax1.set_xlabel("Longitude (°)")
     ax1.set_ylabel("Latitude (°)")
-    # ax1.set_title("Elevation", size=13)
 
     present = draw_landuse_panel(ax2, domain_dir, domain_poly)
     ax2.set_xlabel("Longitude (°)")
     ax2.set_ylabel("")
     ax2.set_yticks([])
-    # ax2.set_title("Land use (Copernicus LC100)", size=13)
     ax2.legend(
         handles=_lc_legend_handles(present),
         loc="lower right",

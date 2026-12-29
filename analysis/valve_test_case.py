@@ -32,7 +32,7 @@ import pandas as pd
 import xarray as xr
 from _basin_inputs import load_config
 from _common import analysis_dir, script_parser, site_path
-from dike_drainage import (
+from _valve_models import (
     COASTAL,
     COASTAL_VALVES,
     CONFIG_STYLE,

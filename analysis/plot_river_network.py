@@ -9,18 +9,14 @@ Usage:
 """
 
 import logging
-import sys
 from types import SimpleNamespace
 
 from _common import (
-    REPO_ROOT,
     add_basin_id_argument,
     analysis_path,
     script_parser,
     site_path,
 )
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
 from src.domain import load_domain
 from src.plots import plot_river_network
 
@@ -28,7 +24,7 @@ log = logging.getLogger(__name__)
 
 
 def rule_io(basin_id: str) -> SimpleNamespace:
-    """Return the inputs, params and outputs the former Snakemake rule passed in."""
+    """Return the input and output paths of a basin's river-network map."""
     dom = site_path("results_dir") / basin_id / "preprocessing_inputs" / "domain"
     return SimpleNamespace(
         input=SimpleNamespace(

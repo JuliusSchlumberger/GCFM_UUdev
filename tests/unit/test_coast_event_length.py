@@ -1,12 +1,7 @@
 """Tests for analysis/coast_event_length.py."""
 
-import sys
-from pathlib import Path
-
+import coast_event_length as cel
 import numpy as np
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
-import coast_event_length as cel  # noqa: E402
 
 HG = {"window_hr": 60, "max_window_hr": 240, "protection_fraction": 0.5, "ramp_hr": 6.0}
 

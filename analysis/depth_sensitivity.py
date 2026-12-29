@@ -178,7 +178,11 @@ def main() -> int:
     parser.add_argument("basin_ids", nargs="*", default=[])
     parser.add_argument("--scale", type=float, help="run: the depth scale")
     parser.add_argument("--scales", type=float, nargs="+", default=[0.7, 1.3])
-    parser.add_argument("--scenarios", nargs="+", default=["default"])
+    parser.add_argument(
+        "--scenarios",
+        nargs="+",
+        default=["coast_100_0SLR", "river_100_0SLR", "compound_100_0SLR"],
+    )
     parser.add_argument("--cores", type=int, default=14)
     parser.add_argument("--runs-root", default=None)
     args = parser.parse_args()

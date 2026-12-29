@@ -21,11 +21,10 @@ import numpy as np
 import xarray as xr
 from src.grid import Mesh
 from src.hydromt_sfincs_patch import (
-    SUBGRID_ZLIB_LEVEL,
     map_on_block_threads,
     raster_catalog_entry,
 )
-from src.io import fresh_path
+from src.io import compress_netcdf, fresh_path, zlib_encoding
 
 log = logging.getLogger(__name__)
 _TWINS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
@@ -440,16 +439,15 @@ class QuadtreeTwin:
         table = self.table
         if not len(table.data_vars):
             raise ValueError("QuadtreeTwin.write_table: no subgrid table built")
-        encoding = {
-            v: {"zlib": True, "complevel": SUBGRID_ZLIB_LEVEL} for v in table.data_vars
-        }
-        table.to_netcdf(fresh_path(root / SUBGRID_FILE), encoding=encoding)
+        table.to_netcdf(fresh_path(root / SUBGRID_FILE), encoding=zlib_encoding(table))
 
     def write_grid(self, root: str | Path | None = None) -> None:
         self._sync()
         root = Path(root or self._sf.root.path)
         root.mkdir(parents=True, exist_ok=True)
         self.qt.quadtree_grid.write(str(root / QTR_FILE))
+        # hydromt writes it uncompressed; SFINCS reads the zlib file unchanged.
+        compress_netcdf(root / QTR_FILE)
 
     def write(self, root: str | Path | None = None, table: bool = True) -> None:
         """Write ``sfincs.nc`` (and the subgrid table) into ``root`` and point its sfincs.inp at them.

@@ -5,24 +5,25 @@ reports the time of each wet cell's maximum water level relative to the surge
 peak (from the hourly zsmax envelope), the share of cells peaking in the run's
 last 6 h (window too short), the flatness of the river crest (tau95/tau90: hours
 before the peak that the summed inflow is within 5/10 % of it) and the
-gravity-wave travel time from the main inflow to the open sea boundary along
-wet cells at flood stage (sum of dx / sqrt(g h)). The lag is immaterial when
-that travel time is below tau95. Cells peaking in the last 6 h that were dry at
-the event start are grouped into connected compartments; their hourly volume
-(level-based, zs - zb over the cell area) shows whether they are still filling
-when the run ends. Writes check_event_timing_summary.csv and _compartments.csv
-to <results_dir>/figures/analysis/ and, per basin, two maps
+gravity-wave travel time from the main inflow to the nearest water-level
+boundary cell (sea, or a river exit) along wet cells at flood stage (sum of
+dx / sqrt(g h)). The lag is immaterial when that travel time is below tau95.
+Cells peaking in the last 6 h that were dry at the event start are grouped into
+connected compartments; their hourly volume (level-based, zs - zb over the cell
+area) shows whether they are still filling when the run ends. Shares and
+percentiles count mesh cells; paths, compartments and maps use the mesh painted
+at its finest cell size. Writes check_event_timing_summary.csv and
+_compartments.csv to <results_dir>/figures/analysis/ and, per basin, two maps
 90_check_event_timing_<scenario>_time_of_max.png and _late_compartments.png to
 <results_dir>/<basin>/figures/analysis/.
 
 Usage:
     python analysis/check_event_timing.py                  # every basin with an event run
     python analysis/check_event_timing.py 2433835 1248635  # only these basins
-    python analysis/check_event_timing.py --scenario noslr
+    python analysis/check_event_timing.py --scenario coast_100_0SLR
 """
 
 import logging
-import sys
 
 import matplotlib
 
@@ -31,13 +32,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import xarray as xr
-from _common import REPO_ROOT, analysis_path, script_parser, site_path
+from _common import analysis_path, script_parser, site_path
 from scipy import ndimage
-
-if str(REPO_ROOT / "workflow") not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT / "workflow"))
-from src.event_timing import gravity_wave_travel  # noqa: E402
-from src.river_exit import read_sea_bzs  # noqa: E402
+from src.event_timing import gravity_wave_travel
+from src.mesh_paint import PaintGrid
+from src.river_exit import read_sea_bzs
+from src.sfincs_map import model_mesh, nearest_active_cells, read_map
+from src.sfincs_run import parse_sfincs_inp
 
 log = logging.getLogger(__name__)
 
@@ -45,16 +46,7 @@ LATE_HR = 6.0  # a maximum this close to the run end means the window may cut it
 MIN_RISE_M = 0.05  # cells whose level rises less than this over the run have no meaningful peak time
 WET_M = 0.05
 SETTLED_HR = 12.0  # the peak water level everywhere should be reached by this long after the surge peak
-MIN_COMPARTMENT_CELLS = 10
-
-
-def read_inp(path) -> dict:
-    out = {}
-    for line in open(path):
-        if "=" in line:
-            k, v = line.split("=", 1)
-            out[k.strip()] = v.strip()
-    return out
+MIN_COMPARTMENT_AREA_M2 = 1.0e5
 
 
 def parse_timestamp(value: str) -> pd.Timestamp:
@@ -70,61 +62,60 @@ def hours_before_peak_within(t_hr: np.ndarray, q: np.ndarray, frac: float) -> fl
     return float(tt[ip] - tt[below[-1]]) if below.size else np.nan
 
 
-def _cell_centres(ds: xr.Dataset) -> tuple[np.ndarray, np.ndarray]:
-    cx, cy = ds.corner_x.values, ds.corner_y.values
-    xc = 0.25 * (cx[:-1, :-1] + cx[1:, :-1] + cx[:-1, 1:] + cx[1:, 1:])
-    yc = 0.25 * (cy[:-1, :-1] + cy[1:, :-1] + cy[:-1, 1:] + cy[1:, 1:])
-    return xc, yc
-
-
-def _label_compartments(mask: np.ndarray, min_cells: int) -> tuple[np.ndarray, int]:
+def _label_compartments(mask: np.ndarray, min_pixels: int) -> tuple[np.ndarray, int]:
     labels, n = ndimage.label(mask)
     sizes = np.bincount(labels.ravel(), minlength=n + 1)
-    small = sizes < min_cells
+    small = sizes < min_pixels
     small[0] = False
     labels[small[labels]] = 0
     return ndimage.label(labels > 0)
 
 
 def _compartment_volumes(
-    labels: np.ndarray, n: int, zb: np.ndarray, zs_frames, cell_area_m2: float
+    cell_label: np.ndarray, n: int, zb: np.ndarray, zs_frames, cell_area_m2: np.ndarray
 ) -> np.ndarray:
     """Return the level-based volume (m3) of each compartment per frame, shape (frames, n)."""
-    flat = labels.ravel()
-    inside = flat > 0
+    inside = cell_label > 0
     out = []
     for zs in zs_frames:
-        h = np.nan_to_num(np.maximum(zs - zb, 0.0)).ravel()
+        h = np.nan_to_num(np.maximum(zs - zb, 0.0))
         out.append(
-            np.bincount(flat[inside], weights=h[inside], minlength=n + 1)[1:]
-            * cell_area_m2
+            np.bincount(
+                cell_label[inside],
+                weights=(h * cell_area_m2)[inside],
+                minlength=n + 1,
+            )[1:]
         )
     return np.vstack(out)
 
 
 def _compartment_table(
     labels: np.ndarray,
+    cell_label: np.ndarray,
     n: int,
     zb: np.ndarray,
-    wet0: np.ndarray,
+    wet0_painted: np.ndarray,
     zs_frames,
     t_hr: np.ndarray,
     t_surge_hr: float,
-    cell_area_m2: float,
+    cell_area_m2: np.ndarray,
 ) -> pd.DataFrame:
-    vol = _compartment_volumes(labels, n, zb, zs_frames, cell_area_m2)
+    """Return one row per compartment; labels are on the paint grid, cell_label per mesh cell."""
+    vol = _compartment_volumes(cell_label, n, zb, zs_frames, cell_area_m2)
     i_back = int(np.searchsorted(t_hr, t_hr[-1] - LATE_HR))
     v_surge = np.array([np.interp(t_surge_hr, t_hr, vol[:, k]) for k in range(n)])
     near_water = np.isin(
-        np.arange(1, n + 1), labels[ndimage.binary_dilation(wet0) & (labels > 0)]
+        np.arange(1, n + 1),
+        labels[ndimage.binary_dilation(wet0_painted) & (labels > 0)],
     )
-    cells = np.bincount(labels.ravel(), minlength=n + 1)[1:]
+    cells = np.bincount(cell_label, minlength=n + 1)[1:]
+    area_m2 = np.bincount(cell_label, weights=cell_area_m2, minlength=n + 1)[1:]
     with np.errstate(divide="ignore", invalid="ignore"):
         return pd.DataFrame(
             {
                 "compartment": np.arange(1, n + 1),
                 "cells": cells,
-                "area_km2": cells * cell_area_m2 / 1e6,
+                "area_km2": area_m2 / 1e6,
                 "volume_at_surge_m3": v_surge,
                 "volume_end_m3": vol[-1],
                 "share_gained_after_surge": np.where(
@@ -133,7 +124,7 @@ def _compartment_table(
                 "inflow_last6h_m3s": (vol[-1] - vol[i_back])
                 / ((t_hr[-1] - t_hr[i_back]) * 3600.0),
                 "mean_rise_last6h_cm_hr": (vol[-1] - vol[i_back])
-                / (cells * cell_area_m2)
+                / area_m2
                 / (t_hr[-1] - t_hr[i_back])
                 * 100.0,
                 "borders_initial_water": near_water,
@@ -145,9 +136,10 @@ def check_basin(
     results_dir, basin_id: str, scenario: str
 ) -> tuple[dict, pd.DataFrame] | None:
     run = results_dir / basin_id / "runs" / scenario / "sfincs"
-    if not (run / "sfincs_map.nc").exists():
+    map_path = run / "sfincs_map.nc"
+    if not map_path.exists():
         return None
-    inp = read_inp(run / "sfincs.inp")
+    inp = parse_sfincs_inp(run / "sfincs.inp")
     tref, tstart, tstop = (parse_timestamp(inp[k]) for k in ("tref", "tstart", "tstop"))
     offset_hr = (tstart - tref).total_seconds() / 3600.0
     run_hr = (tstop - tstart).total_seconds() / 3600.0
@@ -159,18 +151,21 @@ def check_basin(
     t_q_hr = dis[:, 0] / 3600.0
     t_river_hr = t_q_hr[np.argmax(q_total)] - offset_hr
 
-    with xr.open_dataset(run / "sfincs_map.nc") as ds:
-        zsmax = ds.zsmax.values
-        if zsmax.ndim == 2 or zsmax.shape[0] < 2:
+    with xr.open_dataset(map_path) as ds:
+        if "timemax" not in ds.zsmax.dims or ds.sizes["timemax"] < 2:
             log.warning(
                 f"{basin_id}: zsmax has no time axis (dtmaxout >= run length); timing skipped"
             )
             return None
         t_max_hr = (ds.timemax.values - np.datetime64(tstart)) / np.timedelta64(1, "h")
-        zb = ds.zb.values
-        zs0 = ds.zs.values[0]
-        msk = ds.msk.values
-        xc, yc = _cell_centres(ds)
+        t_zs_hr = (ds.time.values - np.datetime64(tstart)) / np.timedelta64(1, "h")
+    mesh = model_mesh(run)
+    paint = PaintGrid(mesh)
+    cell_area_m2 = (paint.dx * paint.pixels_per_cell) ** 2.0
+    zsmax = read_map(map_path, "zsmax").values
+    zb = read_map(map_path, "zb").values
+    zs = read_map(map_path, "zs").values
+    zs0 = zs[0]
 
     finite = np.isfinite(zsmax)
     peak = np.nanmax(np.where(finite, zsmax, np.nan), axis=0)
@@ -190,12 +185,14 @@ def check_basin(
 
     src = np.loadtxt(run / "sfincs.src", usecols=(0, 1), ndmin=2)
     main = int(np.argmax(dis[:, 1:].max(axis=0)))
-    d2 = (xc - src[main, 0]) ** 2 + (yc - src[main, 1]) ** 2
-    start = np.unravel_index(
-        np.nanargmin(np.where(np.isfinite(d2), d2, np.inf)), d2.shape
-    )
+    main_cell = int(nearest_active_cells(mesh, [src[main, 0]], [src[main, 1]])[0][0])
+    start = tuple(int(v) for v in np.argwhere(paint.cell == main_cell)[0])
     t_wave_hr, path_km = gravity_wave_travel(
-        peak - zb, wet, start, msk == 2, float(inp["dx"])
+        paint.paint(peak - zb, np.nan),
+        paint.paint(wet, False),
+        start,
+        paint.paint(mesh.mask == 2, False),
+        paint.dx,
     )
 
     tau95 = hours_before_peak_within(t_q_hr, q_total, 0.95)
@@ -227,20 +224,25 @@ def check_basin(
 
     late = rising & (t_max_hr[i_peak] >= t_max_hr[-1] - LATE_HR)
     wet0 = np.isfinite(zs0) & (zs0 - zb > WET_M)
-    labels, n_comp = _label_compartments(late & ~wet0, MIN_COMPARTMENT_CELLS)
-    cell_area_m2 = float(inp["dx"]) * float(inp.get("dy", inp["dx"]))
-    with xr.open_dataset(run / "sfincs_map.nc") as ds:
-        t_zs_hr = (ds.time.values - np.datetime64(tstart)) / np.timedelta64(1, "h")
-        comp = _compartment_table(
-            labels,
-            n_comp,
-            zb,
-            wet0,
-            (ds.zs[i].values for i in range(ds.sizes["time"])),
-            t_zs_hr,
-            t_surge_hr,
-            cell_area_m2,
-        )
+    wet0_painted = paint.paint(wet0, False)
+    labels, n_comp = _label_compartments(
+        paint.paint(late & ~wet0, False),
+        int(np.ceil(MIN_COMPARTMENT_AREA_M2 / paint.dx**2)),
+    )
+    on_mesh = paint.cell >= 0
+    cell_label = np.zeros(mesh.n_cells, dtype=np.int64)
+    cell_label[paint.cell[on_mesh]] = labels[on_mesh]
+    comp = _compartment_table(
+        labels,
+        cell_label,
+        n_comp,
+        zb,
+        wet0_painted,
+        zs,
+        t_zs_hr,
+        t_surge_hr,
+        cell_area_m2,
+    )
     comp.insert(0, "basin_id", basin_id)
     rec |= {
         "late_cells": int(late.sum()),
@@ -257,7 +259,7 @@ def check_basin(
 
     fig, ax = plt.subplots(figsize=(7, 6))
     im = ax.imshow(
-        np.where(rising, rel_hr, np.nan),
+        paint.paint(np.where(rising, rel_hr, np.nan), np.nan),
         origin="lower",
         cmap="RdBu_r",
         vmin=-24,
@@ -283,7 +285,13 @@ def check_basin(
         )
         rise = np.where(labels > 0, rise_by_label[labels], np.nan)
     fig, ax = plt.subplots(figsize=(7, 6))
-    ax.imshow(np.where(wet0, 1.0, np.nan), origin="lower", cmap="Greys", vmin=0, vmax=3)
+    ax.imshow(
+        np.where(wet0_painted, 1.0, np.nan),
+        origin="lower",
+        cmap="Greys",
+        vmin=0,
+        vmax=3,
+    )
     im = ax.imshow(rise, origin="lower", cmap="viridis", vmin=0, vmax=3)
     ax.plot(start[1], start[0], "k^", ms=8)
     fig.colorbar(im, ax=ax, label="compartment mean rise, last 6 h (cm/h)")
@@ -308,7 +316,7 @@ def main() -> None:
         nargs="*",
         help="basin ids (default: every basin with an event run)",
     )
-    parser.add_argument("--scenario", default="default")
+    parser.add_argument("--scenario", default="compound_100_0SLR")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 

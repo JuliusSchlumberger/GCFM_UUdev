@@ -16,12 +16,10 @@ floods; land that floods in none of the three maps stays grey.
 Output: <results_dir>/2433835/figures/analysis/90_pre_post_floodmap_<event>_<measure>.png
 """
 
-import sys
-
 import geopandas as gpd
 import matplotlib.pyplot as plt
 import numpy as np
-from _common import REPO_ROOT, analysis_path, script_parser, site_path
+from _common import analysis_path, script_parser, site_path
 from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.patches import Patch
 from pre_post_heatmap import (
@@ -36,9 +34,7 @@ from pre_post_heatmap import (
     land_mask,
     wet_map,
 )
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
-from src.plots import read_raster_reprojected_for_plot  # noqa: E402
+from src.plots import read_raster_reprojected_for_plot
 
 # one figure row per scale, top to bottom
 SCALES = ["04", "09", "1"]

@@ -2,20 +2,13 @@
 
 import json
 import shutil
-import sys
-from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
 import xarray as xr
-from rasterio.transform import from_origin
-from shapely.geometry import box
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
-
-from check_surge_boundary import (  # noqa: E402
+from check_surge_boundary import (
     BasinPaths,
     boundary_share,
     check_basin,
@@ -23,6 +16,8 @@ from check_surge_boundary import (  # noqa: E402
     plot_basin,
     two_nearest_weights,
 )
+from rasterio.transform import from_origin
+from shapely.geometry import box
 
 CRS = "EPSG:32631"
 X0, Y1, DX = 500_000.0, 4_500_000.0, 100.0

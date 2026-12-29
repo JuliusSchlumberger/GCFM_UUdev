@@ -332,7 +332,7 @@ if "seed_flows_out" in rivers.columns:
 adjacency = build_downstream_adjacency(rivers)
 
 # Real, steady coastal baseline (calm sea level, MDT-corrected, no SLR) -- same
-# value 14_build_sfincs.py/14_run_spinup.py use for their own initial/steady
+# value 14_build_sfincs.py/13a_run_spinup.py use for their own initial/steady
 # conditions -- applied uniformly to every round.
 # coastal_protection_crest_m: the production coastal crest, the floor under
 # every production weir edge's crest. Rounds 0 and 1 use weir_crest_m instead.
@@ -362,8 +362,8 @@ delta_outflow_gdf = gpd.read_file(delta_outflow_points_path)
 delta_outflow_enabled = not delta_outflow_gdf.empty
 log.info(f"Delta-outline outflow points: {len(delta_outflow_gdf)}")
 
-# river_burned_subgrid and pocket_cap_subgrid are registered now although they
-# are written later: the catalog needs the URI at model construction.
+# river_burned_subgrid and pocket_cap_subgrid are registered here, before they
+# are written: the catalog needs the URI at model construction.
 river_burned_subgrid_path = Path(snakemake.output.river_burned_subgrid)
 pocket_cap_subgrid_path = Path(snakemake.output.pocket_cap_subgrid)
 grid_def = load_grid_def(snakemake.input.sfincs_grid)
@@ -818,7 +818,7 @@ def _write_calibration_round(round_root: Path) -> None:
     check_forcing_smoothness(round_root, snakemake.config["sfincs"]["forcing_checks"])
 
 
-wgs84_bounds, domain_crs, domain_poly = load_domain(
+wgs84_bounds, _, domain_poly = load_domain(
     snakemake.input.spec_basins_meta, domain_gpkg_path
 )
 
@@ -2104,7 +2104,7 @@ _free_globals(
 )
 # Real open sea on this rule's grid, no reprojection
 # Mostly a GRID-RESOLUTION MISALIGNMENT fix, not an isolated-pocket one --
-# the weir is traced on landuse_on_grid (rule grid_align_landuse, 09b:
+# the weir is traced on landuse_on_grid (rule grid_align_landuse, 09:
 # native landuse.tif resampled by mode onto the much coarser
 # SFINCS regular grid, ONCE, upstream), so the protected side disagrees with
 # native landuse.tif along the whole coast where coarse cell edges cut the

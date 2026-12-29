@@ -44,15 +44,11 @@ EVENT_LABELS = {
 }
 
 # River water-surface options of rule 10 (analysis/surface_options.py), keyed by
-# the option name there; black and two Okabe-Ito colours not used for flood drivers.
+# the option name there.
 SURFACE_OPTION_STYLE = {
     "fathom_two_scale": dict(
         color="#000000", linestyle="-", label="FathomDEM, two-scale fit"
     ),
-    "swot_two_scale": dict(
-        color=OKABE_ITO[3], linestyle="-.", label="SWOT, two-scale fit"
-    ),
-    "swot_single": dict(color=OKABE_ITO[2], linestyle=":", label="SWOT, single fit"),
 }
 
 APPROACH_STYLE = {
@@ -67,8 +63,7 @@ MEASURE_ORDER = [
     "accommodate",
     "retreat",
 ]
-# (colour, marker) per measure; colours of the adaptation wheel
-# (adaptation_wheel_individ_colors.py).
+# (colour, marker) per measure; colours of the adaptation wheel.
 MEASURE_STYLE = {
     "advance": ("#E3C03D", "o"),
     "protect_closed": ("#009c82", "s"),

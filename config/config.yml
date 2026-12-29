@@ -31,7 +31,7 @@ default_scenarios: [compound_100_0SLR, river_100_0SLR, coast_100_0SLR]  # run wi
 # Machine-specific paths (results_dir, raw_data_root, sfincs_exe) live in
 # config/site.yml, not here; see config/site.example.yml.
 
-# ── Domain & basin setup (rules 01-01) ───────────────────────────────────────
+# ── Domain & basin setup (rule 01) ───────────────────────────────────────
 domain:
   delta_buffer_m: 2000   # clipping bbox buffer around the delta polygon (m)
 
@@ -65,7 +65,7 @@ landuse:
 # ── Shared vertical datum correction ─────────────────────────────────────────
 datum_correction: # EGM2008 -> XGM2019e (DEM) or local MSL -> XGM2019e (bathymetry), surge
   mdt_load_margin_deg: 5.0       # margin (degrees) beyond domain bbox when loading MDT
-  fallback_search_deg: 3.0       # +/- deg to search for a valid MDT cell if the nearest station
+  fallback_search_deg: 3.0       # +/- deg to search for a valid MDT cell if the nearest is NaN
 
 # ── Terrain / bathymetry merge (rule 06) ────────────────────────────────────
 terrain:
@@ -88,7 +88,7 @@ terrain:
 # ── Existing flood-protection levels (rule 03) ───────────────────────────────
 flopros_range:
   default_rp_yr: 2.0    # fallback assumed protection RP when neither Riverine nor Coastal are given
-  max_rp_yr: 1000.0     # cap on the (FLOPROS) protection RP before discharge/
+  max_rp_yr: 1000.0     # cap on the (FLOPROS) protection RP
 
 # ── River network processing (rules 02, 08, 10, 11) ──────────────────────
 river_processing:
@@ -102,6 +102,8 @@ river_processing:
     auto: true                      # arm is a canal if it, or its chain to the next junction, is a SWORD canal (lakeflag 2) and a sibling arm is not (see src.river_network.canal_excluded_arms)
     force_exclude:                  # reach ids always treated as canal when they are a bifurcation arm
       - 23261000641                 # 1248635: Amsterdam-Rijnkanaal leaving the Waal at Tiel (not canal-flagged in SWORD)
+      - 74300400575                 # 4267691: Port Allen lock route (Intracoastal Waterway) leaving the Mississippi (not canal-flagged in SWORD)
+      - 74300400565                 # 4267691: Plaquemine lock route leaving the Mississippi (not canal-flagged in SWORD)
     force_include: []               # reach ids never treated as canal by the automatic rule
   minor_arm: {max_discharge_m3s: 100.0, parent_fraction: 0.1}  # rule 08: a bifurcation arm routed less than max_discharge_m3s (bankfull, width split), where that is below
                                     # parent_fraction of its parent's discharge, leaves the network with every reach fed only through it (src.river_network.minor_arms)
@@ -130,10 +132,6 @@ river_processing:
     structure_min_drop_m: 0.2       # smallest drop that counts as a structure at a SWORD obstruction reach (obstr_type 1-4)
     use_sword_obstructions: true
     structures: []                  # reach ids with a structure at their downstream end (reported)
-    surface_source: fathom          # fathom | sword_swot: the fit starts from the FathomDEM medians or from SWORD v17c's SWOT node levels (wse_obs_p50, EGM2008 -> XGM2019e)
-    swot_min_obs: 10                # sword_swot: SWORD nodes with fewer SWOT passes are left out
-    swot_max_mad_m: 3.0             # sword_swot: SWORD nodes whose pass-to-pass spread (wse_obs_mad: seasonal and tidal range plus noise) exceeds this are left out;
-                                    # nodes > 1 m off their neighbours have a median spread of 2.8-3.6 m, the rest 1.1-1.3 m (2433835, 3279946)
     surface_fit: two_scale          # two_scale: level from smoothing_m, slope from slope_smoothing_m; single: both from single_smoothing_m
     single_smoothing_m: 20000       # surface_fit single: running-mean length of the one fit
   river_depth_modelling:  # rule modelled_depth_estimation (11): river bed below rule 10's surface, then two SFINCS runs that set and verify the dike crests
@@ -168,7 +166,7 @@ river_processing:
     crest_source: gvf               # river weir crests from round 1's SFINCS water level (round1) or from the 1D GVF (gvf: round 1 is built but not run)
     gvf_crest_buffer_m: 0.05        # crest_source gvf: added to the GVF level on a river edge's water side
     coastal_crest_stations: 3       # crest_source gvf: coastal crest = inverse-distance mean of the storm tide at the FLOPROS RP of this many nearest stations
-    verify_crests: false            # run round 2 (production crests, reports overtopped edges); false: round 1 only
+    verify_crests: false            # run round 2 (production crests, reports overtopped edges); false: no round 2 (round 1 runs only with crest_source round1)
     depth_scale: 1.0                # sensitivity only: the burned depth below rule 10's surface is multiplied by this (1.0 = the estimated bed)
     ramp_hr: 6.0                    # half-cosine ramp, then held to the run end: every crossing from its mean discharge (the flow that holds zsini's river level, src.river_bed mean_level_m) to the calibration discharge, and every sea station from the calm level (where the sea starts) to its storm tide at the coastal protection RP. A step to the full (often many-times-bankfull) discharge sends a front that can oscillate for the whole run.
     weir_crest_m: 1000.0            # confinement weir crest (m) for round 1 -- effectively never overtopped
@@ -286,8 +284,8 @@ boundary_forcings:
       tail_percentile: 90.0    # the headline GloFAS-vs-GRDC correlation is restricted to overlap days where
                                 # GRDC discharge is at or above this percentile.
 
-# ── Upstream-boundary check (analysis/check_upstream_boundary.py) ───────────────────────────────────────────
-testing: # Diagnostic-only side branch
+# ── Upstream-boundary check (rule upstream_boundary_check, analysis/upstream_boundary.py, analysis/check_upstream_boundary.py) ───────────────────────────────────────────
+testing:
   upstream_boundary_check:
     amplitude_threshold_fraction: 0.05   # sea influence ends where the steady level rise falls
                                           # below max(level_tol_m, this x A0), A0 = SWL_ext - calm
@@ -301,7 +299,6 @@ testing: # Diagnostic-only side branch
     margin_km: 5                          # forcing point at least this far upstream of the influence
                                           # end; steady SFINCS put that end up to 2.9 km beyond
                                           # the GVF estimate in three benchmark basins
-                                          # (figs/upstream_boundary_benchmark/README.md)
     high_gradient_elevation_m: 10         # DE2's rule of thumb, reported for comparison: river
                                           # level at the forcing point this far above local MSL
 
@@ -377,7 +374,7 @@ sfincs:
                                  # adaptation inherit them (17b pumps add to them)
     enabled: true
     coefficient: 100             # c in Q = c sqrt(z_land - z_water), m^2.5/s per face: an open 100 m face at about 0.5 m
-                                 # of water on land (Manning 0.04); analysis/dike_drainage.py: c 20 and 100 drain alike
+                                 # of water on land (Manning 0.04); c 20 and 100 drain alike
   alpha: 0.5                    # SFINCS time-step factor (fraction of the CFL limit) of every run of a basin (rules 11
                                  # and 12a; spin-up, events and adaptation inherit it from the skeleton)
   alpha_overrides: {}            # per basin id, only where the cause of an instability cannot be fixed
@@ -391,8 +388,9 @@ sfincs:
                                  # logged as a warning. Read from config, not rule params: changing them reruns nothing
     discharge_kink_ratio_max: 0.6  # largest hour-to-hour change of a discharge slope over its largest hourly change: 1 at
                                  # a step or a straight ramp's corner, 0.46 for a 6 h half-cosine ramp, <= 0.16 in events
-    water_level_jump_ratio_max: 3.0  # an hourly water-level step larger than this many times both neighbouring steps is a
-                                 # jump (tidal turns reach 1.8; a 0.3 m step on the Ebro's ~2 cm/h tide ~15)
+    water_level_jump_ratio_max: 3.0  # an hourly water-level step larger than this many times both neighbouring steps and
+                                 # the point's median hourly step is a jump (tidal turns reach 1.8; a 0.3 m step on the
+                                 # Ebro's ~2 cm/h tide ~15)
     water_level_jump_min_m: 0.05   # smaller hourly steps are never jumps
   subgrid:                       # always built -- the model relies on it for channels narrower than a cell
     nr_subgrid_pixels: 10        # subgrid pixels per grid cell (must be multiple of 2)

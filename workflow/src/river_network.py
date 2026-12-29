@@ -524,7 +524,7 @@ def canal_excluded_arms(
     forced_in = {normalize_reach_id(r) for r in force_include}
     forced_out = {normalize_reach_id(r) for r in force_exclude}
     excluded: set[str] = set()
-    for u, dns in down.items():
+    for dns in down.values():
         if len(dns) < 2:
             continue
         canal_arms = {a for a in dns if auto and _arm_is_canal(a)} - forced_in

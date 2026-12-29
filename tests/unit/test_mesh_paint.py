@@ -93,7 +93,9 @@ def test_painted_faces_carry_their_value_along_the_whole_face(tmp_path):
     assert np.allclose(lengths * paint.dx, mesh.face_length)
 
 
-def test_traced_class_boundary_becomes_one_segment_per_mesh_face(tmp_path):
+def test_traced_class_boundary_becomes_one_segment_per_mesh_face(
+    tmp_path, face_segments
+):
     mesh = _refined_mesh(tmp_path)
     paint = PaintGrid(mesh)
     water_cells = mesh.level == 3
@@ -105,7 +107,7 @@ def test_traced_class_boundary_becomes_one_segment_per_mesh_face(tmp_path):
         {"elevation": [1.0] * len(lines)}, geometry=lines, crs=EPSG
     )
     faces = paint.to_faces(traced, uniform=("elevation",))
-    face_keys = _segment_keys(mesh.face_segments())
+    face_keys = _segment_keys(face_segments(mesh))
     out_keys = _segment_keys(
         np.array([[*g.coords[0], *g.coords[-1]] for g in faces.geometry])
     )

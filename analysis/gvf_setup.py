@@ -50,14 +50,12 @@ from _basin_inputs import (
     round0,
     spinup_dir,
 )
-from _common import REPO_ROOT, script_parser, site_path
+from _common import script_parser, site_path
 from _upstream_profile import mainstem_path, path_nodes
 from matplotlib.collections import LineCollection
 from matplotlib.colors import BoundaryNorm, ListedColormap
 from src.figure_style import map_axes, panel_letters, save_figure, write_caption
 from src.sfincs_map import model_mesh, nearest_active_cells, read_map
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
 
 log = logging.getLogger(__name__)
 
@@ -70,14 +68,7 @@ FR_COLOURS = ["#1a9850", "#66bd63", "#a6d96a", "#fdae61", "#d73027", "#67001f"]
 ALTERNATIVES = {
     "A": ("fathom_two_scale", "bankfull", "manning"),
     "B": ("fathom_two_scale", "period_median", "manning"),
-    "C": ("swot_two_scale", "bankfull", "manning"),
-    "D": ("swot_two_scale", "period_median", "manning"),
-    "E": ("swot_single", "bankfull", "manning"),
-    "F": ("swot_single", "period_median", "manning"),
-    "G": ("swot_single_40km", "bankfull", "manning"),
-    "H": ("swot_single_40km", "period_median", "manning"),
-    "I": ("fathom_two_scale", "bankfull", "manning_sea_inversion"),
-    "J": ("swot_single_40km", "period_median", "manning_sea_inversion"),
+    "C": ("fathom_two_scale", "bankfull", "manning_sea_inversion"),
 }
 PRODUCTION = "A"
 # criterion column: (concept, sub-label, scoring, parameter). Scoring against
@@ -729,12 +720,8 @@ Alternative ways to set the river bed, each compared with the production bed A; 
 
 Rows: each alternative sets the bed as surface minus the depth of uniform flow (concept.png) and differs from A in one or more choices.
 - A: terrain-model surface (FathomDEM), two-scale fit, bankfull discharge, Manning depth (production).
-- B: as A with the recent median discharge (GloFAS daily median since 2023-07, the period SWOT observes) instead of bankfull.
-- C, D: SWOT satellite water levels (SWORD v17c node medians; the terrain model where SWOT has none) as the surface, two-scale fit; C bankfull, D recent median discharge.
-- E, F: SWOT surface with a single fit of level and slope over 20 km; E bankfull, F recent median.
-- G, H: as E, F with the single fit over 40 km.
-- I: A with the sea inversion: on flat reaches connected to the sea the depth is not taken from the (floored) slope but scaled with the channel width, h = c W^b, with c set so that levels computed from the sea meet the surface upstream.
-- J: H with the sea inversion.
+- B: as A with the recent median discharge (GloFAS daily median since 2023-07) instead of bankfull.
+- C: A with the sea inversion: on flat reaches connected to the sea the depth is not taken from the (floored) slope but scaled with the channel width, h = c W^b, with c set so that levels computed from the sea meet the surface upstream.
 "Two-scale" smooths the level and the slope over separate lengths; bankfull is about the 1.5-year GloFAS flood.
 
 Column groups:

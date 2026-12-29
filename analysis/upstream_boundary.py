@@ -34,7 +34,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import yaml
-from _basin_inputs import add_land, basin_paths, split_override
+from _basin_inputs import add_land, basin_paths, load_config, split_override
 from _common import REPO_ROOT, analysis_dir, script_parser, site_path
 from _upstream_profile import (
     boundary_verdict,
@@ -43,7 +43,7 @@ from _upstream_profile import (
     path_nodes,
     routed_discharge,
 )
-from check_river_bed import _config, run_round0
+from check_river_bed import run_round0
 from check_upstream_boundary import (
     config_options,
     extreme_cases,
@@ -52,8 +52,6 @@ from check_upstream_boundary import (
 )
 from src.figure_style import map_axes, panel_letters, save_figure, write_caption
 from surge_reach import reach_basin
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
 
 log = logging.getLogger(__name__)
 
@@ -85,7 +83,7 @@ def gvf_rise(basin_id: str, events: dict[str, tuple[float, float]]) -> pd.DataFr
     """
     from src.gvf_solver import forward_network
 
-    cfg = _config()
+    cfg = load_config()
     opts = config_options()
     frc = site_path("results_dir") / basin_id / "preprocessing_inputs" / "forcing"
     bed, rivers, _f, _s, crs, _p = run_round0(basin_id, cfg, analysis_dir(basin_id))
@@ -160,7 +158,7 @@ def gvf_rise(basin_id: str, events: dict[str, tuple[float, float]]) -> pd.DataFr
 
 def verdict(dist_m: np.ndarray, dz_m: np.ndarray) -> dict:
     """Return the boundary check of one mainstem profile, forcing point first, mouth last."""
-    test = _config()["testing"]["upstream_boundary_check"]
+    test = load_config()["testing"]["upstream_boundary_check"]
     tol, frac = float(test["level_tol_m"]), float(test["amplitude_threshold_fraction"])
     margin_m = float(test["margin_km"]) * 1000
     thr = max(tol, frac * float(dz_m[-1]))
@@ -308,7 +306,7 @@ def figure(results: dict, path, coast: str) -> None:
         path,
         f"""
 How far up the river the sea raises the water level, at mean river discharge: the coastal event {coast} in SFINCS against the steady gradually-varied-flow (GVF) estimate. Values in summary.csv.
-Maps: light grey land; grey lines, river network; black lines, the mainstem from each forcing point (black triangle, where the river discharge enters the model) to the sea. Markers show where the sea's influence ends on each mainstem (x_inf: the first point upstream where the rise falls below max({test["level_tol_m"]:g} m, {float(_config()["testing"]["upstream_boundary_check"]["amplitude_threshold_fraction"]):.0%} of the rise at the mouth)): blue circle, SFINCS coastal event (highest level of the run minus the spin-up level); orange square, GVF with the sea at the event's storm-tide level; red triangle, GVF with the sea at the extreme level (the highest storm tide over all scenarios and the stress case RP{test["stress_surge_rp_yr"]:g} + {test["stress_slr_m"]:g} m sea-level rise).
+Maps: light grey land; grey lines, river network; black lines, the mainstem from each forcing point (black triangle, where the river discharge enters the model) to the sea. Markers show where the sea's influence ends on each mainstem (x_inf: the first point upstream where the rise falls below max({test["level_tol_m"]:g} m, {float(load_config()["testing"]["upstream_boundary_check"]["amplitude_threshold_fraction"]):.0%} of the rise at the mouth)): blue circle, SFINCS coastal event (highest level of the run minus the spin-up level); orange square, GVF with the sea at the event's storm-tide level; red triangle, GVF with the sea at the extreme level (the highest storm tide over all scenarios and the stress case RP{test["stress_surge_rp_yr"]:g} + {test["stress_slr_m"]:g} m sea-level rise).
 Profiles, one per forcing point: the rise along the mainstem in the same three colours, dashed vertical lines at each x_inf, black vertical line at the forcing point. The boundary passes when the forcing point lies at least {test["margin_km"]:g} km beyond x_inf. Margins below are SFINCS event / GVF event / GVF extreme.
 """
         + "\n".join(lines),

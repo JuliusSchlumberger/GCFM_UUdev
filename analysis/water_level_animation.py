@@ -8,28 +8,20 @@ series and their own sfincs.bzs; `post` writes a single max_flood_depth.tif.
 Writes <results_dir>/<BASIN_ID>/figures/analysis/
 90_water_level_animation_<scenario>_<strategy>.mp4.
 
-Edit the CONFIG block below and run directly:
-    python analysis/water_level_animation.py
+Usage:
+    python analysis/water_level_animation.py 2433835 coast_100_0SLR protect_closed_1
 """
 
-import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import xarray as xr
-from _basin_inputs import spinup_dir  # noqa: E402
-from _common import REPO_ROOT, analysis_path, script_parser, site_path  # noqa: E402
+from _basin_inputs import spinup_dir
+from _common import analysis_path, script_parser, site_path
 from matplotlib.animation import FFMpegWriter, FuncAnimation
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
-
 from src.postprocessing import load_sfincs_output
 
-# CONFIG
-BASIN_ID = "2433835"
-SCENARIO = "coast_500"
-STRATEGY = "protect_closed_1"  # an already-run `pre` strategy folder
 BZS_IDX = 4  # boundary point index to track (column order in sfincs.bzs)
 T_START = None  # "2000-01-02 00:00:00" #, or None for full range
 T_END = None
@@ -59,24 +51,29 @@ def _load_h(run_dir, sea_mask_path):
     return m, da_h
 
 
-def update_plot(i, da_h, cax_h, ts_line, ax):
+def update_plot(i, da_h, cax_h, ts_line, ax, run_label):
     """Draw animation frame i."""
     da_hi = da_h.isel(time=i)
     t = da_hi.time.dt.strftime("%d-%B-%Y %H:%M:%S").item()
-    ax.set_title(f"SFINCS flood depth {t} — {STRATEGY} (pre) | {BASIN_ID}/{SCENARIO}")
+    ax.set_title(f"SFINCS flood depth {t} — {run_label}")
     cax_h.set_array(da_hi.values.ravel())
     current_time = da_hi.time.values  # the map's timestamp, not the bzs index
     ts_line.set_xdata([current_time, current_time])
 
 
 def build_parser():
-    """Return the command-line parser (no arguments besides --help)."""
-    return script_parser(__doc__)
+    """Return the command-line parser."""
+    parser = script_parser(__doc__)
+    parser.add_argument("basin_id")
+    parser.add_argument("scenario")
+    parser.add_argument("strategy", help="an already-run `pre` strategy folder")
+    return parser
 
 
 def main():
     """Run the flood depth and boundary water level animation."""
-    build_parser().parse_args()
+    args = build_parser().parse_args()
+    BASIN_ID, SCENARIO, STRATEGY = args.basin_id, args.scenario, args.strategy
 
     # results_dir is a site setting; see config/site.example.yml.
     RESULTS_DIR = site_path("results_dir")
@@ -152,7 +149,7 @@ def main():
         update_plot,
         frames=np.arange(0, da_h.time.size, 1),
         interval=250,  # ms between frames, only used for on-screen playback
-        fargs=(da_h, cax_h, ts_line, ax),
+        fargs=(da_h, cax_h, ts_line, ax, f"{STRATEGY} (pre) | {BASIN_ID}/{SCENARIO}"),
     )
 
     anim.save(

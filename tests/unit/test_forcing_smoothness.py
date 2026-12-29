@@ -73,3 +73,16 @@ def test_two_point_forcing_is_checked_as_sfincs_interpolates_it(tmp_path):
     (tmp_path / "sfincs.inp").write_text("bzsfile = sfincs.bzs\n")
     (problem,) = check_forcing_smoothness(tmp_path, CHECKS)
     assert "step +0.300 m from 0 to 1 h" in problem
+
+
+def test_step_from_a_flat_sea_is_reported_without_a_ratio():
+    zs = 0.3 * (HOURS >= 20)
+    lines = water_level_jumps(HOURS, zs[:, None], 3.0, 0.05)
+    assert len(lines) == 1 and lines[0].endswith("from a flat level")
+
+
+def test_flat_stretch_of_a_large_tide_is_no_jump():
+    steps = np.diff(1.5 * np.sin(2 * np.pi * HOURS / 12.42))
+    steps[30:33] = [0.005, 0.08, 0.005]
+    tide = np.concatenate([[0.0], np.cumsum(steps)])
+    assert water_level_jumps(HOURS, tide[:, None], 3.0, 0.05) == []

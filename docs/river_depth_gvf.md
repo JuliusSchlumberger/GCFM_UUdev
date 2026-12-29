@@ -110,12 +110,11 @@ flow and is not the case the choice depends on.
   against SFINCS's form, which is small next to the bed uncertainty.
 - **SFINCS Froude numbers:** the river event map stores `vmax`
   (`sfincs.simulation.storevelmax: 1`), and `froude_sfincs_<river event>.png`
-  maps the largest vmax / sqrt(g h) per wet cell. Runs from before that setting
-  have no vmax (TODO B40).
+  maps the largest vmax / sqrt(g h) per wet cell.
 
 ## 3. The bed and its alternatives (`gvf_setup/long_profile_<basin>.png`, `bed_alternatives.png`)
 
-`bed_alternatives.png` compares ten ways to set the bed (A-J, described in
+`bed_alternatives.png` compares three ways to set the bed (A-C, described in
 its caption) with the production bed A, delta by delta, on what matters for
 the flood model:
 - **consistency:** computed level at bankfull minus the fitted surface, |median|
@@ -136,16 +135,13 @@ every scored criterion in every delta and better on at least one. None is:
 
 | alternative | better than A | worse than A |
 |---|---|---|
-| B, D, F, H, J (recent median discharge) | consistency | crest demand about doubled (Chao Phraya median 10 m vs 4.4 m); Froude maximum above 0.5 |
-| C (SWOT, two-scale, bankfull) | Ebro consistency and crest demand | Chao Phraya consistency, crest p95, Froude maximum 0.75 |
-| E (SWOT, single 20 km, bankfull) | consistency, crest demand in both deltas | Chao Phraya Froude maximum 0.46 vs 0.22 |
-| G (SWOT, single 40 km, bankfull) | consistency in both deltas | Ebro crest p95 (5.9 vs 5.3 m); Chao Phraya Froude maximum 0.41 vs 0.22 |
-| I (sea inversion) | consistency, crest demand | channels 39-40 m deep (p95), four times A's on the Ebro |
+| B (recent median discharge) | consistency | crest demand about doubled (Chao Phraya median 10 m vs 4.4 m); Froude maximum above 0.5 |
+| C (sea inversion) | consistency, crest demand | channels 39-40 m deep (p95), four times A's on the Ebro |
 
-A is kept. E comes closest: it would need lower dikes and reproduces its
-surface better in both deltas, but it raises the peak Froude number on the
-Chao Phraya into the range where dropping advection becomes questionable, and
-it relies more on the minimum slope (40-43 % of nodes).
+A is kept. The surface comes from FathomDEM only: SWOT node levels (SWORD
+v17c) scatter by 1.1-1.4 m between passes (seasonal and tidal range), and
+surfaces fitted to them raise the Chao Phraya's peak Froude number from 0.22
+to 0.41-0.75.
 
 A misses the consistency check by design: the depth uses a slope smoothed over
 a longer distance than the surface keeps. The miss is not concentrated on the
@@ -163,8 +159,6 @@ The slope floor was varied separately: 5e-6 and 2e-5 change the depth on the
 - **Chao Phraya surface between 150 and 270 km:** SWOT levels and the mean-flow
   levels (GVF and SFINCS spin-up) lie 4–6 m below the fitted FathomDEM surface.
   The bed is hung for bankfull flow from that surface.
-- **SWOT vertical spread:** the pass-to-pass spread includes the seasonal and
-  tidal range (median 1.1–1.4 m), so `swot_max_mad_m` is 3.0.
 
 **Bifurcations.** The Chao Phraya's discharge splits by SWORD width
 (`river_network.accumulate_discharge`). With advection off, SFINCS matches the
@@ -218,7 +212,7 @@ Hours after the inflow peak, main mouth, river-only event:
 | first maximum of the tide-filtered mouth discharge | 16.3 | 24.5 |
 | half rise | −3.5 | 56.2 |
 | plateau (within 2 % of the maximum): start / midpoint / end | 1.0 / 17.8 / 34.7 | −4.8 / 54.6 / 114.0 (open) |
-| compound lag (`auto`: river travel at bankfull minus surge travel) | 15.6 | 58.7 |
+| compound lag (`auto`: river travel at bankfull minus surge travel, the negative of `compound.lag_hr`) | 15.6 | 58.7 |
 | walled estimate at the calibration discharge (rule 11) | 6.2 | 40.8 |
 | walled estimate at bankfull discharge | 15.8 | 65.5 |
 
@@ -227,7 +221,7 @@ Hours after the inflow peak, main mouth, river-only event:
   - The half rise and the plateau start are distorted by attenuation.
   - The first maximum is a single point on a plateau that is nearly flat.
   - The Chao Phraya plateau is still open when the run ends, so its midpoint is
-    a lower bound (TODO B32).
+    a lower bound.
 - **Parametric estimate.** The walled estimate at bankfull discharge matches the
   model in both deltas.
   - Above bankfull, the extra flow spills onto the floodplain, and the peak
@@ -288,8 +282,6 @@ production bed:
 
 ## Open
 
-- SFINCS Froude numbers need event runs with `storevelmax: 1`.
-- Chao Phraya river run ends on the mouth plateau (TODO B32).
+- Chao Phraya river run ends on the mouth plateau.
 - Held vs hydrograph calibration sea for the crests (TODO B36).
-- Bifurcation 44306300275 network fix (TODO B37).
-- Shorter coast-only event runs (TODO B39).
+- Bifurcation 44306300275 network fix.

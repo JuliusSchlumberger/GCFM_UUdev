@@ -7,9 +7,9 @@ import pytest
 import xarray as xr
 
 matplotlib.use("Agg")
-import geopandas as gpd  # noqa: E402
-from shapely.geometry import LineString  # noqa: E402
-from src.sfincs_run import (  # noqa: E402
+import geopandas as gpd
+from shapely.geometry import LineString
+from src.sfincs_run import (
     river_network_stability,
     stability_metrics,
 )

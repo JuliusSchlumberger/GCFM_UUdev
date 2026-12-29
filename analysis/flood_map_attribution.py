@@ -14,13 +14,10 @@ from __future__ import (
     annotations,
 )  # must be the first statement
 
-import sys
-
 import geopandas as gpd
 import matplotlib.pyplot as plt
 import numpy as np
-from _common import (  # noqa: E402
-    REPO_ROOT,
+from _common import (
     analysis_path,
     label,
     script_parser,
@@ -29,14 +26,12 @@ from _common import (  # noqa: E402
 from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
-from src.figure_style import (  # noqa: E402
+from src.figure_style import (
     EVENT_STYLE,
     draw_land,
     land_legend_handle,
 )
-from src.plots import draw_depth_map, read_raster_reprojected_for_plot  # noqa: E402
+from src.plots import draw_depth_map, read_raster_reprojected_for_plot
 
 BASIN_ID = "2433835"
 
@@ -219,7 +214,6 @@ def main() -> None:
             fontsize=10,
         )
 
-    # fig.suptitle(f"Flood depth and source attribution by event -- basin {BASIN_ID}", fontsize=14)
     fig.tight_layout()
     out_path = analysis_path(BASIN_ID, __file__, "attribution_comparison.png")
     fig.savefig(out_path, dpi=150, bbox_inches="tight")

@@ -20,7 +20,6 @@ plots it.
 """
 
 import re
-import sys
 
 import pandas as pd
 import rioxarray as rxr
@@ -33,15 +32,13 @@ from _common import (
     script_parser,
     site_path,
 )
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
-from src.adaptation_strategies import resolve_locations  # noqa: E402
-from src.postprocessing import (  # noqa: E402
+from src.adaptation_strategies import resolve_locations
+from src.postprocessing import (
     compute_max_inundation,
     compute_risk_metrics,
     read_land_bed_level,
 )
-from src.raster import FLOAT_NODATA  # noqa: E402
+from src.raster import FLOAT_NODATA
 
 HMINS = [0.0, 0.05, 0.1]
 SCENARIOS = ["coast_100_03SLR", "river_100_03SLR", "compound_100_03SLR"]
@@ -58,7 +55,9 @@ def retention_zone(strategy, strategy_families, basin_root, basin_id):
     family_def = strategy_families.get(family)
     if not family_def or "water_retention" not in family_def.get("measures", {}):
         return None
-    resolved = resolve_locations(family_def, basin_root / "adaptation_lines", basin_id)
+    resolved = resolve_locations(
+        family_def, site_path("adaptation_data_root") / basin_id / "auto", basin_id
+    )
     return (
         site_path("adaptation_data_root")
         / (resolved["measures"]["water_retention"]["locations"])

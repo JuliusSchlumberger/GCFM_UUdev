@@ -53,16 +53,13 @@ SWORD_DAM_TYPE = "4"  # last digit of a SWORD reach id: 4 = dam or weir
 BURN_MIN_LENGTH_M = (
     2000.0  # shorter reaches pick up junction pixels: width + median offset
 )
-PASS_TOL_M = 0.003  # passes stop once no node level moves more than this
-PASS_RELAXATION = (
-    0.5  # weight of the last pass's levels in the next pass's grid-factor level
-)
+PASS_TOL_M = 0.005  # passes stop once no node level moves more than this
 SEA_LINK_DH_TOL_M = 1e-4  # a sea link's head is solved to this
 SEA_LINK_DH_START_M = 1.0  # first head tried for a link dry at its end level ...
 SEA_LINK_DH_MAX_M = (
     100.0  # ... doubled up to this, beyond which the link stays dry (no link)
 )
-MAX_PASSES = 8
+MAX_PASSES = 12
 CREST_BUFFER_M = 0.05  # margin a GVF crest would carry over its level; edges below round 1 by more are reported
 
 
@@ -906,7 +903,6 @@ def join_parallel(net, bed, width, reach_q, chainage):
             )
             for r in (m, s, new):
                 net.reach_length[r] = net.reach_line[r].length
-                net.reach_slots[r] = np.asarray([], dtype=int)
             net.downstream[m], net.downstream[s], net.downstream[new] = (
                 [new],
                 [new],
@@ -1127,9 +1123,8 @@ def solve_pass(
     _, k_cell = mesh.tree.query(np.c_[net.node_x, net.node_y])
     gvf["mouth"] = {}
     for (
-        p,
-        arms,
-    ) in bif.items():  # a side arm starts where it leaves the main arm's corridor
+        arms
+    ) in bif.values():  # a side arm starts where it leaves the main arm's corridor
         main_arm = max(arms, key=lambda a: reach_q.get(a, 0.0))
         j = net.reach_nodes[main_arm][0]
         for a in arms:
@@ -1345,13 +1340,11 @@ def gvf_levels(
 
     Raises GvfNotConverged when MAX_PASSES passes do not get there.
 
-    Node conveyance width: the reach's burned width. Each pass takes the grid factors at a relaxed
-    level, PASS_RELAXATION x the previous pass's levels + the rest x the level that pass took them at
-    (the plain previous levels made two arms swap discharge pass after pass, 4267691), and each sea
-    link's head from the previous pass's balanced discharge.
+    Node conveyance width: the reach's burned width. Each pass takes the grid factors at the previous
+    pass's levels and each sea link's head from the previous pass's balanced discharge.
     """
     w = conveyance_widths(net, width, burned)
-    level_prev, level_f, result, rows = None, None, None, []
+    level_prev, result, rows = None, None, []
     for k in range(1, MAX_PASSES + 1):
         result = solve_pass(
             net,
@@ -1365,7 +1358,7 @@ def gvf_levels(
             mesh,
             froude_cap,
             max_step_m,
-            level_f=level_f,
+            level_f=level_prev,
             q_end=result.reach_q if result is not None else None,
         )
         change = (
@@ -1388,11 +1381,6 @@ def gvf_levels(
         if np.isfinite(change) and change <= PASS_TOL_M:
             return result, pd.DataFrame(rows)
         level_prev = result.level_m
-        level_f = (
-            level_prev
-            if level_f is None
-            else PASS_RELAXATION * level_prev + (1.0 - PASS_RELAXATION) * level_f
-        )
     last = rows[-1]
     msg = (
         f"GVF not converged after {MAX_PASSES} passes: the last pass still moves a node "

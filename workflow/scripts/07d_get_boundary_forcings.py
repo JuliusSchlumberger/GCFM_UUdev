@@ -16,6 +16,7 @@ from src.extreme_values import (
     gpd_return_value_table,
     write_bias_diagnostics,
 )
+from src.io import zlib_encoding
 from src.log import setup_logging
 from src.river_forcing import (
     build_river_dataset,
@@ -73,7 +74,6 @@ bias_correct_discharge = profiler.wrap(bias_correct_discharge)
 wgs84_bounds, domain_crs, domain_poly = load_domain(
     snakemake.input.spec_basins_meta, snakemake.input.domain_gpkg
 )
-lon_min, lat_min, lon_max, lat_max = wgs84_bounds
 domain_gdf = gpd.GeoDataFrame(geometry=[domain_poly], crs="EPSG:4326")
 domain_utm = domain_gdf.to_crs(domain_crs)
 log.info(f"Domain WGS84 bounds: {wgs84_bounds}, CRS: {domain_crs}")
@@ -359,7 +359,7 @@ elif not surge_rp_is_numeric:
     )
 
 Path(snakemake.output.surge_forcing).parent.mkdir(parents=True, exist_ok=True)
-surge_ds.to_netcdf(snakemake.output.surge_forcing)
+surge_ds.to_netcdf(snakemake.output.surge_forcing, encoding=zlib_encoding(surge_ds))
 log.info(
     f"Written surge forcing ({len(stations)} stations): {snakemake.output.surge_forcing}"
 )
@@ -413,7 +413,6 @@ if crossings.empty:
     cell_lat = np.array([])
     bankfull_discharge_m3s = np.array([])
     mean_discharge_m3s = np.array([])
-    flood_q = np.array([])
     results: list = []
     bias_corrected_arr = np.zeros(0, dtype=np.int8)
     grdc_station_id_arr = np.full(0, -1, dtype=np.int64)
@@ -494,7 +493,9 @@ else:
     # Persist the clipped subset as a rule output, reusable without re-running
     # this ~120-150 s clip for the same basin/domain bounds.
     Path(snakemake.output.glofas_clip).parent.mkdir(parents=True, exist_ok=True)
-    glofas_clip.to_netcdf(snakemake.output.glofas_clip)
+    glofas_clip.to_netcdf(
+        snakemake.output.glofas_clip, encoding=zlib_encoding(glofas_clip)
+    )
     log.info(f"  Written GloFAS clip cache: {snakemake.output.glofas_clip}")
 
     lat_dim, lon_dim = latlon_dims(glofas_clip)
@@ -713,7 +714,7 @@ if int(has_glofas.sum()) > 0:
 river_ds.attrs["event_start_hr"] = float(surge_lead) * 24.0
 
 Path(snakemake.output.river_forcing).parent.mkdir(parents=True, exist_ok=True)
-river_ds.to_netcdf(snakemake.output.river_forcing)
+river_ds.to_netcdf(snakemake.output.river_forcing, encoding=zlib_encoding(river_ds))
 log.info(
     f"Written river forcing ({len(crossings)} crossings, "
     f"{int(has_glofas.sum())} with GloFAS): {snakemake.output.river_forcing}"

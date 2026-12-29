@@ -19,6 +19,30 @@ SITE_ENV_VARS = {
 }
 
 
+# Lossless; SFINCS v2.5.0 reads zlib sfincs.nc and subgrid tables with identical results.
+NETCDF_ZLIB_LEVEL = 4
+
+
+def zlib_encoding(ds) -> dict:
+    """Return a to_netcdf encoding that zlib-compresses every data variable."""
+    return {v: {"zlib": True, "complevel": NETCDF_ZLIB_LEVEL} for v in ds.data_vars}
+
+
+def compress_netcdf(path: str | Path) -> None:
+    """Rewrite a netCDF file in place with every data variable zlib-compressed.
+
+    Read undecoded, so dtypes, fill values, attributes and values stay as written.
+    """
+    import xarray as xr
+
+    path = Path(path)
+    tmp = path.with_name(path.name + ".zlib.tmp")
+    with xr.open_dataset(path, decode_cf=False) as ds:
+        ds = ds.load()
+    ds.to_netcdf(tmp, encoding=zlib_encoding(ds))
+    os.replace(tmp, path)
+
+
 def fresh_path(path: str | Path) -> Path:
     """Delete ``path`` if it exists (breaking any hard link) and create its parent."""
     path = Path(path)
@@ -113,12 +137,6 @@ def raw_input_path(catalogue, name):
     """Return the absolute path to a raw input dataset."""
     entry = catalogue_entry(catalogue, name)
     return str(Path(catalogue["meta"]["root"]) / entry["file_path"])
-
-
-def general_path(catalogue, name):
-    """Return the relative path to a dataset using the catalogue root."""
-    entry = catalogue_entry(catalogue, name)
-    return str(Path(f"./{catalogue['meta']['root']}") / entry["file_path"])
 
 
 def read_geometry(file_path: str) -> gpd.GeoDataFrame:

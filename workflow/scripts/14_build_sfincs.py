@@ -22,7 +22,7 @@ forcing_mode (from scenario river_rp_yr/surge_rp_yr, scenario_params in 00_commo
                    the run starts from the spin-up restart (sea at its calm
                    level); without it every cell starts dry (no inifile).
 
-slr_m (default 0.0, global-mean SLR in m scaled by each station's
+slr_m (global-mean SLR in m, scaled by each station's
 slr_fingerprint) is applied here at build time, never baked into
 surge_forcing.nc, so changing it reruns only this scenario's build and event
 run. With the spin-up the event restarts from the spin-up of the same slr_m

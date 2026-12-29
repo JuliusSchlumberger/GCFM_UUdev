@@ -1,6 +1,6 @@
-# this is the combination of measure.yml that form strategies with measures of specific scales
+# this is the combination of measures.yml that form strategies with measures of specific scales
 
-# config/adaptation_strategies.yml  — THE COMPOSITION (your old strategies_to_run)
+# config/adaptation_strategies.yml  — THE COMPOSITION
 # name = {strategy} wildcard.  scale = the concrete param values, specified HERE.
 # method (pre/post) is chosen at the CLI and validated against measures.yml.
 

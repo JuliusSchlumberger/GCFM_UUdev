@@ -1,10 +1,5 @@
-import sys
-from pathlib import Path
-
 import pandas as pd
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
-import redraw_pipeline_figures as rpf  # noqa: E402
+import redraw_pipeline_figures as rpf
 
 
 def test_crest_profile_redraw_uses_last_calibration_round(tmp_path, monkeypatch):

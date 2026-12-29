@@ -35,7 +35,6 @@ rule get_boundary_forcings:
         max_width_fill_m = config["river_processing"]["width_qa"]["max_width_fill_m"],
         width_source     = config["river_processing"]["width_qa"]["width_source"],
         # shared surge + river timeseries axis
-        # The basin's spin-up length: the event run starts at its restart.
         lead_days = config["boundary_forcings"]["lead_days"],
         dt_hr = config["boundary_forcings"]["dt_hr"],
         # surge
@@ -58,8 +57,7 @@ rule get_boundary_forcings:
         # slr_m is not a param here: changing it would rerun rule 11's
         # calibration and the skeleton build, which only read the MDT-only
         # calm_sea_level_m. slr_m is instead a per-scenario param of rule
-        # build_sfincs, applied at build time to slr_fingerprint; the spin-up
-        # has no SLR.
+        # build_sfincs, applied at build time to slr_fingerprint.
         surge_slr = config["boundary_forcings"]["surge"]["slr"],
         # river
         river_period_hr = config["boundary_forcings"]["river"]["period_hr"],

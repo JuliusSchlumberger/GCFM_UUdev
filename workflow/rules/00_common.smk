@@ -1,15 +1,12 @@
 # Shared setup included first: paths, basins, grid/scenario/strategy config, wildcards.
-import json
 import os
 
 from src.io import load_catalogue, catalogue_entry,read_geometry, raw_input_path, site_setting, require_keys, sfincs_build_revision
-from src.io import general_path as _gen_path
 from src.river_forcing import derive_forcing_mode
 from src.mesh_model import QTR_FILE, SUBGRID_TABLE_FILES
 from src.adaptation_strategies import (
     ADAPTATION_LINE_NAMES, FILE_PARAMS, expand_strategies, location_path, resolve_locations,
 )
-import geopandas as gpd
 
 import re as _re
 import yaml as _yaml
@@ -18,7 +15,7 @@ CATALOGUE = load_catalogue(config["data_catalogue"])
 
 # ── site settings ──
 # Machine-specific paths come from config/site.yml (see config/site.example.yml):
-# results_dir, raw_data_root (applied in load_catalogue) and sfincs_exe.
+# results_dir, raw_data_root (applied in load_catalogue), sfincs_exe and adaptation_data_root.
 # Forward slashes: mixed separators break Snakemake output/input matching.
 config["results_dir"] = Path(site_setting("results_dir")).as_posix()
 # The rules that run SFINCS (11, 13a, 15, adapt_run_event_pre) take the binary's
@@ -56,10 +53,6 @@ def raw_region_inputs(name):
 
 # Manual SWORD reach widths (src.sword.apply_width_corrections).
 SWORD_WIDTH_CORRECTIONS = "config/sword_width_corrections.csv"
-
-def general_path(name):
-    """Return the general path of a catalogue entry."""
-    return _gen_path(CATALOGUE, name)
 
 def list_basins(name):
     """Return the sorted basin ids in the delta polygons dataset."""
@@ -269,9 +262,8 @@ for _name, _s in SCENARIO_DEFS.items():
 def scenario_params(name):
     """Return a scenario's mode, surge_rp_yr, river_rp_yr and slr_m.
 
-    slr_m (m) is per-scenario and read only by
-    build_sfincs/adapt_build_forcing_pre, so changing them invalidates only
-    that scenario.
+    slr_m (m) is per scenario: read by build_sfincs/adapt_build_forcing_pre and
+    event_timing, and it selects the spin-up (slr_tag).
     """
     s = SCENARIO_DEFS[name]
     river_rp_yr, surge_rp_yr = s.get("river_rp_yr"), s.get("surge_rp_yr")
@@ -300,14 +292,14 @@ def attribution_counterparts(scenario):
     if scenarios.yml has no match; counterparts are never guessed.
     """
     s0 = SCENARIO_DEFS[scenario]
-    slr_m = s0.get("slr_m", 0.0)
+    slr_m = s0["slr_m"]
 
     def _norm(v):
         return v.strip().lower() if isinstance(v, str) else v
 
     def _find(want):
         def ok(s):
-            return s.get("slr_m", 0.0) == slr_m and all(
+            return s["slr_m"] == slr_m and all(
                 _norm(s.get(k)) == _norm(v) for k, v in want.items()
             )
         if ok(s0):

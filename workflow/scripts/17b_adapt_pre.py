@@ -40,7 +40,6 @@ patch_quadtree_subgrid(
 )
 
 # 0. params and inputs
-skeleton_inp_path = Path(snakemake.input.skeleton_inp)
 baseline_flood_map_path = Path(snakemake.input.baseline_flood_map)
 
 measures_def = snakemake.params.measures_def

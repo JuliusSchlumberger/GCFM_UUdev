@@ -22,7 +22,6 @@ Usage:
 
 import logging
 import math
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -41,8 +40,6 @@ from _common import (
     script_parser,
     site_path,
 )
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
 from src.domain import load_domain
 from src.geometry import pick_utm_crs
 from src.plots import save_figure
@@ -70,7 +67,7 @@ STEM = Path(__file__).stem
 
 
 def rule_io(basin_id: str, out_dir: Path) -> SimpleNamespace:
-    """Return the inputs, params and outputs the former Snakemake rule passed in."""
+    """Return the inputs, params and outputs of one basin as a Snakemake-like namespace."""
     import yaml
     from src.io import catalogue_entry, load_catalogue, raw_input_path
 
@@ -232,7 +229,7 @@ def run(snk: SimpleNamespace) -> None:
                 return f"{immediate_pct:.0f}% / {bifurcation_pct:.0f}%"
         return f"{bifurcation_pct:.0f}%"
 
-    wgs84_bounds, _domain_crs, domain_poly = load_domain(
+    wgs84_bounds, _domain_crs, _ = load_domain(
         snk.input.spec_basins_meta, snk.input.domain_gpkg
     )
     delta_polygon = gpd.read_file(snk.input.delta_polygon)

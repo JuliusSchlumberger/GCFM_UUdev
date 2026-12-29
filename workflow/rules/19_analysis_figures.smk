@@ -122,6 +122,20 @@ rule analysis_calibration:
         "../scripts/19b_analysis_calibration.py"
 
 
+rule analysis_crest_check:
+    # Requested by the Snakefile only with verify_crests: round 2 is the run with the production crests.
+    input:
+        map_r2                  = results_path("{basin_id}/preprocessing_inputs/depth_crest_calibration/round2/sfincs_map.nc"),
+        coastal_protection_weir = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_coastal_protection_weir.gpkg"),
+        landuse_on_grid         = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_landuse_on_grid.tif"),
+    output:
+        analysis_figure_path("90_check_crest_calibration_margin.png"),
+    log:
+        results_path("{basin_id}/logs/19c_analysis_crest_check.log")
+    shell:
+        "python analysis/check_crest_calibration.py {wildcards.basin_id} > {log} 2>&1"
+
+
 rule analysis_run_event:
     input:
         sfincs_map_nc       = results_path("{basin_id}/runs/{scenario}/sfincs/sfincs_map.nc"),

@@ -14,7 +14,7 @@ Without a target Snakemake runs `all`.
 
 | target | rules | runs | needs |
 |---|---|---|---|
-| `preprocess` | 01-11 | domain, river network, protection levels, model grid, land use, terrain, forcing, land surface, water surface, river depth and crest calibration | input data under `<raw_data_root>`, SFINCS (rule 11 runs it) |
+| `preprocess` | 01-11 | domain, river network, protection levels, model grid, land use, terrain, forcing, land surface, water surface, river depth and crest calibration | input data under `<raw_data_root>`, SFINCS (rule 11 reads its build revision and runs it only with `crest_source: round1` or `verify_crests: true`) |
 | `build` | 12-16, 20 | SFINCS skeleton, spin-up, per-scenario forcing, event runs, flood metrics, run report | `preprocess` outputs, SFINCS |
 | `all` | 01-16, 20 | `preprocess` and `build` | as above |
 | `adapt` | 12c, 17a-18 | adaptation lines, adaptation strategies and their comparison | `build` outputs, adaptation geometries, `target_strategies` |
@@ -100,9 +100,8 @@ threads and fill processes and are written in order, so the file is identical.
 2433835, 6 tiles, against the production files on disk: 37-40 s per file on one
 thread, 14-16 s on 4.
 
-Rules that read large raw inputs (`get_elevation`, `get_river_network`,
-`get_boundary_forcings`) claim one unit of the `raw_io`
-resource. The workflow profile `workflow/profiles/default/config.yaml` limits it
+Rules that read large raw inputs (resource `raw_io` in their rule file) claim
+one unit of the `raw_io` resource. The workflow profile `workflow/profiles/default/config.yaml` limits it
 to 1, so these reads do not compete for one disk; on a parallel file system
 raise it, for example `--resources raw_io=4`.
 
@@ -181,6 +180,8 @@ spin-up restart and the spin-up map.
   a mouth closure does not seal its river; `--keep-incomplete` keeps the figure
   for inspection;
 - an `event` key on each scenario;
+- a SFINCS calibration round as the attribution mask's reference flood:
+  `crest_source: round1` or `verify_crests: true`;
 - for the attribution mask (rule 17a, used by `post` and by water-retention
   measures): a river counterpart with the same `river_rp_yr` and
   `surge_rp_yr: Tide`, and a coastal counterpart with the same `surge_rp_yr`
@@ -264,18 +265,19 @@ runs, and the run label is the same in file names and titles:
 
 | run | label |
 |---|---|
-| calibration round 1 (round 2 with `verify_crests: true`) | `calib_r1`, `calib_r2` |
+| calibration round 1 (`crest_source: round1`), round 2 (`verify_crests: true`) | `calib_r1`, `calib_r2` |
 | spin-up | `spinup_slr{slr_m}` |
 | event run | `{scenario}` |
 | adaptation run | `{scenario}__pre_{strategy}`, `{scenario}__post_{strategy}` |
 
 | prefix | figures |
 |---|---|
-| `10`-`15` | SFINCS build: grid, elevation, mask, roughness, zsini, coastal weir |
+| `11`-`15` | SFINCS build: elevation, mask, roughness, zsini, coastal weir |
 | `20` | boundary forcing per run: water level (top), river discharge (bottom) |
 | `30` | DEM, river bed and dike crest along each seed-to-mouth path |
 | `40` | maximum flood depth per run |
 | `50` | flood progression animation per scenario |
+| `52` | water level at the observation points per run |
 | `60`-`63` | adaptation: lines, attribution mask, inundation ratio, flood progression |
 
 `analysis: true` (config) also draws the diagnostic figures into
@@ -323,9 +325,8 @@ python plot_dag.py --targets preprocess --config target_basins="[2433835]"
 ## Analysis scripts
 
 `analysis/` holds stand-alone figures and checks that read finished results.
-They have no command-line options: set the basin and scenarios in the constants
-at the top of each script, then run it, for example
-`python analysis/flood_maps.py`. They read `config/site.yml` through
+Most take the basin id as an argument (`python analysis/<script>.py --help`),
+for example `python analysis/plot_river_network.py 2433835`. They read `config/site.yml` through
 `analysis/_common.py` (`site_path`) and save their outputs to
 `<results_dir>/{basin_id}/figures/analysis/` as `90_<script>_*`, or to
 `<results_dir>/figures/analysis/` when they span several basins

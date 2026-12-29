@@ -617,7 +617,7 @@ class AdaptationLines:
 
 
 # ----------------- Putting it all together ------------------
-# Builds the maks and then runs the above steps in order
+# Builds the masks and then runs the above steps in order
 def build_adaptation_lines(
     weir_gdf: gpd.GeoDataFrame,
     landuse: np.ndarray,

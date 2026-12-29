@@ -126,7 +126,7 @@ def test_decorrelation_days_within_bounds():
 @pytest.fixture(scope="module")
 def eva_result():
     times, q = _daily_discharge(12)
-    return analyse_cell(times, q, _EVA_CFG, label="synthetic", protection_rp_yr=20.0)
+    return analyse_cell(times, q, _EVA_CFG, label="synthetic")
 
 
 def test_analyse_cell_rp100_exceeds_rp2_with_ordered_ci(eva_result):
@@ -138,22 +138,6 @@ def test_analyse_cell_rp100_exceeds_rp2_with_ordered_ci(eva_result):
         assert lo <= hi
     assert res.pot_n_peaks > 0
     assert res.amax_n_blocks >= 11
-
-
-def test_protection_rp_level_lies_between_rp2_and_rp100(eva_result):
-    assert eva_result.q_rp2 < eva_result.q_protection < eva_result.q_preview
-
-
-def test_protection_level_equals_discharge_rp_table_at_that_rp(eva_result):
-    res = eva_result
-    table = gpd_return_value_table(
-        res.pot_threshold,
-        res.pot_scale,
-        res.pot_shape,
-        res.pot_peaks_per_year,
-        np.array([20.0]),
-    )
-    assert res.q_protection == pytest.approx(table[0], rel=1e-12)
 
 
 def test_analyse_cell_requires_n_boot():

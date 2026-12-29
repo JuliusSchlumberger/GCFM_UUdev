@@ -1,14 +1,11 @@
 """Smoke tests for the analysis suite scripts on synthetic inputs."""
 
-import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO_ROOT / "analysis"))
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
 
 import depth_sensitivity  # noqa: E402
 import gvf_setup  # noqa: E402

@@ -99,6 +99,15 @@ def test_twin_mesh_is_the_written_mesh(tmp_path):
     )
 
 
+def test_written_mesh_file_is_zlib_compressed(tmp_path):
+    import netCDF4
+
+    sf, _ = _model(tmp_path)
+    QuadtreeTwin(sf).write_grid(tmp_path / "out")
+    with netCDF4.Dataset(tmp_path / "out" / QTR_FILE) as ds:
+        assert ds["z"].filters()["zlib"]
+
+
 def test_twin_writes_the_regular_mask_and_elevation_as_a_one_level_mesh(tmp_path):
     sf, mask = _model(tmp_path)
     QuadtreeTwin(sf).write_grid(tmp_path / "out")

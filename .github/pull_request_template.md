@@ -1,7 +1,7 @@
 ## What does this change
 
 <!-- Which pipeline stage(s)/rule(s) does this touch, and why?
-     e.g. "rule 10 (river depth): switch width-depth relation to X because Y" -->
+     e.g. "rule 11 (river depth): switch width-depth relation to X because Y" -->
 
 ## DAG / config impact
 

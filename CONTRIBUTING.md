@@ -9,15 +9,15 @@ is a living document for a two-person project, not a fixed policy.
 
 Unlike a typical app with independent modules, `workflow/` is one Snakemake
 DAG made of **numbered, ordered pipeline stages** (`workflow/rules/00_*.smk`
-through `19_*.smk`, each except `00_common.smk` with matching
-`workflow/scripts/NN*_*.py`), sharing
+through `20_*.smk`, each except `00_common.smk` with matching
+`workflow/scripts/NN*_*.py`, plus `90_analysis_suite.smk`, which runs `analysis/` scripts), sharing
 one config schema (`config/config.yml`) and one shared library
 (`workflow/src/*.py`). There usually isn't a clean "your folder vs. my
 folder" split — plan branches around that:
 
 - **Adding a new pipeline stage** (a new rule number): claim the number
   first (message the other person / open a draft PR early) so we don't both
-  end up writing "rule 20". Insert it in true topological order, not just
+  end up writing "rule 21". Insert it in true topological order, not just
   appended at the end — see the rule docstrings for how existing rules
   reason about DAG position (e.g. why rule 11 can't run earlier than it
   does despite operating on elevation).
@@ -119,7 +119,7 @@ PR updates automatically with each push, no need to reopen it.
 
 `config/config.yml` is organised by *who consumes a setting*, not by feature
 area — e.g. `datum_correction` and `flopros_range` are top-level because
-more than one rule reads them, `boundary_setup` is separate from
+more than one rule reads them, `sfincs.boundary_setup` is separate from
 `boundary_forcings` because one produces forcing data and the other
 configures how the built model consumes it. Before adding a new key:
 
@@ -239,17 +239,18 @@ configures how the built model consumes it. Before adding a new key:
 
 ## Site settings (one-time, after cloning)
 
-Three settings are specific to your own machine:
+Four settings are specific to your own machine:
 
 - the results directory: where pipeline outputs get written.
 - the raw-data root: where raw input data lives locally (every
-  `file_path` in `data_catalogue.yml` and every measure file in
-  `adaptation_strategies.yml` is relative to it).
+  `file_path` in `data_catalogue.yml` is relative to it).
 - the SFINCS executable: your local SFINCS binary.
+- the adaptation-data root: where the per-basin adaptation geometries live
+  (every measure file in `adaptation_strategies.yml` is relative to it).
 
 They live in `config/site.yml`, which is gitignored, so a `git pull` can never
 reset or conflict with your local paths. Create it from the committed
-template and fill in the three keys:
+template and fill in the four keys:
 
 ```bash
 cp config/site.example.yml config/site.yml
@@ -259,7 +260,8 @@ cp config/site.example.yml config/site.yml
 |---|---|---|---|
 | `results_dir` | `GCFM_RESULTS_DIR` | results directory (`config["results_dir"]`) | every Snakemake run |
 | `raw_data_root` | `GCFM_RAW_DATA_ROOT` | raw-data root (`CATALOGUE["meta"]["root"]`) | every Snakemake run |
-| `sfincs_exe` | `GCFM_SFINCS_EXE` | SFINCS executable | only rules that run the solver |
+| `sfincs_exe` | `GCFM_SFINCS_EXE` | SFINCS executable | every Snakemake run, dry runs included |
+| `adaptation_data_root` | `GCFM_ADAPTATION_DATA_ROOT` | adaptation geometries | the `adapt` target |
 
 All code reads them through `src.io.site_setting` (`workflow/src/io.py`);
 `analysis/` scripts use `_common.site_path`. There is no fallback: the
@@ -318,10 +320,10 @@ from inside `<env>` to refresh it.
 
 ## Documentation
 
-`docs/` holds the install, data, running and methods pages linked from the
+`docs/` holds the install, data, running, methods and river-depth (GVF) pages linked from the
 README. When a change alters a rule, an output, a config key or a modelling
 choice, update the page that describes it in the same pull request.
-`docs/data.md` is generated: edit `config/data_catalogue.yml` and run
+`docs/data.md` is generated: edit `config/data_catalogue.yml` or `config/adaptation_strategies.yml` and run
 `python tools/make_data_table.py`.
 
 ## Commit messages

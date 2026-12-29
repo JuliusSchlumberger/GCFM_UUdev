@@ -80,7 +80,8 @@ _PREPROCESS_OUTPUTS = [
         "11_calib_river_depth_network.png", "11_calib_river_forward_check.png",
         "11_calib_crest_gap.png", "11_calib_dike_position_wetlands.png",
       ] + [f"11_calib_water_level__calib_r{r}.png" for r in CALIB_ROUNDS]
-        + [f"11_calib_flood_progression__calib_r{r}.mp4" for r in CALIB_ROUNDS])
+        + [f"11_calib_flood_progression__calib_r{r}.mp4" for r in CALIB_ROUNDS]
+        + (["90_check_crest_calibration_margin.png"] if 2 in CALIB_ROUNDS else []))
       if ANALYSIS else []),
 ]
 

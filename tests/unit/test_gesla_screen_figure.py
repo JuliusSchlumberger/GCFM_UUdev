@@ -1,11 +1,6 @@
-import sys
-from pathlib import Path
-
+import inspect_gesla_gauges as gesla
 import numpy as np
 import pandas as pd
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
-import inspect_gesla_gauges as gesla  # noqa: E402
 
 
 def _row(name: str, status: str, reason: str, steps: str) -> dict:

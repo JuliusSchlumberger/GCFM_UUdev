@@ -1,13 +1,8 @@
-import sys
-from pathlib import Path
-
 import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "workflow"))
-import src.figure_style as fs  # noqa: E402
+import src.figure_style as fs
 
 
 def test_apply_style_embeds_truetype_fonts_and_hides_top_right_spines():

@@ -24,7 +24,7 @@ import matplotlib.ticker as mticker
 import numpy as np
 import pandas as pd
 import rasterio
-import rioxarray  # noqa: F401  — registers the .rio accessor used for reprojection
+import rioxarray  # also registers the .rio accessor used for reprojection
 import xarray as xr
 from matplotlib.collections import LineCollection
 from matplotlib.lines import Line2D
@@ -660,7 +660,7 @@ def plot_run_forcing(
         fig, axes = plt.subplots(
             2, 1, figsize=figure_size(110), sharex=True, layout="constrained"
         )
-        for ax, (t_key, v_key, ylabel, colour) in zip(axes, panels):
+        for ax, (_, v_key, ylabel, colour) in zip(axes, panels):
             days, values = clipped[v_key]
             if values.size and v_key == "q_m3s":
                 _plot_inflows(
@@ -3209,7 +3209,7 @@ def plot_inundation_check(
     basin_id: str = "",
     run_label: str = "baseline spinup",
 ) -> None:
-    """Plot the fraction of land pixels above an inundation threshold (rules 13b, 15).
+    """Plot the fraction of land pixels above an inundation threshold (rules 13b, 15, 17c).
 
     Left panel — map of max inundation depth drawn with ax.imshow and an
                  explicit extent from the DataArray's x/y coordinates, so it is

@@ -15,13 +15,11 @@ Usage:
 """
 
 import json
-import subprocess
-import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from _basin_inputs import split_override
+from _basin_inputs import git_hash, load_config, raster_at, split_override
 from _common import (
     DEFAULT_BASIN_ID,
     REPO_ROOT,
@@ -40,39 +38,6 @@ from _upstream_profile import (
 STEM = Path(__file__).stem
 JUMP_M = 1.0
 LEVEL_TOL_M = 0.1
-
-
-def _config() -> dict:
-    import yaml
-
-    return yaml.safe_load(
-        (REPO_ROOT / "config" / "config.yml").read_text(encoding="utf-8")
-    )
-
-
-def _git_hash() -> str:
-    try:
-        return subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return "nogit"
-
-
-def _sample(path: Path, crs, x: np.ndarray, y: np.ndarray) -> np.ndarray:
-    import rasterio
-    from pyproj import Transformer
-
-    with rasterio.open(path) as src:
-        xs, ys = Transformer.from_crs(crs, src.crs, always_xy=True).transform(x, y)
-        v = np.array([s[0] for s in src.sample(zip(xs, ys))], dtype=float)
-        if src.nodata is not None:
-            v[v == src.nodata] = np.nan
-    return v
 
 
 def run_round0(basin_id: str, cfg: dict, out_dir: Path):
@@ -173,8 +138,8 @@ def node_table(bed, sea: float, crs, paths: dict) -> pd.DataFrame:
     ws, _ = read_water_surface(paths["water_surface_disk"])
     _, k = cKDTree(np.c_[ws.geometry.x, ws.geometry.y]).query(np.c_[t["x"], t["y"]])
     t["surface10_m"] = ws["level_m"].to_numpy()[k]
-    t["dem_m"] = _sample(
-        paths["elevation_merged"], crs, t["x"].to_numpy(), t["y"].to_numpy()
+    t["dem_m"] = raster_at(
+        paths["elevation_merged"], t["x"].to_numpy(), t["y"].to_numpy(), crs
     )
     t["below_sea"] = t["level_m"] < sea - 1e-6
     t["bed_above_dem"] = t["bed_m"] > t["dem_m"]
@@ -426,7 +391,7 @@ def check_basin(basin_id: str, out_dir: Path, cfg: dict) -> dict:
     downstream = build_downstream_adjacency(rivers)
     n = float(cfg["river_processing"]["channel_manning_n"])
     design = cfg["river_processing"]["river_depth_modelling"]["bed"]["design_discharge"]
-    tag = _git_hash()
+    tag = git_hash()
     mism = []
     for fp in forcing.drop_duplicates("reach_id").itertuples():
         if fp.reach_id not in set(t["reach_id"]):
@@ -497,11 +462,10 @@ def main() -> None:
         "basin_ids", nargs="*", default=[DEFAULT_BASIN_ID], help="basin ids"
     )
     args = parser.parse_args()
-    sys.path.insert(0, str(REPO_ROOT / "workflow"))
     from src.log import setup_logging
 
     setup_logging(str(analysis_path(None, __file__, "run.log")))
-    cfg = _config()
+    cfg = load_config()
     rows = []
     for b in args.basin_ids:
         m = check_basin(str(b), analysis_dir(b), cfg)

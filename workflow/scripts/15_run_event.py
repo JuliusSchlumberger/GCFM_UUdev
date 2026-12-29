@@ -9,8 +9,8 @@ calm level, channels at the steady mean-flow level; river_only starts dry).
 Writes stability.csv: the river-network swing check
 (src.sfincs_run.river_network_stability). An unstable run stops the rule (map
 kept as sfincs_map.unstable.nc).
-Writes the inundation-ratio map (zsmax envelope, as rule sanity_checks) and,
-when the rule declares them (analysis), the flood animation and
+Writes, when the rule declares them, the inundation-ratio map (zsmax envelope,
+as rule sanity_checks; adaptation runs) and (analysis) the flood animation and
 flood_timeseries.csv. flood_volume_m3 is the total volume at each output step
 (instantaneous depth × pixel area), so its max is the true peak; summing each
 pixel's zsmax would overstate it.

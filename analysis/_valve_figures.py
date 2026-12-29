@@ -6,7 +6,7 @@ import _valve_models as vm
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from dike_drainage import CONFIG_STYLE, NO_DIKES, VALVES, WEIRS
+from _valve_models import CONFIG_STYLE, NO_DIKES, VALVES, WEIRS
 from matplotlib.lines import Line2D
 from src.figure_style import (
     EVENT_LABELS,

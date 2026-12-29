@@ -58,6 +58,7 @@ rule adapt_build_forcing_pre:
         surge_forcing   = results_path("{basin_id}/preprocessing_inputs/forcing/surge_forcing.nc"),
         river_forcing   = results_path("{basin_id}/preprocessing_inputs/forcing/river_forcing.nc"),
         protection_levels = results_path("{basin_id}/preprocessing_inputs/domain/protection_levels.json"),
+        river_exit_rating = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_river_exit_rating.csv"),
         # The regular frame of the mesh, and the sea for the discharge source cells.
         sfincs_grid     = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_sfincs_grid.json"),
         landuse_on_grid = results_path("{basin_id}/preprocessing_inputs/domain/{basin_id}_landuse_on_grid.tif"),

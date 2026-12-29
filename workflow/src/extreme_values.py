@@ -51,9 +51,6 @@ class EVAResult:
     q_rp2_ci: tuple[float, float] = (np.nan, np.nan)
     q_preview_ci: tuple[float, float] = (np.nan, np.nan)
 
-    # POT/GPD discharge at analyse_cell's protection_rp_yr; NaN unless requested.
-    q_protection: float = np.nan
-
     # POT diagnostics
     pot_threshold: float = np.nan
     pot_r_days: float = np.nan
@@ -519,14 +516,11 @@ def analyse_cell(
     values: np.ndarray,
     eva_cfg: dict,
     label: str = "",
-    protection_rp_yr: float | None = None,
 ) -> EVAResult:
     """Run the full EVA on one cell's daily discharge series (may contain NaN).
 
     eva_cfg: config["boundary_forcings"]["river"]["eva"]. values are already
-    bias-corrected by the caller where a GRDC match exists. protection_rp_yr
-    (yr): also evaluate the fitted POT/GPD there into q_protection (no pipeline
-    rule passes it). A record that is too short sets skip_reason; a numeric
+    bias-corrected by the caller where a GRDC match exists. A record that is too short sets skip_reason; a numeric
     fit failure leaves NaN fields and ok False (eva_active_flags decides).
     Raises EVAFitError if the POT threshold search does not reach the band.
     """
@@ -663,17 +657,6 @@ def analyse_cell(
             res.pot_shape = float(gpd_params.get("c", 0.0))
             # Kept for gpd_return_value_table (any RP without refitting).
             res.pot_scale = float(gpd_params.get("scale", np.nan))
-            if protection_rp_yr is not None:
-                # Same formula as discharge_rp_table, not pyextremes' own.
-                res.q_protection = float(
-                    gpd_return_value_table(
-                        res.pot_threshold,
-                        res.pot_scale,
-                        res.pot_shape,
-                        res.pot_peaks_per_year,
-                        np.array([protection_rp_yr], dtype=float),
-                    )[0]
-                )
 
             # Advisory: |c| > 0.5 is implausible for river-discharge tails.
             if np.isfinite(res.pot_shape) and abs(res.pot_shape) > 0.5:

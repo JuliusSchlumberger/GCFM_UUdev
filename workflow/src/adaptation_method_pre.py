@@ -1352,8 +1352,7 @@ def dispatch_rules(
     rule function with named params. `mod`'s root is already redirected to the
     adaptation run's output directory.
     flood_map_path : baseline (non-adapted) scenario's max flood depth
-                     raster -- only consumed by measures that need it
-                     (currently just apply_retreat)
+                     raster, read by apply_retreat and apply_urban_raising
     """
     if measure_type not in selected_measures:
         raise ValueError(

@@ -16,7 +16,7 @@ log = setup_logging(snakemake.log[0])
 profiler = ScriptProfiler(snakemake)
 read_sword_reaches = profiler.wrap(read_sword_reaches)
 
-wgs84_bounds, domain_crs, _domain_poly = load_domain(
+wgs84_bounds, _, _domain_poly = load_domain(
     snakemake.input.spec_basins_meta, snakemake.input.domain_gpkg
 )
 log.info(f"Domain WGS84 bounds: {wgs84_bounds}")

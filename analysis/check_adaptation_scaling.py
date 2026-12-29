@@ -2,11 +2,11 @@
 
 Runs the strategy expansion (src.adaptation_strategies) and the resolver
 (src.adaptation_scaling.resolve_forcing_params) on an existing results folder
-without Snakemake, printing the crest/discharge values an 18a/18b job would use
+without Snakemake, printing the crest/discharge values a rule 17b/17c job would use
 and the resolver's log lines.
 
 Usage (repo root, project env activated):
-    python analysis/check_adaptation_scaling.py <results_dir>/2433835 coast_500 river_500
+    python analysis/check_adaptation_scaling.py <results_dir>/2433835 coast_100_0SLR river_100_0SLR
 """
 
 import argparse
@@ -17,14 +17,12 @@ from pathlib import Path
 import yaml
 from _common import REPO_ROOT as REPO
 from _common import script_parser
-
-sys.path.insert(0, str(REPO / "workflow"))
-from src.adaptation_scaling import resolve_forcing_params  # noqa: E402
-from src.adaptation_strategies import (  # noqa: E402
+from src.adaptation_scaling import resolve_forcing_params
+from src.adaptation_strategies import (
     expand_strategies,
     resolve_locations,
 )
-from src.io import site_setting  # noqa: E402
+from src.io import site_setting
 
 
 def load_strategy_expansion():
@@ -69,7 +67,7 @@ def main(results, scenarios):
             resolved = resolve_forcing_params(
                 resolve_locations(
                     expansion.strategy_def_for(st, sc),
-                    results / "adaptation_lines",
+                    Path(adaptation_data_root) / results.name / "auto",
                     results.name,
                 ),
                 baseline_sfincs_root=root,

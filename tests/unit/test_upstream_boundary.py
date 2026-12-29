@@ -1,16 +1,9 @@
 """Synthetic-channel tests for the sea-influence helpers of the upstream boundary check."""
 
-import sys
-from pathlib import Path
-
 import geopandas as gpd
 import numpy as np
 import pytest
-from shapely.geometry import LineString
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
-
-from _upstream_profile import (  # noqa: E402
+from _upstream_profile import (
     boundary_verdict,
     efolding_length,
     first_above,
@@ -18,8 +11,9 @@ from _upstream_profile import (  # noqa: E402
     influence_length,
     path_nodes,
 )
-from src.gvf_solver import forward_network, normal_depth  # noqa: E402
-from src.gvf_target import build_node_network  # noqa: E402
+from shapely.geometry import LineString
+from src.gvf_solver import forward_network, normal_depth
+from src.gvf_target import build_node_network
 
 G = 9.81
 S, W, Q, N = 1e-4, 200.0, 500.0, 0.03

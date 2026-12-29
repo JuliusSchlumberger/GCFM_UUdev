@@ -25,7 +25,6 @@ def buffered_bbox(
     The box is axis-aligned in target_crs; source_crs is only applied when
     geom_gdf has no CRS.
     """
-    # TODO: ensure that buffered box is oriented alongside the shoreline, not just a simple lat/lon aligned box
     if source_crs is not None and geom_gdf.crs is None:
         geom_gdf = geom_gdf.set_crs(source_crs)
 

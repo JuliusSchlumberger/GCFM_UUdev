@@ -58,11 +58,6 @@ class GvfNetwork:
         owner: Per node, the most downstream reach containing it (reverse
             topological order); used to pick one width and discharge for
             per-node diagnostics.
-        reach_slots: {reach_id: bed-slot ids of its nodes}. The water level is
-            one value per node, but the BED is one value per reach and node
-            ("slot"): reaches meeting at a junction keep their own bed there,
-            as real junctions are often discordant (a small branch's bed sits
-            above the main channel's).
         reach_line: {reach_id: the reach's LineString, running downstream}.
     """
 
@@ -75,27 +70,7 @@ class GvfNetwork:
     node_x: np.ndarray
     node_y: np.ndarray
     owner: np.ndarray = field(default_factory=lambda: np.array([], dtype=object))
-    reach_slots: dict[str, np.ndarray] = field(default_factory=dict)
     reach_line: dict[str, LineString] = field(default_factory=dict)
-
-    @property
-    def n_slots(self) -> int:
-        """Return the number of bed slots (sum of nodes over reaches)."""
-        return sum(len(v) for v in self.reach_slots.values())
-
-    def slot_node(self) -> np.ndarray:
-        """Return the node id of every bed slot."""
-        out = np.empty(self.n_slots, dtype=int)
-        for r in self.reach_ids:
-            out[self.reach_slots[r]] = self.reach_nodes[r]
-        return out
-
-    def slot_reach(self) -> np.ndarray:
-        """Return the reach id of every bed slot."""
-        out = np.empty(self.n_slots, dtype=object)
-        for r in self.reach_ids:
-            out[self.reach_slots[r]] = r
-        return out
 
     @property
     def n_nodes(self) -> int:
@@ -294,12 +269,6 @@ def build_node_network(
         unowned = ids[owner[ids] == None]  # noqa: E711 (object array)
         owner[unowned] = r
 
-    reach_slots: dict[str, np.ndarray] = {}
-    k = 0
-    for r in order:
-        reach_slots[r] = np.arange(k, k + len(reach_nodes[r]))
-        k += len(reach_nodes[r])
-
     return GvfNetwork(
         reach_ids=order,
         downstream=downstream,
@@ -310,7 +279,6 @@ def build_node_network(
         node_x=node_x,
         node_y=node_y,
         owner=owner,
-        reach_slots=reach_slots,
         reach_line=lines,
     )
 
@@ -553,19 +521,6 @@ def enforce_non_increasing(
     if lift > 0.05:
         log.warning(f"GVF target: final monotone clip lifted a node by {lift:.2f} m")
     return v
-
-
-def node_slope(net: GvfNetwork, values: np.ndarray) -> np.ndarray:
-    """Return the downstream fall of ``values`` per metre at each node (central where possible)."""
-    fall = np.zeros(net.n_nodes)
-    dist = np.zeros(net.n_nodes)
-    for a, b, d in net.node_edges():
-        if d <= 0:
-            continue
-        for i in (a, b):
-            fall[i] += values[a] - values[b]
-            dist[i] += d
-    return np.where(dist > 0, fall / np.maximum(dist, 1e-9), 0.0)
 
 
 def node_discharge(net: GvfNetwork, reach_q: dict[str, float]) -> np.ndarray:

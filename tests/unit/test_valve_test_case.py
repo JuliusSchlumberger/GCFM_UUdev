@@ -1,16 +1,11 @@
 """Tests for the synthetic deltas of analysis/valve_test_case.py (no SFINCS runs)."""
 
-import sys
-from pathlib import Path
-
+import _valve_models as vm
 import numpy as np
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
-import _valve_models as vm  # noqa: E402
-import dike_drainage as dd  # noqa: E402
-import valve_test_case as vtc  # noqa: E402
-from src.grid import Mesh  # noqa: E402
+import valve_test_case as vtc
+from src.check_valves import weir_faces
+from src.grid import Mesh
 
 
 @pytest.fixture(scope="module")
@@ -86,7 +81,7 @@ def test_dike_faces_join_land_to_water_and_follow_the_weir_file(case, tmp_path):
         }
     )
     nm = list(zip(mesh.n - 1, mesh.m - 1))
-    read = dd.weir_faces(tmp_path / "sfincs.weir", mesh)
+    read = weir_faces(tmp_path / "sfincs.weir", mesh)
     assert {frozenset((nm[a], nm[b])) for a, b in read} == {frozenset(f) for f in faces}
 
 

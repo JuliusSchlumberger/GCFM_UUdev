@@ -36,6 +36,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import xarray as xr
+from _basin_inputs import DEFAULT_BASINS
 from _common import analysis_path, script_parser, site_path
 from matplotlib.lines import Line2D
 from matplotlib.transforms import blended_transform_factory
@@ -51,8 +52,6 @@ from src.river_exit import read_sea_bzs
 from src.sfincs_run import observation_levels
 
 log = logging.getLogger(__name__)
-
-DEFAULT_BASINS = ["2433835", "3279946"]
 
 
 def godin(series: np.ndarray, dt_hr: float) -> np.ndarray:

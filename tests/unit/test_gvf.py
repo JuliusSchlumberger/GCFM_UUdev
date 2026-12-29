@@ -5,11 +5,11 @@ import numpy as np
 import pytest
 from shapely.geometry import LineString
 from src.gvf_solver import (
+    G,
     critical_depth,
     fit_width_depth,
     forward_network,
     friction_slope,
-    froude,
     integrate_reach,
     normal_depth,
 )
@@ -46,11 +46,13 @@ def _levels(rivers):
     return dict(zip(rivers["reach_id"], rivers["wse"].astype(float)))
 
 
-def test_froude_includes_depth_and_critical_depth_gives_one():
+def _froude(q, w, h):
+    return q / (w * h * np.sqrt(G * h))
+
+
+def test_critical_depth_gives_froude_one():
     q, w = 500.0, 100.0
-    hc = critical_depth(q, w)
-    assert froude(q, w, hc) == pytest.approx(1.0, rel=1e-9)
-    assert froude(q, w, 4 * hc) == pytest.approx(1.0 / 8.0, rel=1e-9)
+    assert _froude(q, w, critical_depth(q, w)) == pytest.approx(1.0, rel=1e-9)
 
 
 def test_normal_depth_matches_friction_slope():
@@ -83,7 +85,7 @@ def test_steep_segment_is_capped_at_froude_limit_and_continues():
     sol = integrate_reach(x, z, 50.0, 100.0, N, eta_dn=z[-1] + 0.1, froude_cap=0.95)
     assert sol.capped.all()
     assert np.all(np.isfinite(sol.eta))
-    assert froude(100.0, 50.0, sol.h) == pytest.approx(np.full(11, 0.95), rel=1e-6)
+    assert _froude(100.0, 50.0, sol.h) == pytest.approx(np.full(11, 0.95), rel=1e-6)
 
 
 def _chain_spec():

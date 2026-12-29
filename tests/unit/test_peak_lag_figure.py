@@ -1,10 +1,5 @@
-import sys
-from pathlib import Path
-
 import numpy as np
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
-import peak_lag  # noqa: E402
+import peak_lag
 
 
 def test_peak_lag_figure_shows_both_mouth_peaks_and_states_the_lag(

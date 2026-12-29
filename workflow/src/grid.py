@@ -299,22 +299,6 @@ class Mesh:
                 )
         return mesh
 
-    def cut_inactive(self) -> "Mesh":
-        """Mesh of the active cells only, in the same order (as ``quadtree_grid.cut_inactive_cells``)."""
-        keep = self.active
-        return Mesh(
-            self.x0,
-            self.y0,
-            self.dx,
-            self.nmax,
-            self.mmax,
-            self.epsg,
-            self.level[keep],
-            self.n[keep],
-            self.m[keep],
-            self.mask[keep],
-        )
-
     def locate(self, x, y) -> np.ndarray:
         """Index of the cell containing each point, -1 outside the mesh; a point on a face goes to the cell above/right."""
         x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
@@ -326,18 +310,6 @@ class Mesh:
             m0 = np.floor((x[todo] - self.x0) / size).astype(np.int64)
             out[todo] = self._find(lev, n0, m0)
         return out
-
-    def face_segments(self) -> np.ndarray:
-        """End points (x0, y0, x1, y1) of every face; a face spans the smaller of its two cells."""
-        a, b = self.face_a, self.face_b
-        small = np.where(self.size[a] <= self.size[b], a, b)
-        half = 0.5 * self.size[small]
-        u = self.face_dir == 0
-        xe = np.where(u, self.x[a] + 0.5 * self.size[a], self.x[small] - half)
-        ye = np.where(u, self.y[small] - half, self.y[a] + 0.5 * self.size[a])
-        x1 = np.where(u, xe, self.x[small] + half)
-        y1 = np.where(u, self.y[small] + half, ye)
-        return np.c_[xe, ye, x1, y1]
 
     def fingerprint(self) -> str:
         """SHA-256 of the base grid, the cells and the mask; subgrid tables and restarts carry it."""

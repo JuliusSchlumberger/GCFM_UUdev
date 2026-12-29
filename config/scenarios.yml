@@ -1,6 +1,6 @@
 # Named flood-event scenarios.
 # Referenced by name as the {scenario} wildcard:
-#   snakemake build --config target_scenarios="['coast_100','river_100']"
+#   snakemake build --config target_scenarios="['coast_100_0SLR','river_100_0SLR']"
 # mode is derived from which RPs are set (see scenario_params in
 # 00_common.smk): both set -> compound; exactly one set (the other one null)-> that driver alone
 # (river_only/coastal_only); both null -> invalid (raises) -- a scenario
@@ -12,11 +12,9 @@
 # sea-level rise (m), added to each station's storm-tide level via its own
 # AR6 slr_fingerprint (see scenario_params in 00_common.smk /
 # src.surge.build_design_surge_matrix). Applied at scenario-build time, so
-# changing one scenario's slr_m does NOT
-# force every other already-built scenario to rebuild, which is what
-# happened when slr_m lived as a single shared value in config.yml.
+# changing one scenario's slr_m does not rebuild the other scenarios.
 
-# Null = either river_rp_yr or coast_rp forcing is set to 0
+# Null = that driver (river_rp_yr or surge_rp_yr) is off
 # Mean = mean river discharge
 # Tide = mean tidal conditions for surge (average tide from the basin's storm_tide_hydrographs.nc, same window as the storm runs)
 

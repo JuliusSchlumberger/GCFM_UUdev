@@ -12,7 +12,7 @@ Rules are numbered in the order they run. Rules 01-11 are basin-level and shared
 by all scenarios. Rules 12-16 split into a basin-level part (skeleton, spin-up)
 and a per-scenario part (forcing, event run, metrics). Rules 17-18 run per
 scenario and strategy. Diagnostics that feed no rule are stand-alone scripts in
-`analysis/` (river-network map, upstream-boundary check, bifurcation options).
+`analysis/` (river-network map, stand-alone upstream-boundary check, bifurcation options).
 
 **01 `determine_model_domain`.** Extracts the basin's delta polygon from the
 delta-polygon dataset, picks the UTM CRS, buffers the polygon by
@@ -246,7 +246,7 @@ the channels, which sets `margin_km` 5. Bankfull discharge moves the end
 seaward on the steep river (−40 %) and by 1–2 % on the low-gradient ones.
 The 10 m above MSL rule (`high_gradient_elevation_m`) is reported for
 comparison only: on a low-gradient river with a 4 m surge the 10 m contour
-lay only 0.5 km beyond the influence end. Method: `HANDOFF_upstream_boundary.md`.
+lay only 0.5 km beyond the influence end.
 `check_bifurcation_options.py` compares
 bifurcation discharge splits with and without the manual SWORD widths.
 
@@ -382,7 +382,7 @@ list strings used downstream, and reverses every reach line that runs upstream
 every rule reads lines that run downstream. Rule 02 then overwrites `width` on the reaches in
 `config/sword_width_corrections.csv` (from satellite-image inspection; the rule
 stops if a reach's SWORD width no longer matches the expected value) and marks
-them `width_source = manual`. Rule 11's bifurcation comparison runs the network
+them `width_source = manual`. `analysis/check_bifurcation_options.py` runs the network
 without and with these widths. Reach ids are normalised with `str(int(float(x)))`
 (`src.river_network.normalize_reach_id`) before any dict or set operation;
 `rch_id_dn` is a list string split on commas and whitespace.
@@ -442,7 +442,8 @@ path.
 
 Rule 11 is the only source of river depth and weir crests. Round 0 sets the
 river bed from the water-surface slope (no SFINCS run); one disposable SFINCS model (production grid
-and subgrid set-up, production weir geometry) then runs twice:
+and subgrid set-up, production weir geometry) is then built and run up to twice
+(round 1 only with `crest_source: round1`, round 2 only with `verify_crests: true`):
 
 | round | weir | channel | sea boundary | purpose |
 |---|---|---|---|---|
@@ -501,7 +502,7 @@ single dip or overshoot that recovers (the start-up of 3279946's round 1 near
 the inflow: 2.2 m up, 1.0 m down, 0.5 m up) count less than the threshold, and
 flooding outside the river network is not looked at. The Ebro production
 spin-up and event runs swing at most 0.01 m; its event runs with check valves
-of c = 1000 (`analysis/dike_drainage.py`) swing 1.8-2.0 m at 100-133 cells. An
+of c = 1000 swing 1.8-2.0 m at 100-133 cells. An
 unstable run stops its rule with the swing, the worst cell and the remedy
 (`src.sfincs_run.stop_failed_run`); its map is kept as
 `sfincs_map.unstable.nc`, since Snakemake deletes a failed job's outputs. A
@@ -639,7 +640,7 @@ channel-water component, none where its cell bed is not below that level. The GV
 sea mouth at the held level of round 1's closest water-level forcing point (`sfincs.bnd`),
 so it starts from the boundary SFINCS is forced with; round 1's forcing is set whether or
 not round 1 runs. The GVF runs before round 1, in passes that each take the mesh conveyance
-and sea links at the previous pass's levels, until no node moves more than 3 mm; after 8
+and sea links at the previous pass's levels, until no node moves more than 5 mm; after 12
 passes without that, rule 11 stops with an error and no SFINCS run starts on that basin
 (the workflow profile sets `keep-going`, so other basins go on). At each delta outflow point (a reach
 leaving the domain inland) SFINCS gets a water-level boundary (mask 2) on the mesh-edge
@@ -693,7 +694,7 @@ Rule 11 lowers them once, after the crests are set
 
 On the Ebro 6 h probe (565 cells) alpha 0.5 then runs at its full time step
 (4.7 s, against 2.4 s at 0.25) with no oscillating cell. Peak levels stay within
-1 cm of the uncapped alpha 0.25 run in 90 % of cells. The pockets now hold overtopping water over
+1 cm of the uncapped alpha 0.25 run in 90 % of cells. The capped pockets hold overtopping water over
 their full cell area, which delays the overtopping front across the delta
 floodplain by about 9 min.
 
@@ -756,7 +757,7 @@ for not using it:
 
 The evaluation stopped at this inventory; flood quantiles of GloFAS and the
 gauges were not compared. `analysis/inspect_grdc_correlation.py` plots GloFAS
-against the nearest GRDC gauge of each inflow (`figs/grdc_overview/`). The quantile-mapping code in rule 07d
+against the nearest GRDC gauge of each inflow (`<results_dir>/{basin_id}/figures/analysis/`). The quantile-mapping code in rule 07d
 (`boundary_forcings.river.bias_correction`) remains and stays off
 (`enabled: false`).
 
@@ -873,7 +874,7 @@ rejected for these reasons:
   basins.
 
 `analysis/inspect_gesla_gauges.py` reproduces the coverage counts and the
-screening per gauge (`figs/gesla_overview/`).
+screening per gauge (`figures/analysis/`, per basin and cross-basin).
 
 **Sea-level rise.** Rule 07 stores only a dimensionless fingerprint per station:
 local over global-mean AR6 regional sea-level change (Garner et al., 2021, Zenodo
@@ -896,7 +897,7 @@ steady test passes on the river-network cells: no cell's
 `steady_check.window_hr` (12 h) mean level differs by more than `tol_m` (5 cm)
 from the window before (`src.sfincs_run.river_network_steady`). A spin-up still
 not steady after `max_days` (14), or unstable, stops rule 13a. The
-existing 48 h and 144 h spin-ups were steady after 13 h (2433835) and 87 h
+steady test passes after 13 h (2433835) and 87 h
 (3279946). The restart at the end (`sfincs.spinup.rst`) and the spin-up length
 (`stability.csv` `spinup_hr`) set the event's start: rule 14 places the event
 there, whatever the forcing files' own lead-in (`boundary_forcings.lead_days`).
@@ -910,9 +911,7 @@ on rule 11's bed on the river channel cells (`mean_level_m` of the river-bed nod
 table, network ends at rule 10's surface), and dry on land; sea cells outside the
 largest connected sea body that lie below that level start dry at bed level
 (`src.raster.dry_isolated_sea_cells`). Rule 11's calibration rounds start from
-the same river level, with the sea at the calm level. Rule 10's surface itself is the bankfull stage when
-`bed.design_discharge` is `bankfull`, 1-5 m above the mean-flow level on the
-2433835, 2209166 and 3279946 rivers, which the spin-up then had to drain.
+the same river level, with the sea at the calm level.
 
 ## Protection levels
 
@@ -945,7 +944,7 @@ run-time value (`max_coastal_water_level`, `max_river_water_level`,
 `max_discharge`), `current_protection` (never scaled) or `{fixed: x}`. Every
 strategy and event combination is validated when the DAG is built.
 
-A measure's `locations` is a geometry under `<raw_data_root>`, or `auto/<name>`:
+A measure's `locations` is a geometry under `<adaptation_data_root>`, or `auto/<name>`:
 a line that rule 12c `build_adaptation_lines` derives per basin from the
 skeleton's baseline weir (`src.adaptation_lines`), so it follows the grid's cell
 edges. Each weir segment is labelled by the water it faces: coast (open sea,

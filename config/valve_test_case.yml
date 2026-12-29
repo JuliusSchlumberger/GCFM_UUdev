@@ -34,7 +34,7 @@ bathtub_floor_m: 0.5
 time: {spinup_hr: 72, lead_hr: 72, after_hr: 336, confined_hr: 96}
 
 valves:
-  main_coef: 100            # m2.5/s per 100 m face, as analysis/dike_drainage.py
+  main_coef: 100            # m2.5/s per 100 m face, as sfincs.check_valves.coefficient
   coefs: [1, 10]            # sensitivity, on every face
   sluice: {coef: 10, spacing_m: 2000}   # one structure per spacing along each dike
 

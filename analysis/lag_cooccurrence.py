@@ -6,7 +6,7 @@ the crossing with the largest mean flow):
 
   peaks: independent maxima above the median annual maximum of each series,
   declustered over SURGE_SEPARATION_DAYS (surge) and RIVER_SEPARATION_DAYS
-  (discharge, as river_forcing.real_flood_event_matrix);
+  (discharge, as river_forcing.real_flood_event);
   pairing: each surge peak with the nearest discharge peak within
   PAIR_WINDOW_DAYS, and the reverse; lag = t_Q - t_surge (h; discharge is
   stamped at noon, so lags are whole days);
@@ -33,10 +33,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import xarray as xr
+from _basin_inputs import DEFAULT_BASINS, git_hash
 from _common import analysis_path, script_parser, site_path
-from check_river_bed import _git_hash
 from lag_plateau import configured_lag_hr
-from peak_lag import DEFAULT_BASINS, _table
+from peak_lag import _table
 
 SURGE_SEPARATION_DAYS = 3
 RIVER_SEPARATION_DAYS = 14
@@ -236,7 +236,7 @@ def main() -> int:
     out = [lag_basin(str(b), args.river) for b in args.basin_ids]
     rows = [r for r, _ in out]
     pairs = pd.concat([p for _, p in out], ignore_index=True)
-    plot(rows, pairs, _git_hash(), analysis_path(None, __file__, "hist.png"))
+    plot(rows, pairs, git_hash(), analysis_path(None, __file__, "hist.png"))
     pairs.to_csv(
         analysis_path(None, __file__, "pairs.csv"), index=False, float_format="%.1f"
     )

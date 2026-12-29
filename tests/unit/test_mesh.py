@@ -86,9 +86,9 @@ def test_refined_mesh_neighbours_match_hydromt(tmp_path):
     assert mesh.cell_area_m2.sum() == pytest.approx(NMAX * MMAX * DX**2)
 
 
-def test_refined_faces_cover_every_shared_side(tmp_path):
+def test_refined_faces_cover_every_shared_side(tmp_path, face_segments):
     mesh = Mesh.from_quadtree(_hydromt_quadtree(tmp_path, refine=True))
-    seg = mesh.face_segments()
+    seg = face_segments(mesh)
     length = np.hypot(seg[:, 2] - seg[:, 0], seg[:, 3] - seg[:, 1])
     assert np.allclose(length, mesh.face_length)
     # the right side of every cell not on the domain's east edge is covered exactly once
@@ -100,9 +100,9 @@ def test_refined_faces_cover_every_shared_side(tmp_path):
     assert not a_right[east].any()
 
 
-def test_face_segments_lie_on_the_shared_side(tmp_path):
+def test_faces_lie_on_the_shared_side(tmp_path, face_segments):
     mesh = Mesh.from_quadtree(_hydromt_quadtree(tmp_path, refine=True))
-    seg = mesh.face_segments()
+    seg = face_segments(mesh)
     mid_x, mid_y = 0.5 * (seg[:, 0] + seg[:, 2]), 0.5 * (seg[:, 1] + seg[:, 3])
     eps = 1e-6
     u = mesh.face_dir == 0
@@ -126,17 +126,6 @@ def test_locate_returns_the_containing_cell(tmp_path):
 def test_locate_outside_the_mesh_returns_minus_one():
     mesh = Mesh.from_grid_def(_grid_def())
     assert (mesh.locate([X0 - 1, X0 + MMAX * DX + 1], [Y0 + 10, Y0 + 10]) == -1).all()
-
-
-def test_cut_inactive_keeps_order_and_drops_their_faces():
-    mask = np.ones((NMAX, MMAX), dtype=np.int8)
-    mask[0, :] = 0
-    mesh = Mesh.from_grid_def(_grid_def(), mask)
-    cut = mesh.cut_inactive()
-    assert cut.n_cells == mesh.active.sum()
-    assert np.array_equal(cut.x, mesh.x[mesh.active])
-    assert cut.n_faces == (MMAX - 1) * (NMAX - 1) + (NMAX - 2) * MMAX
-    assert (cut.locate(mesh.x[~mesh.active], mesh.y[~mesh.active]) == -1).all()
 
 
 def test_fingerprint_changes_with_the_mask():

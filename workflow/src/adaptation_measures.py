@@ -1,7 +1,6 @@
 """Shared helpers for the pre- and post-processing adaptation measure modules."""
 
 
-# Check whether the levee's elevation is the "keep tofay's leveel" marker that adaptation_scaling produces for current_protection
 def _is_current_protection(elevation) -> bool:
     """True for the {"current": True, "fill_crest": ...} form of `current_protection`.
 

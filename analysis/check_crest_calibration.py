@@ -9,12 +9,16 @@ Checks / reports:
   1. Per-segment margin = crest - max(zsmax left, zsmax right); < 0 means
      overtopped in round 2. Split into river-bank vs coastal segments
      (coastal = the water side is landuse==200 ocean).
-  2. Crests SFINCS actually read (round2/sfincs.weir, 0.1 m precision) equal
-     the gpkg crests, and all sit on the 0.1 m grid; every gpkg segment
+  2. Crests SFINCS actually read (round2/sfincs.weir, 0.01 m precision) equal
+     the gpkg crests, and all sit on the 0.01 m grid; every gpkg segment
      missing from sfincs.weir lies outside the active domain (no real gap).
-  3. Centerline water level round 1 vs round 2 (calibration_state.csv) --
-     should be (near-)identical: the finite crests of round 2 hold back the
-     same water the 1000 m walls of round 1 did.
+  3. Centerline water level round 1 vs round 2 (calibration_state.csv), when
+     round 1 ran (crest_source: round1) -- should be (near-)identical: the
+     finite crests of round 2 hold back the same water the 1000 m walls of
+     round 1 did.
+
+Round 2 exists only with river_depth_modelling.verify_crests: true; with it and
+analysis: true, rule analysis_crest_check runs this script.
 
 Figure (<results_dir>/<basin_id>/figures/analysis/90_check_crest_calibration_margin.png):
 weir segments coloured by margin (map) + margin histogram per segment type.
@@ -27,7 +31,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-import sys
 
 import geopandas as gpd
 import matplotlib
@@ -37,8 +40,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import rasterio
-from _common import (  # noqa: E402
-    REPO_ROOT,
+from _common import (
     add_basin_id_argument,
     analysis_path,
     script_parser,
@@ -46,8 +48,6 @@ from _common import (  # noqa: E402
 )
 from matplotlib.collections import LineCollection
 from scipy.spatial import cKDTree
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
 from src.landuse import LANDUSE_SEA_CODE, OCEAN_WETLAND_CLASSES
 from src.sfincs_map import max_over_time, model_mesh, read_map
 from src.sfincs_run import read_weir_file
@@ -78,6 +78,12 @@ def main() -> None:
     round2 = calib_root / "round2"
     weir_path = prep / "domain" / f"{BASIN_ID}_coastal_protection_weir.gpkg"
     landuse_path = prep / "domain" / f"{BASIN_ID}_landuse_on_grid.tif"
+
+    if not (round2 / "sfincs_map.nc").exists():
+        raise SystemExit(
+            f"{round2 / 'sfincs_map.nc'} not found: round 2 runs only with "
+            "river_processing.river_depth_modelling.verify_crests: true"
+        )
 
     # round 2 mesh + zsmax per cell
     mesh = model_mesh(round2)
@@ -187,18 +193,23 @@ def main() -> None:
         log.warning("  -> the weir SFINCS ran with has gaps inside the active domain")
     log.info(
         f"  crest as read by SFINCS vs gpkg: max |diff| {np.max(np.abs(file_z[idx[in_file]] - crest[in_file])):.4f} m; "
-        f"gpkg crests on the 0.1 m grid: {np.allclose(crest * 10, np.round(crest * 10))}"
+        f"gpkg crests on the 0.01 m grid: {np.allclose(crest * 100, np.round(crest * 100))}"
     )
 
     # centerline water level, round 1 vs round 2
-    s1 = pd.read_csv(calib_root / "round1" / "calibration_state.csv")
-    s2 = pd.read_csv(calib_root / "round2" / "calibration_state.csv")
-    d = (s2["zs_m"] - s1["zs_m"]).to_numpy()
-    d = d[np.isfinite(d)]
-    log.info(
-        f"  centerline zs round 2 - round 1: min {d.min():+.3f} m, median {np.median(d):+.4f} m, "
-        f"max {d.max():+.3f} m ({len(d)} cells)"
-    )
+    states = [calib_root / f"round{r}" / "calibration_state.csv" for r in (1, 2)]
+    if all(p.exists() for p in states):
+        s1, s2 = (pd.read_csv(p) for p in states)
+        d = (s2["zs_m"] - s1["zs_m"]).to_numpy()
+        d = d[np.isfinite(d)]
+        log.info(
+            f"  centerline zs round 2 - round 1: min {d.min():+.3f} m, median {np.median(d):+.4f} m, "
+            f"max {d.max():+.3f} m ({len(d)} cells)"
+        )
+    else:
+        log.info(
+            "  round 1 did not run (crest_source gvf): no round 1 vs round 2 comparison"
+        )
 
     # figure
     fig, (ax_map, ax_hist) = plt.subplots(

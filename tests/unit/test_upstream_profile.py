@@ -1,24 +1,16 @@
 """Smoke tests for the mainstem profile helpers in analysis/_upstream_profile.py."""
 
-import sys
-from pathlib import Path
-
 import numpy as np
 import pandas as pd
 import pytest
-import xarray as xr
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analysis"))
-
-from _upstream_profile import (  # noqa: E402
+from _upstream_profile import (
     forward_levels,
     mainstem_path,
     mainstem_profile,
-    sample_sfincs_at_nodes,
     scaled_discharge,
     surface_mismatch,
 )
-from src.gvf_solver import normal_depth  # noqa: E402
+from src.gvf_solver import normal_depth
 
 SLOPE, WIDTH_M, Q_M3S, N = 1e-4, 200.0, 500.0, 0.03
 SPACING_M = 500.0
@@ -139,41 +131,6 @@ def test_raised_sea_level_perturbation_is_positive_and_decays_upstream():
     assert d[0] == pytest.approx(1.0, abs=1e-6)
     assert np.all(d > -1e-9) and np.all(np.diff(d) < 1e-9)
     assert d[-1] < 0.01
-
-
-def test_sample_sfincs_at_nodes_picks_nearest_active_cell(tmp_path):
-    xc, yc = np.meshgrid(
-        np.arange(0.0, 1000.0, 100.0) + 50.0, np.arange(-500.0, 500.0, 100.0) + 50.0
-    )
-    msk = np.ones(xc.shape, dtype=np.int8)
-    msk[:, 0] = 0
-    zs = np.stack([xc / 1000.0, xc / 1000.0 + 1.0])
-    (tmp_path / "sfincs.inp").write_text(
-        "x0 = 0\ny0 = -500\ndx = 100\ndy = 100\nnmax = 10\nmmax = 10\nepsg = 32631\n"
-        "mskfile = sfincs.msk\nindexfile = sfincs.ind\n"
-    )
-    flat = msk.ravel(order="F")
-    active = np.flatnonzero(flat)
-    np.r_[active.size, active + 1].astype("<i4").tofile(tmp_path / "sfincs.ind")
-    flat[active].astype("u1").tofile(tmp_path / "sfincs.msk")
-    xr.Dataset(
-        {
-            "zs": (("time", "n", "m"), zs),
-            "msk": (("n", "m"), msk),
-            "x": (("n", "m"), xc),
-            "y": (("n", "m"), yc),
-        },
-        coords={"time": [0.0, 3600.0]},
-    ).to_netcdf(tmp_path / "sfincs_map.nc")
-    prof = pd.DataFrame({"node": [7, 8], "x": [460.0, 10.0], "y": [0.0, 0.0]})
-    out = sample_sfincs_at_nodes(tmp_path / "sfincs_map.nc", prof)
-    assert out.dims == ("time", "node")
-    np.testing.assert_allclose(
-        out.isel(time=0).values, [0.45, 0.15]
-    )  # x=10 is inactive col 0 -> col 1
-    np.testing.assert_allclose(
-        out["cell_distance_m"].values, [np.hypot(10.0, 50.0), np.hypot(140.0, 50.0)]
-    )
 
 
 def test_split_override_prefers_rule_11s_capped_shares(monkeypatch, tmp_path):

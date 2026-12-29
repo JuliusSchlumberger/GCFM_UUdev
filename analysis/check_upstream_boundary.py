@@ -33,7 +33,6 @@ Usage:
 """
 
 import logging
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -45,7 +44,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import xarray as xr
-from _basin_inputs import split_override
+from _basin_inputs import git_hash, load_config, split_override
 from _common import (
     REPO_ROOT,
     add_basin_id_argument,
@@ -64,12 +63,10 @@ from _upstream_profile import (
     path_nodes,
     routed_discharge,
 )
-from check_river_bed import _config, _git_hash, run_round0
+from check_river_bed import run_round0
 from matplotlib.cm import ScalarMappable
 from matplotlib.collections import LineCollection
 from matplotlib.colors import Normalize
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
 from src.gvf_solver import forward_network
 from src.river_network import normalize_reach_id
 from src.surge import lookup_storm_tide_at_rp
@@ -90,7 +87,7 @@ REFERENCE = ("Q_mean", "swl_ext")
 
 def config_options() -> dict[str, float]:
     """Return the check's parameters from ``testing.upstream_boundary_check``."""
-    test = _config()["testing"]["upstream_boundary_check"]
+    test = load_config()["testing"]["upstream_boundary_check"]
     return {key: float(test[key]) for key in OPTION_KEYS}
 
 
@@ -199,7 +196,7 @@ def check_basin(
     basin_id: str, out_dir: Path, opts: SimpleNamespace
 ) -> tuple[pd.DataFrame, list[dict], SimpleNamespace]:
     """Return one row per forcing point x (Q, SWL) pair, the profiles, and the network context for the map."""
-    cfg = _config()
+    cfg = load_config()
     test = cfg["testing"]["upstream_boundary_check"]
     frac = float(test["amplitude_threshold_fraction"])
     cases = extreme_cases(opts.stress_surge_rp_yr, opts.stress_slr_m)
@@ -588,7 +585,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     basin_id = str(args.basin_id)
     table, profiles, ctx = check_basin(basin_id, analysis_dir(basin_id), args)
-    tag = _git_hash()
+    tag = git_hash()
     params = (
         f"level_tol {args.level_tol_m:g} m, margin {args.margin_km:g} km, SWL_ext = max over "
         f"{len(ctx.cases)} cases (stress RP{args.stress_surge_rp_yr:g} + {args.stress_slr_m:g} m SLR) ({tag})"

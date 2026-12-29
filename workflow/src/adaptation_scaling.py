@@ -119,7 +119,7 @@ def _current_protection(
     unmatched_length = line.difference(covered).length
     fill_crest = float(
         crests.max()
-    )  # fill crests go to stretches without exisitng levee
+    )  # fill crests go to stretches without an existing levee
     log.info(
         f"{where} = current_protection: {len(segs)} baseline weir segments on "
         f"{locations.name}, crest min/median/max {crests.min():.2f}/{np.median(crests):.2f}/"
@@ -129,7 +129,7 @@ def _current_protection(
     return {"current": True, "fill_crest": fill_crest}
 
 
-# highest zsmax amoung wet cells within 1.5 cells of the line
+# highest zsmax among wet cells within 1.5 cells of the line
 def _max_river_water_level(
     locations: Path,
     map_nc: Path,
@@ -169,7 +169,7 @@ def _read_zsmax(map_nc: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return zsmax, mesh.x, mesh.y
 
 
-# computes target minus crest for each matches segment and returns largest
+# computes target minus crest for each matched segment and returns largest
 def _levee_shortfall(
     kind: str,
     base: float,

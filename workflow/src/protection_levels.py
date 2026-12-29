@@ -1,7 +1,7 @@
 """Identify the existing flood protection standard of a delta (FLOPROS x WRI geounits).
 
 Returns the dominant (largest-area) geounit's riverine and coastal design
-return periods. Rule 07 turns the coastal one into the coastal protection
+return periods. Rule 07d turns the coastal one into the coastal protection
 crest; rule 11 calibrates the riverbank weirs at the riverine one's
 discharge. Nothing is subtracted from the forcing.
 """

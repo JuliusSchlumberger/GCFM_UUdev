@@ -703,7 +703,7 @@ def real_flood_event(
     peaks = peaks[(peaks + off_lo >= 0) & (peaks + off_hi < q.shape[1])]
     if peaks.size == 0:
         raise ValueError(
-            "real_flood_event_matrix: no flood peak with a full event window in discharge_daily"
+            "real_flood_event: no flood peak with a full event window in discharge_daily"
         )
     peak_q = q_main[peaks]
     if target > peak_q.max():

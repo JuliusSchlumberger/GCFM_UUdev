@@ -16,14 +16,13 @@ Writes <results_dir>/<basin_id>/figures/analysis/
 
 Usage:
     conda run -n <env> python analysis/plot_overtopping_volume.py [basin_id] [scenario]
-    conda run -n <env> python analysis/plot_overtopping_volume.py 2433835 coast_250
+    conda run -n <env> python analysis/plot_overtopping_volume.py 2433835 coast_100_0SLR
 """
 
 from __future__ import annotations
 
 import argparse
 import logging
-import sys
 from datetime import datetime, timedelta
 
 import geopandas as gpd
@@ -33,8 +32,7 @@ matplotlib.use("Agg")
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import numpy as np
-from _common import (  # noqa: E402
-    REPO_ROOT,
+from _common import (
     add_basin_id_argument,
     analysis_path,
     first_existing,
@@ -42,8 +40,6 @@ from _common import (  # noqa: E402
     site_path,
 )
 from scipy.integrate import cumulative_trapezoid
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
 from src.river_exit import read_sea_bnd, read_sea_bzs
 from src.sfincs_run import parse_sfincs_inp
 
@@ -55,8 +51,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "scenario",
         nargs="?",
-        default="coast_250",
-        help="scenario name (default: coast_250)",
+        default="coast_100_0SLR",
+        help="scenario name (default: coast_100_0SLR)",
     )
     return parser
 

@@ -1,18 +1,11 @@
-/src/input_processing/data/
-/delta_model/
-/input/
-/output/
 pyrightconfig.json
 scratchpad_*
 
 # Snakemake
 .snakemake/
 logs/
-results/
 
 # Project outputs
-model_runs/
-/tests/output/
 figs/
 
 # Personal GIS projects

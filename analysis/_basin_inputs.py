@@ -1,15 +1,12 @@
 """Shared inputs of the river-bed analysis scripts: basin paths and a rule-11 round-0 bed."""
 
 import json
-import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import yaml
 from _common import REPO_ROOT, site_path
-
-sys.path.insert(0, str(REPO_ROOT / "workflow"))
 
 DEFAULT_BASINS = ["2433835", "3279946"]  # Ebro first, then Chao Phraya
 
@@ -207,11 +204,6 @@ def write_summary(rows: list[dict], path: Path) -> pd.DataFrame:
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(path, index=False, float_format="%.4g")
     return df
-
-
-def read_json(path: Path) -> dict:
-    """Return a JSON file as a dict."""
-    return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
 def mouth_sea_levels_m(basin_id: str, net, mouths) -> dict[int, float]:

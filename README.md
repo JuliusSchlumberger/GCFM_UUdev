@@ -90,9 +90,9 @@ hand-drawn measure files.
 | target | runs | needs |
 |---|---|---|
 | `preprocess` | rules 01-11: domain, terrain, land use, river network, forcing, river depth and crest calibration | input data under `<raw_data_root>` |
-| `build` | rules 12-16: SFINCS skeleton, spin-up, event runs, flood metrics | `preprocess` outputs, SFINCS |
+| `build` | rules 12-16, 20: SFINCS skeleton, spin-up, event runs, flood metrics, run report | `preprocess` outputs, SFINCS |
 | `all` | `preprocess` and `build` | |
-| `adapt` | rules 12c, 17b-18: adaptation lines, strategies and comparison | `build` outputs, per-basin adaptation geometries, `--config target_strategies=...` |
+| `adapt` | rules 12c, 17a-18: adaptation lines, strategies and comparison | `build` outputs, per-basin adaptation geometries, `--config target_strategies=...` |
 
 Selecting basins, scenarios and strategies, adaptation runs and rule graphs:
 [docs/running.md](docs/running.md).
@@ -135,7 +135,7 @@ python tests/check_code_health.py      # syntax and src imports
 pre-commit run --all-files             # ruff, pyright, pydocstyle, lock-file sync
 ```
 
-`pytest -q` reports 322 passed in about 2 minutes. Tests that need real data
+`pytest -q` runs in a few minutes. Tests that need real data
 carry the `needs_data` marker and are excluded by default. `pre-commit` needs a
 git clone and a one-time `pre-commit install`
 ([install.md](docs/install.md#pre-commit)).

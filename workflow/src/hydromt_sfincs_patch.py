@@ -14,13 +14,12 @@ from pathlib import Path
 
 import numpy as np
 import xarray as xr
+from src.io import zlib_encoding
 
 log = logging.getLogger(__name__)
 
 PATCHED_VERSION = "2.0.0"
 PATCHED_HYDROMT_VERSION = "1.4.1"
-# Lossless; SFINCS v2.3.0 reads it with identical results and about 40% less disk.
-SUBGRID_ZLIB_LEVEL = 4
 # Dask chunk edge (px) of catalog rasters. Unchunked, every subgrid block's
 # clip-and-load decompresses the whole file (3279946: ~10 s of a block's merge,
 # ~1.5 s chunked, identical values).
@@ -45,13 +44,7 @@ class _ZlibDataset(xr.Dataset):
     __slots__ = ()
 
     def to_netcdf(self, *args, **kwargs):
-        kwargs.setdefault(
-            "encoding",
-            {
-                v: {"zlib": True, "complevel": SUBGRID_ZLIB_LEVEL}
-                for v in self.data_vars
-            },
-        )
+        kwargs.setdefault("encoding", zlib_encoding(self))
         return super().to_netcdf(*args, **kwargs)
 
 
