@@ -3,6 +3,26 @@
 Newest changes first. See `docs/methods.md` for the current description of how
 the pipeline works; this file only describes *what changed and why*.
 
+# 2026-12-30: closed river mouth run at 0.1, 0.2 and 1.0 m SLR; figures updated (- KL)
+
+- Why: the ranking could only use 0.3 and 0.5 m SLR, the levels protect-closed had.
+- Basin 123, coast_100: the same 9 `protect_closed_combi` strategies (pumps 600 / 1200 /
+  pumpmax x levee +0 / +1 / +2 m) at 0.1, 0.2 and 1.0 m SLR (27 SFINCS runs).
+- Reduction in urban exposure [%] with today's levee / +1 m / +2 m:
+  - 0.1 m: 600 m3/s -80.0 / -76.8 / -76.8; 1200 m3/s -10.9 / 44.8 / 44.8; pumpmax 12.2 /
+    97.1 / 97.1
+  - 0.2 m: 600 m3/s -14.0 / 16.8 / 16.8; 1200 m3/s 12.2 / 73.3 / 73.3; pumpmax 20.2 /
+    96.1 / 96.1
+  - 1.0 m: 0.0 for all nine
+- Regenerated `90_EF_plot_ranked_coast_100`, `90_EF_plot_ranked_coast_100_protect_closed_combi`
+  and `90_EF_plot_risk_reduction_coast_100_protect_closed_combi` (.png/.csv). The rank now
+  uses all five SLR levels, so means and order change: pumpmax +2 m 94.2 -> 76.3, pumps
+  600 m3/s +2 m 44.2 -> 5.7.
+- New `analysis/EF_plot_families.py`: one panel per family, urban km2 flooded (row 1) and
+  under more than 1 m of water (row 2, `DEPTH_LIMITS`), as percentages hide how much worse
+  no action gets with SLR and count 6 cm like 3 m. Writes
+  `90_EF_plot_families_<EVENT>.png/.csv`. Tests: 5 new.
+
 # 2026-12-29: closed river mouth, pump capacity x levee raise, for the pre method (- KL)
 
 - Why: find out whether pump capacity or levee height limits a closed delta. Modelled
